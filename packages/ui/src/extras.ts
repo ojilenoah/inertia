@@ -1,6 +1,6 @@
 import type { Item, ItemState, Project, ShapeSpec } from "@moshion/engine";
 import { lineShape, pinAt, pinQuad } from "@moshion/engine";
-import { followOffset, groupChain, itemState, itemsInGroup, motionAt, numAt, pathPivot, pathTransform, pathTransformZ, sampleKeys, pieceFx, resolveItem, shapeAt, splitPieces, textAnimOf, textUnit } from "@moshion/engine";
+import { followOffset, groupChain, itemState, itemsInGroup, letterFonts, motionAt, numAt, pathPivot, pathTransform, pathTransformZ, sampleKeys, pieceFx, resolveItem, shapeAt, splitPieces, textAnimOf, textUnit } from "@moshion/engine";
 import { outlinePoints } from "./shapeMorph";
 
 type Pt = [number, number];
@@ -414,7 +414,7 @@ export function depthStep(it: Item, base: string): { dx: number; dy: number; col
 
 /* ---------------- letters along a path ---------------- */
 /** One letter placed on a path: its width, and the 2D matrix (a b c d e f) that puts it on the canvas. */
-export type Glyph = { ch: string; w: number; m: [number, number, number, number, number, number]; a: number };
+export type Glyph = { ch: string; i: number; w: number; m: [number, number, number, number, number, number]; a: number };
 /** Items text can run along: lines, motion paths and anything with an outline (circle, square, star, shapes…). */
 /** Items that can ride along something (everything that's drawn, except lines and paths themselves). */
 export const canRide = (it: Item) => !["line", "motion", "audio", "camera"].includes(it.kind);
@@ -580,7 +580,11 @@ export function pathGlyphs(project: Project, item: Item, t: number, sans: string
   const font = pathFont(item, fs, sans), k = size / fs;
   const spacing = (numAt(item, "letterSpacing", local) ?? item.letterSpacing ?? -0.04) * size;
   const chars = [...textCase(item.text ?? "", item.textCase).replace(/\s*\n\s*/g, " ")];
-  const widths = chars.map((ch) => charW(font, ch) * k + spacing);
+  const fonts = letterFonts(item, local);
+  const widths = chars.map((ch, i) => {
+    const family = fonts?.get(i), fontForChar = family ? pathFont({ ...item, fontFamily: family }, fs, sans) : font;
+    return charW(fontForChar, ch) * k + spacing;
+  });
   const textW = widths.reduce((a, b) => a + b, 0);
   const tilt = (pathTiltOf(item, local) * Math.PI) / 180;
   const { total, at } = runPath(src, o, Math.abs(Math.sin(tilt)) > 0.7);
@@ -607,7 +611,7 @@ export function pathGlyphs(project: Project, item: Item, t: number, sans: string
     // the far side of a tilted shape shows letters from behind (mirrored)
     const back = ax[0] * by[1] - ax[1] * by[0] < 0;
     const a = back ? (o.far === "hide" ? 0 : o.far === "fade" ? 0.25 : 1) : 1;
-    if (a > 0) out.push({ ch, w: w - spacing, m: [ax[0], ax[1], by[0], by[1], O[0], O[1]], a });
+    if (a > 0) out.push({ ch, i, w: w - spacing, m: [ax[0], ax[1], by[0], by[1], O[0], O[1]], a });
   });
   const c = place(middle);
   return { glyphs: out, size, font: pathFont(item, size, sans), center: { x: c.O[0], y: c.O[1], angle: (Math.atan2(c.ax[1], c.ax[0]) * 180) / Math.PI } };

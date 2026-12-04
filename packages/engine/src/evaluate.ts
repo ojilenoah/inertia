@@ -210,6 +210,7 @@ function inOut(kind: string, p: number, dir: 1 | -1, s: ItemState) {
     case "rotate": s.rz += dir * off * -90; s.opacity *= e; break;
     case "flip": s.ry += dir * off * 90; s.opacity *= Math.min(1, e * 1.5); break;
     case "zoom": s.scale *= 1 + off * 0.5; s.blur = (s.blur ?? 0) + off * 12; s.opacity *= e; break;
+    case "neon": s.opacity *= e; break;
     case "typewriter": s.reveal = Math.min(s.reveal ?? 1, p); break;
   }
 }
@@ -221,7 +222,10 @@ function applyAnim(item: Item, local: Seconds, s: ItemState) {
   // whole-item In/Out (text-by-letter ones are applied per piece in textanim.ts)
   if (a.in && !a.in.unit && a.in.dur > 0) {
     const t0 = a.in.at ?? 0;
-    if (local < t0 + a.in.dur) inOut(a.in.kind, Math.min(1, Math.max(0, (local - t0) / a.in.dur)), 1, s);
+    if (local < t0 + a.in.dur && a.in.kind !== "draw") inOut(a.in.kind, Math.min(1, Math.max(0, (local - t0) / a.in.dur)), 1, s);
+  }
+  if (item.kind === "line" && a.in?.kind === "draw" && !a.in.unit && a.in.dur > 0) {
+    s.draw = Math.min(1, Math.max(0, (local - (a.in.at ?? 0)) / a.in.dur));
   }
   if (a.out && !a.out.unit && a.out.dur > 0) {
     const t1 = life - (a.out.at ?? 0);

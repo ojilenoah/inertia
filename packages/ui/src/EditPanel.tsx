@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import type { Background, InOutKind, Item, ItemAnim, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
 import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
-import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, setColor, setNum, setRangeColor } from "@moshion/engine";
+import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, setColor, setNum, setRangeColor, setRangeFont } from "@moshion/engine";
 import type { ItemFx } from "@moshion/engine";
 import { motionTimes, rowBelow } from "@moshion/engine";
 import { SHAPES_LIST, motionBlocks, setShape, shapeAt, strokeFor } from "@moshion/engine";
@@ -29,6 +29,7 @@ import { atPickedKeys, toggleLock } from "./editing";
 import { scrub } from "./scrub";
 import { importFiles } from "./media";
 import { useBrand } from "./brand";
+import { importBrandFont, pickFontFile } from "./fontfiles";
 import { RotationGimbal } from "./Gizmo";
 import { groupValues } from "@moshion/engine";
 import { PARTICLE_DEFAULTS } from "@moshion/engine";
@@ -47,44 +48,76 @@ export const FONTS = [
   "Playfair Display", "DM Serif Display", "Instrument Serif", "Fraunces", "Lora",
   "JetBrains Mono", "Space Mono", "Caveat", "Pacifico", "Permanent Marker",
 ];
-const FONT_KINDS: [string, string[]][] = [
-  ["Sans", ["Geist", "Inter", "Manrope", "Sora", "Poppins", "Montserrat", "Space Grotesk"]],
-  ["Display", ["Unbounded", "Syne", "Archivo Black", "Anton", "Bebas Neue", "Oswald", "Righteous"]],
-  ["Serif", ["Playfair Display", "DM Serif Display", "Instrument Serif", "Fraunces", "Lora"]],
-  ["Mono", ["JetBrains Mono", "Space Mono"]],
-  ["Hand", ["Caveat", "Pacifico", "Permanent Marker"]],
-];
-/** The font picker: the current font up top; open it to search or browse by kind, each font shown in itself. */
-function FontPicker({ value, sample, onChange }: { value: string; sample: string; onChange: (f: string) => void }) {
+/** A font grid with nested library tabs; compact mode is used for individual letter ranges. */
+function FontPicker({ value, onChange, compact = false }: { value: string; onChange: (f: string) => void; compact?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [fontTab, setFontTab] = useState<"default" | "custom">("default");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [q, setQ] = useState("");
-  const [kind, setKind] = useState<string | null>(null);
-  const words = (sample.trim().split(/\s+/).slice(0, 2).join(" ") || "Aa").slice(0, 14);
-  const brandFonts = useBrand().fonts;
-  const kinds: [string, string[]][] = brandFonts.length ? [["Brand", brandFonts], ...FONT_KINDS] : FONT_KINDS;
-  const list = FONTS.filter((f) => (!q || f.toLowerCase().includes(q.toLowerCase())) && (!kind || kinds.find((k) => k[0] === kind)?.[1].includes(f)));
+  const brand = useBrand();
+  const matches = (name: string) => !q || name.toLowerCase().includes(q.toLowerCase());
+  const defaultFonts = FONTS.filter(matches).map((name) => ({ name, family: name }));
+  const customFonts = (brand.customFonts ?? []).filter((font) => matches(font.name));
+  const selectedName = [...defaultFonts, ...customFonts].find((font) => font.family === value)?.name ?? value;
+  const addFont = async () => {
+    try {
+      const file = await pickFontFile();
+      if (!file) return;
+      const font = await importBrandFont(file);
+      onChange(font.family);
+      setOpen(false);
+      st().toast(`Added font: ${font.name}`);
+    } catch (error) {
+      st().toast(`Couldn't add font: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   return (
-    <div className="fpick">
-      <button className="fcur" onClick={() => setOpen(!open)} title="Choose a font">
-        <span className="fsample" style={{ fontFamily: `"${value}"` }}>{words}</span>
-        <span className="fname">{value}</span>
+    <div className={"fpick" + (compact ? " compact" : "")}>
+      {compact && <button className="fcur" onClick={() => setOpen(!open)} title="Choose a font">
+        <span className="fsample" style={{ fontFamily: `"${value}"` }}>text</span>
+        <span className="fname">{selectedName}</span>
         <Icon name="chev" size={12} className={open ? "up" : ""} />
-      </button>
-      {open && <>
-        <div className="fbar2">
-          <input placeholder="Search fonts" value={q} autoFocus onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
-        </div>
-        <div className="fkinds">
-          <button className={!kind ? "on" : ""} onClick={() => setKind(null)}>All</button>
-          {kinds.map(([k]) => <button key={k} className={kind === k ? "on" : ""} onClick={() => setKind(kind === k ? null : k)}>{k}</button>)}
-        </div>
-        <div className="fontlist">
-          {list.map((f) => (
-            <button key={f} className={value === f ? "on" : ""} style={{ fontFamily: `"${f}"` }} onClick={() => onChange(f)} title={f}>
-              <span className="fa">{words}</span><span className="fn">{f}</span>
+      </button>}
+      {(!compact || open) && <>
+        <div className="font-picker-head">
+          {searchOpen ? <>
+            <input autoFocus className="font-search" placeholder="Search fonts" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+            <button className="font-search-toggle on" aria-label="Close font search" title="Close search" onClick={() => { setSearchOpen(false); setQ(""); }}>
+              <Icon name="x" size={15} />
             </button>
-          ))}
-          {!list.length && <span className="hint" style={{ padding: 8 }}>No font matches</span>}
+          </> : <>
+            <div className="font-subtabs" role="tablist" aria-label="Font library">
+              <button role="tab" aria-selected={fontTab === "default"} className={fontTab === "default" ? "on" : ""} onClick={() => setFontTab("default")}>Default</button>
+              <button role="tab" aria-selected={fontTab === "custom"} className={fontTab === "custom" ? "on" : ""} onClick={() => setFontTab("custom")}>My fonts</button>
+            </div>
+            <button className="font-search-toggle" aria-label="Search fonts" title="Search fonts" onClick={() => { setSearchOpen(true); setQ(""); }}>
+              <Icon name="search" size={15} />
+            </button>
+          </>}
+        </div>
+        <div className="font-grid">
+          {fontTab === "default" && <>
+            {defaultFonts.map((font) => (
+              <button key={font.family} className={"font-tile" + (value === font.family ? " on" : "")} onClick={() => { onChange(font.family); if (compact) setOpen(false); }} title={font.name}>
+                <span className="font-tile-name">{font.name}</span>
+                <span className="font-tile-sample" style={{ fontFamily: `"${font.family}"` }}>text</span>
+              </button>
+            ))}
+            {!defaultFonts.length && <span className="hint">No matches</span>}
+          </>}
+          {fontTab === "custom" && <>
+            {customFonts.map((font) => (
+              <button key={font.id} className={"font-tile" + (value === font.family ? " on" : "")} onClick={() => { onChange(font.family); if (compact) setOpen(false); }} title={font.name}>
+                <span className="font-tile-name">{font.name}</span>
+                <span className="font-tile-sample" style={{ fontFamily: `"${font.family}"` }}>text</span>
+              </button>
+            ))}
+            <button className="font-tile font-tile-add" onClick={addFont} title="Add a TTF, OTF, WOFF or WOFF2 font file">
+              <span className="font-tile-name">Add font file</span>
+              <span className="font-tile-sample"><Icon name="plus" size={18} /> Import</span>
+            </button>
+            {!customFonts.length && <span className="font-empty">Imported fonts appear here</span>}
+          </>}
         </div>
       </>}
     </div>
@@ -320,29 +353,40 @@ function ItemFxSection({ item, canvas }: { item?: Item; canvas?: boolean }) {
   );
 }
 
-/** Letters with their own colour: select letters in the text box, pick a colour. Colours follow keyframes. */
-function LetterColors({ item, local }: { item: Item; local: number }) {
+/** Letter colour and font overrides, which follow the item's keyframes. */
+function LetterStyles({ item, local }: { item: Item; local: number }) {
   const { edit, toast } = st();
   const ranges = item.textRanges ?? [];
   const text = item.text ?? "";
-  const addFromSelection = (color: string) => {
+  const addFromSelection = (kind: "color" | "font", color?: string) => {
     const ta = document.querySelector<HTMLTextAreaElement>(".epanel textarea.ptext");
     const a = ta?.selectionStart ?? 0, b = ta?.selectionEnd ?? 0;
     if (b <= a) { toast("Select some letters in the text box first"); return; }
-    edit((d) => { const it = d.items.find((q) => q.id === item.id); if (!it) return; (it.textRanges ??= []).push({ id: uid("rg"), start: a, end: b, color }); });
+    edit((d) => {
+      const it = d.items.find((q) => q.id === item.id);
+      if (!it) return;
+      (it.textRanges ??= []).push({ id: uid("rg"), start: a, end: b, ...(kind === "color" ? { color: color ?? "#111111" } : { fontFamily: item.fontFamily ?? "Geist" }) });
+    });
   };
   return (
     <>
-      <div className="psub">Letter colours</div>
+      <div className="psub">Letter styling</div>
       <div className="lcrow">
-        <span className="hint" style={{ margin: 0 }}>Select letters above, then pick:</span>
-        <Color value={undefined} onChange={(c) => c && addFromSelection(c)} />
+        <span className="hint" style={{ margin: 0 }}>Select letters above, then add a style:</span>
+        <Color value={undefined} onChange={(c) => c && addFromSelection("color", c)} />
+        <button className="chip" title="Apply a font to the selected letters" onClick={() => addFromSelection("font")}>Font</button>
       </div>
       {ranges.map((rg) => (
         <div key={rg.id} className="lcrow">
-          <span className="lcpreview" style={{ color: rangeColorAt(rg, local) }}>“{text.slice(rg.start, rg.end) || "…"}”</span>
+          <span className="lcpreview" style={{
+            color: rg.color !== undefined || rg.keys?.length ? rangeColorAt(rg, local, item.color ?? "#111111") : undefined,
+            fontFamily: rg.fontFamily !== undefined || rg.fontKeys?.length ? `"${rangeFontAt(rg, local, item.fontFamily ?? "Geist")}"` : undefined,
+          }}>“{text.slice(rg.start, rg.end) || "…"}”</span>
           <span className="sp" />
-          <Color value={rangeColorAt(rg, local)} onChange={(c) => c && edit((d) => { const it = d.items.find((q) => q.id === item.id); if (it) setRangeColor(it, rg.id, st().t, c); }, false)} />
+          {(rg.color !== undefined || rg.keys?.length) && <Color value={rangeColorAt(rg, local, item.color ?? "#111111")} onChange={(c) => c && edit((d) => { const it = d.items.find((q) => q.id === item.id); if (it) setRangeColor(it, rg.id, st().t, c); }, false)} />}
+          {(rg.fontFamily !== undefined || rg.fontKeys?.length) && <div style={{ flex: 1, minWidth: 0 }}>
+            <FontPicker compact value={rangeFontAt(rg, local, item.fontFamily ?? "Geist")} onChange={(f) => edit((d) => { const it = d.items.find((q) => q.id === item.id); if (it) setRangeFont(it, rg.id, st().t, f); }, false)} />
+          </div>}
           <button className="chip" title="Remove" onClick={() => edit((d) => { const it = d.items.find((q) => q.id === item.id); if (!it?.textRanges) return; it.textRanges = it.textRanges.filter((q) => q.id !== rg.id); if (!it.textRanges.length) delete it.textRanges; })}>×</button>
         </div>
       ))}
@@ -692,7 +736,7 @@ const TGLYPH: Record<string, string> = {
 
 /** Tiny picture of each animation preset. */
 const GLYPH: Record<string, string> = {
-  none: "M8 12h8", fade: "M5 12h3M10 12h3M15 12h4", slideUp: "M12 19V6M7 11l5-5 5 5", slideDown: "M12 5v13M7 13l5 5 5-5",
+  none: "M8 12h8", fade: "M5 12h3M10 12h3M15 12h4", draw: "M4 19L10 13L14 16L20 6", slideUp: "M12 19V6M7 11l5-5 5 5", slideDown: "M12 5v13M7 13l5 5 5-5",
   slideLeft: "M19 12H6M11 7l-5 5 5 5", slideRight: "M5 12h13M13 7l5 5-5 5", scale: "M8 8h8v8H8zM4 4h16v16H4z", pop: "M12 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12zM12 2v2M12 20v2M2 12h2M20 12h2",
   blur: "M6 9h12M4 12h16M6 15h12", rotate: "M19 12a7 7 0 1 1-2-5M19 4v4h-4", flip: "M12 3v18M6 7l-3 5 3 5M18 7l3 5-3 5", zoom: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14zM21 21l-4.3-4.3M8 11h6M11 8v6",
   typewriter: "M4 18h3M9 18h3M14 18h2M17 6v12", float: "M4 14c3-4 5-4 8 0s5 4 8 0", pulse: "M3 12h4l2-5 3 10 2-5h7", spin: "M20 12a8 8 0 1 1-3-6.2M20 4v4h-4",
@@ -802,7 +846,7 @@ export function EditPanel() {
   const ref = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [animTab, setAnimTab] = useState<"in" | "out" | "loop" | "change">("in");
-  const [textTab, setTextTab] = useState<"type" | "colour" | "box" | "tricks">("type");
+  const [textTab, setTextTab] = useState<"type" | "fonts" | "colour" | "box" | "tricks">("type");
   // Position card: position & size | 3D · Effects card: effects | opacity & blend
   const [posTab, setPosTab] = useState<"pos" | "3d" | "pin">("pos");
   const [fxTab, setFxTab] = useState<"fx" | "blend">("fx");
@@ -1027,7 +1071,8 @@ export function EditPanel() {
         const life = item.end - item.start;
         const isText = item.kind === "text";
         const setA = (fn: (a: ItemAnim) => void, commit = true) => setF((it) => { it.anim = JSON.parse(JSON.stringify(it.anim ?? {})); fn(it.anim!); }, commit);
-        const kinds = (Object.keys(IN_OUT_LABEL) as InOutKind[]).filter((k) => k !== "typewriter" || isText);
+        const hasNeonPreset = ["shape", "rect", "ellipse", "star", "line"].includes(item.kind);
+        const kinds = (Object.keys(IN_OUT_LABEL) as InOutKind[]).filter((k) => (k !== "typewriter" || isText) && (k !== "draw" || item.kind === "line") && (k !== "neon" || hasNeonPreset));
         const tkinds = Object.keys(TEXT_ANIM_LABEL) as TextAnimKind[];
         const show = (slot: "in" | "out" | "loop") => setUI({ animPreview: { itemId: id, slot } });
         /** keep timing when switching preset; text presets remember letters/words/lines and stagger */
@@ -1043,13 +1088,14 @@ export function EditPanel() {
         };
         const pick = (slot: "in" | "out") => {
           const cur = A[slot];
+          const visibleKinds = kinds.filter((k) => k !== "draw" || slot === "in");
           return (
             <>
               <div className="acards">
                 <button className={!cur ? "on" : ""} onClick={() => { setA((a) => { delete a[slot]; }); setUI({ animPreview: null }); }}><AnimGlyph k="none" /><span>None</span></button>
-                {kinds.map((k) => (
+                {visibleKinds.map((k) => (
                   <button key={k} className={cur && !cur.unit && cur.kind === k ? "on" : ""} onClick={() => choose(slot, k, false)}
-                    onPointerEnter={() => cur && !cur.unit && cur.kind === k && show(slot)}><AnimGlyph k={k} out={slot === "out"} /><span>{IN_OUT_LABEL[k]}</span></button>
+                  onPointerEnter={() => cur && !cur.unit && cur.kind === k && show(slot)}><AnimGlyph k={k === "neon" ? "flicker" : k} out={slot === "out"} /><span>{IN_OUT_LABEL[k]}</span></button>
                 ))}
               </div>
               {isText && <>
@@ -1160,18 +1206,16 @@ export function EditPanel() {
       case "line": {
         const l = item.line!;
         const setL = (fn: (x: LineSpec) => void, commit = true) => setF((it) => { if (it.line) fn(it.line); }, commit);
-        const draw = lookAt(item, t - item.start).draw;
         return (
           <>
             <Row label="Colour"><Color value={l.color} onChange={(c) => c && setL((x) => { x.color = c; }, false)} /></Row>
             <Row label="Width"><Slider value={l.width} min={1} max={80} step={1} fmt={(v) => `${Math.round(v)}px`} onChange={(v) => setL((x) => { x.width = v; }, false)} /></Row>
             <Row label="Style"><Seg value={l.dash} options={[["solid", "—"], ["dash", "- -"], ["dot", "···"], ["dashdot", "-·-"]]} onChange={(v) => setL((x) => { x.dash = v as LineSpec["dash"]; })} /></Row>
-            <Row label="Arrows"><Seg value={l.arrow} options={[["none", "None"], ["end", "→"], ["start", "←"], ["both", "↔"]]} onChange={(v) => setL((x) => { x.arrow = v as LineSpec["arrow"]; })} /></Row>
-            <Row label="Ends"><Seg value={l.cap} options={[["round", "Round"], ["butt", "Flat"]]} onChange={(v) => setL((x) => { x.cap = v as LineSpec["cap"]; })} /></Row>
+            <Row label="Arrowheads"><Seg value={l.arrow} options={[["none", "None"], ["end", "→"], ["start", "←"], ["both", "↔"]]} onChange={(v) => setL((x) => { x.arrow = v as LineSpec["arrow"]; })} /></Row>
+            <Row label="Ends"><Seg value={l.cap} options={[["round", "Round"], ["butt", "Flat"], ["point", "Point"]]} onChange={(v) => setL((x) => { x.cap = v as LineSpec["cap"]; })} /></Row>
+            <Row label="Marching ants"><Seg value={l.marchingAnts ? "on" : "off"} options={[["off", "Off"], ["on", "On"]]} onChange={(v) => setL((x) => { x.marchingAnts = v === "on" || undefined; })} /></Row>
+            {l.marchingAnts && <Row label="Ant speed"><Slider value={l.marchingSpeed ?? 1} min={0.25} max={3} step={0.05} fmt={(v) => `${v.toFixed(2)}×`} onChange={(v) => setL((x) => { x.marchingSpeed = v; }, false)} /></Row>}
             <Row label="Corners"><Slider value={l.round ?? 0} min={0} max={300} step={1} fmt={(v) => (v ? `${Math.round(v)}px` : "Sharp")} onChange={(v) => setL((x) => { x.round = v || undefined; }, false)} /></Row>
-            <div className="psub">Draw on</div>
-            <Row label="End"><Slider value={draw} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setF((it) => { setLook(it, "draw", st().t, v); }, false)} /></Row>
-            <Row label="Start"><Slider value={lookAt(item, t - item.start).drawStart} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setF((it) => { setLook(it, "drawStart", st().t, v); }, false)} /></Row>
           </>
         );
       }
@@ -1204,12 +1248,11 @@ export function EditPanel() {
             <textarea className="ptext" value={textAt(item, t - item.start).text} rows={2} placeholder="Type your text"
               onFocus={() => st().checkpoint()} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => setF((it) => { setText(it, st().t, e.target.value); }, false)} />
             <div className="atabs2" role="tablist">
-              {([["type", "Type", "Font, size and spacing"], ["colour", "Colour", "Fill, gradient, picture or video, outline"], ["box", "Box", "A coloured box behind the text"], ["tricks", "Tricks", "Count up, scramble, cursor"]] as const).map(([k, l, tip]) => (
+              {([["type", "Type", "Size, spacing and text style"], ["fonts", "Fonts", "Choose a font"], ["colour", "Colour", "Fill, gradient, picture or video, outline"], ["box", "Box", "A coloured box behind the text"], ["tricks", "Tricks", "Count up, scramble, cursor"]] as const).map(([k, l, tip]) => (
                 <button key={k} role="tab" className={textTab === k ? "on" : ""} title={tip} onClick={() => setTextTab(k)}>{l}{(k === "box" && item.textBg) || (k === "tricks" && item.textFx) ? <i /> : null}</button>
               ))}
             </div>
             {textTab === "type" && <>
-            <FontPicker value={item.fontFamily ?? "Geist"} sample={textAt(item, t - item.start).text} onChange={(f) => setF((it) => { it.fontFamily = f; })} />
             <Row label="Size"><div className="f2w">
               <Slider value={numAt(item, "fontSize", t - item.start)} min={8} max={600} onChange={(v) => setF((it) => { setNum(it, "fontSize", st().t, v); }, false)} fmt={() => ""} />
               <Num label="px" value={numAt(item, "fontSize", t - item.start)} step={0.5} onChange={(v) => setF((it) => { setNum(it, "fontSize", st().t, Math.max(4, Math.round(v))); }, false)} />
@@ -1236,6 +1279,7 @@ export function EditPanel() {
 
               <button className="chip" style={{ marginTop: 8 }} onClick={() => setUI({ panel: null, editingText: item.id })}>Type on the canvas</button>
             </>}
+            {textTab === "fonts" && <FontPicker value={item.fontFamily ?? "Geist"} onChange={(f) => setF((it) => { it.fontFamily = f; })} />}
             {textTab === "colour" && <>
             <Row label="Type"><Seg value={item.textFill ? item.textFill.kind : grad ? "grad" : "solid"} options={[["solid", "Solid"], ["grad", "Gradient"], ["image", "Image"], ["video", "Video"]]} onChange={(v) => {
               if (v === "image") { pickImageFile().then((f) => { if (f) setF((it) => { it.textFill = { kind: "image", url: f.url }; delete it.textGradient; }); }); return; }
@@ -1254,7 +1298,7 @@ export function EditPanel() {
               <Row label="Zoom"><Slider value={item.textFill.zoom ?? 1} min={1} max={4} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setF((it) => { it.textFill = { ...it.textFill!, zoom: v }; }, false)} /></Row>
             </>}
             {!grad && !item.textFill && <Row label="Colour"><Color value={colorAt(item, "color", t - item.start)} onChange={(c) => setF((it) => { setColor(it, "color", st().t, c ?? "#111111"); }, false)} /></Row>}
-            <LetterColors item={item} local={t - item.start} />
+            <LetterStyles item={item} local={t - item.start} />
             {grad && <>
               <Row label="From"><Color value={grad.from} onChange={(c) => setF((it) => { it.textGradient = { ...it.textGradient!, from: c ?? "#111111" }; }, false)} /></Row>
               <Row label="To"><Color value={grad.to} onChange={(c) => setF((it) => { it.textGradient = { ...it.textGradient!, to: c ?? "#E0571A" }; }, false)} /></Row>
@@ -1748,7 +1792,7 @@ function SceneBody({ bgId }: { bgId?: string }) {
           </Row>
           {bg.src && <Row label="Plays"><Seg value={bg.once ? "once" : "loop"} options={[["loop", "On a loop"], ["once", "Once"]]} onChange={(v) => setBg((b) => { b.once = v === "once" || undefined; })} /></Row>}
         </>}
-        {bg.kind !== "video" && <Row label={bg.colors.length > 1 ? "Colours" : "Colour"}>
+        {bg.kind !== "video" && <Row label={bg.kind === "solid" ? "Colour" : bg.colors.length > 1 ? "Colours" : "Colour"}>
           <div className="gcols">
             {(bg.kind === "solid" ? bgNow!.colors.slice(0, 1) : bgNow!.colors).map((c, i) => (
               <span key={i} className="gcol" style={{ background: c }} title={`${c} · click to change`}>
@@ -1771,7 +1815,8 @@ function SceneBody({ bgId }: { bgId?: string }) {
       </>}
       </>}
 
-      {tab === "looks" && (Object.keys(SCENE_EFFECTS) as SceneEffectKind[]).map((k) => {
+      {tab === "looks" && <>
+      {(Object.keys(SCENE_EFFECTS) as SceneEffectKind[]).map((k) => {
         const part = bgId ? bgs.find((q) => q.id === bgId) : undefined;
         const f = project.effects.find((e) => e.kind === k && (!part || (e.start < part.end - 0.01 && e.end > part.start + 0.01)));
         return (
@@ -1798,6 +1843,7 @@ function SceneBody({ bgId }: { bgId?: string }) {
           </div>
         );
       })}
+      </>}
     </>
   );
 }

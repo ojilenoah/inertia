@@ -185,8 +185,8 @@ export interface Item {
   numKeys?: Partial<Record<import("./morph").NumKey, Keyframe[]>>;
   /** Keyframes for colours (text colour, fill, border). */
   colorKeys?: Partial<Record<import("./morph").ColorKey, { t: Seconds; v: string }[]>>;
-  /** Text: letters with their own colour (start..end, end exclusive), which can change at keyframes too. */
-  textRanges?: { id: string; start: number; end: number; color: string; keys?: { t: Seconds; v: string }[] }[];
+  /** Text: letter ranges with their own colour and/or font (start..end, end exclusive), which can change at keyframes too. */
+  textRanges?: { id: string; start: number; end: number; color?: string; keys?: { t: Seconds; v: string }[]; fontFamily?: string; fontKeys?: { t: Seconds; v: string }[] }[];
   /** Item effects (shiny edges, glass, glitch…), applied in order. */
   fx?: import("./itemfx").ItemFx[];
   /** kind "shape": which shape and its settings. */
@@ -213,7 +213,7 @@ export interface Item {
   anim?: ItemAnim;
 }
 
-export type InOutKind = "fade" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "scale" | "pop" | "blur" | "rotate" | "flip" | "zoom" | "typewriter";
+export type InOutKind = "fade" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "scale" | "pop" | "blur" | "rotate" | "flip" | "zoom" | "typewriter" | "draw" | "neon";
 export type LoopKind = "float" | "pulse" | "spin" | "sway" | "wiggle" | "breathe" | "drift" | "kenburns";
 /**
  * An In or Out. `at`: for In, seconds after the item starts before it begins; for Out, seconds
@@ -235,7 +235,8 @@ export interface ItemAnim {
 }
 export const IN_OUT_LABEL: Record<InOutKind, string> = {
   fade: "Fade", slideUp: "Slide up", slideDown: "Slide down", slideLeft: "Slide left", slideRight: "Slide right",
-  scale: "Scale", pop: "Pop", blur: "Blur", rotate: "Rotate", flip: "Flip 3D", zoom: "Zoom", typewriter: "Typewriter",
+  scale: "Scale", pop: "Pop", blur: "Blur", rotate: "Rotate", flip: "Flip 3D", zoom: "Zoom", typewriter: "Typewriter", draw: "Draw by stroke",
+  neon: "Neon",
 };
 export const LOOP_LABEL: Record<LoopKind, string> = {
   float: "Float", pulse: "Pulse", spin: "Spin", sway: "Sway", wiggle: "Wiggle", breathe: "Breathe", drift: "Drift", kenburns: "Ken Burns",
@@ -301,7 +302,7 @@ export const SCENE_EFFECTS: Record<SceneEffectKind, string> = {
   camcorder: "Camcorder", glitch: "Glitch", film: "Old film", chroma: "RGB split",
 };
 
-export type BgKind = "solid" | "linear" | "radial" | "conic" | "mesh" | "aurora" | "video";
+export type BgKind = "solid" | "linear" | "radial" | "conic" | "mesh" | "aurora" | "video" | "paper";
 /** A background clip on the canvas track. Cut it to change the background over time. */
 export interface Background {
   id: string;
@@ -411,4 +412,6 @@ export type ItemState = Record<Prop, number> & {
   blur?: number;
   /** Share of text characters shown (typewriter), 0..1. */
   reveal?: number;
+  /** Share of a line revealed by its Draw by stroke In animation, 0..1. */
+  draw?: number;
 };

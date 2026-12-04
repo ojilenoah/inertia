@@ -6,9 +6,9 @@ import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain,
 import type { Layer } from "@moshion/engine";
 import { ChartView, ParticlesView } from "./newitems";
 import { BoardPlane, fitCam, useStills, type Cam } from "./Board";
-import { itemFxFilter, keyTimes, letterColors, numAt, pathPivot, pathTransform, resolveItem, setNum } from "@moshion/engine";
+import { itemFxFilter, keyTimes, letterColors, letterFonts, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, setNum } from "@moshion/engine";
 import { subLine } from "@moshion/engine";
-import { arrowHeads, dashArray, fxOpt, hexA, lineShape, setText } from "@moshion/engine";
+import { arrowHeads, dashArray, fxOpt, hexA, lineShape, setText, taperedEnds } from "@moshion/engine";
 import type { SceneEffect } from "@moshion/engine";
 import type { MorphChar } from "@moshion/engine";
 import { isPinned, pinCSS, pinHAt } from "@moshion/engine";
@@ -151,13 +151,13 @@ function pathTextClip(project: Project, it: Item, t: number): string | undefined
 }
 
 /** Text running along a line, motion path or shape outline: each letter placed by its own matrix. */
-function TextOnPath({ item, s, g, clip }: { item: Item; s: ItemState; g: { glyphs: Glyph[]; size: number }; clip?: string }) {
+function TextOnPath({ item, s, g, clip, fonts }: { item: Item; s: ItemState; g: { glyphs: Glyph[]; size: number }; clip?: string; fonts?: Map<number, string> | null }) {
   return (
     <svg className="tpath" width="100%" height="100%" style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none", opacity: s.opacity, filter: lookFilter(item), clipPath: clip }}>
       <g fontSize={g.size} fontWeight={item.fontWeight ?? 800} fontStyle={item.italic ? "italic" : undefined} fill={item.color ?? "#111"}
         fontFamily={item.fontFamily ? `"${item.fontFamily}", var(--sans)` : "var(--sans)"} dominantBaseline="central" textRendering="geometricPrecision">
         {/* every letter can be picked (and dragged along) as the text itself, wherever it sits along the path */}
-        {g.glyphs.map((q, i) => <text key={i} data-pathtext={item.id} style={{ pointerEvents: "auto", cursor: "grab" }} x={-q.w / 2} y={0} opacity={q.a < 1 ? q.a : undefined} transform={`matrix(${q.m.map((v) => +v.toFixed(4)).join(" ")})`}>{q.ch}</text>)}
+        {g.glyphs.map((q, i) => <text key={i} data-pathtext={item.id} style={{ pointerEvents: "auto", cursor: "grab", fontFamily: fonts?.get(q.i) ? `"${fonts.get(q.i)}", var(--sans)` : undefined }} x={-q.w / 2} y={0} opacity={q.a < 1 ? q.a : undefined} transform={`matrix(${q.m.map((v) => +v.toFixed(4)).join(" ")})`}>{q.ch}</text>)}
       </g>
     </svg>
   );
@@ -218,11 +218,14 @@ const appSans = () => {
   return v || "sans-serif";
 };
 
-/** Text where some letters have their own colour. */
-function ColoredText({ text, colors }: { text: string; colors: Map<number, string> }) {
-  const runs: { s: string; c?: string }[] = [];
-  [...text].forEach((ch, i) => { const c = colors.get(i); const last = runs[runs.length - 1]; if (last && last.c === c) last.s += ch; else runs.push({ s: ch, c }); });
-  return <>{runs.map((r, i) => (r.c ? <span key={i} style={{ color: r.c, WebkitTextFillColor: r.c }}>{r.s}</span> : r.s))}</>;
+/** Text where selected letters have their own colour and/or font. */
+function ColoredText({ text, colors, fonts, offset = 0 }: { text: string; colors?: Map<number, string> | null; fonts?: Map<number, string> | null; offset?: number }) {
+  const runs: { s: string; c?: string; f?: string }[] = [];
+  [...text].forEach((ch, i) => {
+    const c = colors?.get(offset + i), f = fonts?.get(offset + i), last = runs[runs.length - 1];
+    if (last && last.c === c && last.f === f) last.s += ch; else runs.push({ s: ch, c, f });
+  });
+  return <>{runs.map((r, i) => (r.c || r.f ? <span key={i} style={{ color: r.c, WebkitTextFillColor: r.c, fontFamily: r.f ? `"${r.f}", var(--sans)` : undefined }}>{r.s}</span> : r.s))}</>;
 }
 
 /** Text whose letters / words / lines animate one by one. Letters of a word stay together when wrapping. */
@@ -248,7 +251,7 @@ function useImageSize(url: string | undefined) {
   return url ? sizes.get(url) : undefined;
 }
 
-function AnimatedText({ item, text, local, colors, fill }: { item: Item; text: string; local: number; colors?: Map<number, string> | null; fill?: LetterFill }) {
+function AnimatedText({ item, text, local, colors, fonts, fill }: { item: Item; text: string; local: number; colors?: Map<number, string> | null; fonts?: Map<number, string> | null; fill?: LetterFill }) {
   const unit = textUnit(item);
   const pieces = splitPieces(text, unit);
   const n = pieces.filter((p) => p.anim).length;
@@ -258,14 +261,15 @@ function AnimatedText({ item, text, local, colors, fill }: { item: Item; text: s
     if (!p.anim) return p.text;
     i++;
     const f = pieceFx(item, local, i, n, p.text);
-    const own = colors?.get(at);
+    const own = colors?.get(at), ownFont = fonts?.get(at);
     return (
       <span key={key} ref={(el) => fillLetter(el, fill)} style={{
         display: "inline-block", whiteSpace: "pre", opacity: f.o, color: fill ? "transparent" : f.color ?? own,
+        fontFamily: ownFont ? `"${ownFont}", var(--sans)` : undefined,
         ...(fill ? { backgroundImage: fill.image, backgroundRepeat: "no-repeat", WebkitBackgroundClip: "text", backgroundClip: "text" } : {}),
         transform: `translate(${f.dx}px, ${f.dy}px) rotate(${f.r}deg) rotateY(${f.ry}deg) rotateX(${f.rx}deg) skewX(${f.sk}deg) scale(${f.s * f.sx}, ${f.s * f.sy})`,
         filter: f.blur ? `blur(${f.blur}px)` : undefined,
-      }}>{f.text ?? p.text}</span>
+      }}>{colors || fonts ? <ColoredText text={f.text ?? p.text} colors={colors} fonts={fonts} offset={at} /> : f.text ?? p.text}</span>
     );
   };
   if (unit !== "letter") return <>{pieces.map(one)}</>;
@@ -281,7 +285,7 @@ function AnimatedText({ item, text, local, colors, fill }: { item: Item; text: s
  * Text changing between two text keyframes, in place: shared letters slide from their old spot to their new one, the
  * others leave or arrive where they stand (in the chosen kind of change), and the text never spreads sideways.
  */
-function MorphText({ item, tx }: { item: Item; tx: { morph?: MorphChar[]; from?: string; to?: string; u?: number } }) {
+function MorphText({ item, tx, fonts }: { item: Item; tx: { morph?: MorphChar[]; from?: string; to?: string; u?: number }; fonts?: Map<number, string> | null }) {
   const size = item.fontSize ?? 100, lh = size * (item.lineHeight ?? 0.9), pad = item.textBg ? item.textPad ?? 24 : 0;
   const font = `${item.italic ? "italic " : ""}${item.fontWeight ?? 800} ${size}px ${item.fontFamily ? `"${item.fontFamily}", ${appSans()}` : appSans()}`;
   const L = morphLayout(tx.morph ?? [], tx.from ?? "", tx.to ?? "", tx.u ?? 0, {
@@ -291,7 +295,7 @@ function MorphText({ item, tx }: { item: Item; tx: { morph?: MorphChar[]; from?:
   return (
     <span style={{ position: "relative", display: "inline-block", width: L.w, height: L.lines * lh, verticalAlign: "top" }}>
       {L.chars.map((c, i) => c.op <= 0.001 || c.sc * c.sy <= 0.001 ? null : (
-        <span key={i} style={{ position: "absolute", left: c.x, top: c.line * lh, height: lh, lineHeight: `${lh}px`, whiteSpace: "pre", opacity: c.op < 1 ? c.op : undefined,
+        <span key={i} style={{ position: "absolute", left: c.x, top: c.line * lh, height: lh, lineHeight: `${lh}px`, whiteSpace: "pre", opacity: c.op < 1 ? c.op : undefined, fontFamily: fonts?.get(i) ? `"${fonts.get(i)}", var(--sans)` : undefined,
           transform: c.dy || c.sc !== 1 || c.sy !== 1 ? `translateY(${c.dy}em) scale(${c.sc}, ${c.sc * c.sy})` : undefined, filter: c.blur ? `blur(${c.blur.toFixed(3)}em)` : undefined }}>{c.ch}</span>
       ))}
     </span>
@@ -365,6 +369,7 @@ function ItemView({ item: raw, s, editing, cropping, local = 0, extra }: { item:
   const tx = textShown(raw, local);
   const item: Item = resolveItem(raw, local);
   const letters = letterColors(raw, local);
+  const fonts = letterFonts(raw, local);
   const { edit, setUI } = useStore.getState();
   // corner pin: the item warps in perspective onto its four corners (applied in its own frame, before it turns)
   const pinH = raw.kind === "line" || raw.kind === "motion" || (raw.pinMode === "shape" && RESHAPABLE(raw)) ? null : pinHAt(raw, local);
@@ -427,7 +432,7 @@ function ItemView({ item: raw, s, editing, cropping, local = 0, extra }: { item:
                 setUI({ editingText: null });
               }}
             >{item.text}</span>
-          ) : <span className="tspan" style={span}>{tx.morph ? <MorphText item={item} tx={tx} /> : textAnimOf(item) ? <AnimatedText item={item} text={revealed(item.text ?? "", s.reveal)} local={local} colors={letters} fill={letterFill} /> : letters ? <ColoredText text={revealed(item.text ?? "", s.reveal)} colors={letters} /> : revealed(item.text ?? "", s.reveal) || " "}</span>}
+          ) : <span className="tspan" style={span}>{tx.morph ? <MorphText item={item} tx={tx} fonts={fonts} /> : textAnimOf(item) ? <AnimatedText item={item} text={revealed(item.text ?? "", s.reveal)} local={local} colors={letters} fonts={fonts} fill={letterFill} /> : letters || fonts ? <ColoredText text={revealed(item.text ?? "", s.reveal)} colors={letters} fonts={fonts} /> : revealed(item.text ?? "", s.reveal) || " "}</span>}
         </div>
       </div>
     );
@@ -444,7 +449,7 @@ function ItemView({ item: raw, s, editing, cropping, local = 0, extra }: { item:
   if (item.kind === "particles") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ParticlesView item={item} local={local} /></div>;
   if (item.kind === "camera") return <div className="obj camframe" data-id={item.id} style={{ ...style, borderRadius: 0 }}><span>Camera</span></div>;
   if (item.kind === "line" && item.line) {
-    return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><LineSvg item={item} /></div>;
+    return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><LineSvg item={item} draw={s.draw} /></div>;
   }
   // corner pin, Reshape mode: the outline and its border redrawn to the corners (the face covers the new outline's box)
   const rsh = reshapeOutline(raw, raw.start + local);
@@ -564,17 +569,32 @@ function BoardClip({ children }: { children?: React.ReactNode }) {
   return <div className="bclip">{children}</div>;
 }
 
+function lineD(pts: [number, number][]) {
+  return pts.map((p, i) => `${i ? "L" : "M"}${p[0]} ${p[1]}`).join("");
+}
+
 /** A drawn line: dashed or dotted, with arrowheads, drawn on as "draw" goes from 0 to 1. */
-function LineSvg({ item }: { item: Item }) {
+function LineSvg({ item, draw }: { item: Item; draw?: number }) {
   const l = item.line!;
   const toPx = ([u, v]: [number, number]) => [(u + 0.5) * item.w, (v + 0.5) * item.h] as [number, number];
   const px = lineShape(l.pts.map(toPx), l.ctrl?.map((c) => (c ? [toPx(c[0]), toPx(c[1])] : null)), l.round ?? 0);
-  const pts = subLine(px, item.look?.drawStart ?? 0, Math.max(0, Math.min(1, item.look?.draw ?? 1)));
+  const drawStart = draw == null ? item.look?.drawStart ?? 0 : 0;
+  const drawEnd = draw ?? item.look?.draw ?? 1;
+  const pts = subLine(px, drawStart, Math.max(0, Math.min(1, drawEnd)));
   const dash = dashArray(l);
+  const pointed = l.cap === "point" ? taperedEnds(pts, l.width) : { body: pts, tips: [] as [number, number][][] };
+  const d = lineD(pointed.body), cap = l.cap === "point" ? "butt" : l.cap;
+  const antsPattern = dash.length ? dash : [Math.max(2, l.width * 4), Math.max(2, l.width * 4)];
+  const antsPeriod = antsPattern.reduce((sum, value) => sum + value, 0);
+  const antsSpeed = Math.min(3, Math.max(0.25, l.marchingSpeed ?? 1));
   return (
     <svg className="lsvg" width={item.w} height={item.h} style={{ overflow: "visible" }}>
-      {pts.length > 1 && <path d={pts.map((p, i) => `${i ? "L" : "M"}${p[0]} ${p[1]}`).join("")} fill="none" stroke={l.color} strokeWidth={l.width}
-        strokeLinecap={l.dash === "dot" ? "round" : l.cap} strokeLinejoin="round" strokeDasharray={dash.length ? dash.join(" ") : undefined} />}
+      {pointed.body.length > 1 && (l.marchingAnts ? <>
+        <path className="lineants" d={d} fill="none" stroke={l.color} strokeWidth={l.width} strokeLinecap={l.dash === "dot" ? "round" : "butt"} strokeLinejoin="round"
+          strokeDasharray={antsPattern.join(" ")} style={{ ["--ants-shift" as string]: `${-antsPeriod}px`, animationDuration: `${0.6 / antsSpeed}s` }} />
+      </> : <path d={d} fill="none" stroke={l.color} strokeWidth={l.width}
+        strokeLinecap={l.dash === "dot" ? "round" : cap} strokeLinejoin="round" strokeDasharray={dash.length ? dash.join(" ") : undefined} />)}
+      {pointed.tips.map((tip, i) => <polygon key={`tip-${i}`} points={tip.map((p) => p.join(",")).join(" ")} fill={l.color} />)}
       {arrowHeads(pts, l).map((tri, i) => <polygon key={i} points={tri.map((p) => p.join(",")).join(" ")} fill={l.color} />)}
     </svg>
   );
@@ -606,6 +626,7 @@ export function Viewer() {
   const selected = useStore((s) => s.selected);
   const ui = useStore((s) => s.ui);
   const { select, edit, checkpoint, setUI, toast } = useStore.getState();
+  const viewerRef = useRef<HTMLElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [kFit, setK] = useState(0.3);
@@ -700,6 +721,24 @@ export function Viewer() {
   /** Items the box currently touches, outlined live while dragging. */
   const [mhits, setMhits] = useState<{ id: string; left: number; top: number; width: number; height: number }[]>([]);
   const orbit = ui.orbit, setOrbit = (on: boolean) => setUI({ orbit: on });
+  const [fullscreen, setFullscreen] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement === viewerRef.current);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    try {
+      if (document.fullscreenElement === viewer) await document.exitFullscreen();
+      else await viewer.requestFullscreen();
+    } catch {
+      toast("Could not toggle fullscreen preview");
+    }
+  };
 
   useEffect(() => {
     const el = wrap.current!;
@@ -1068,11 +1107,86 @@ export function Viewer() {
   }
   function startGroupMove(e: React.PointerEvent, gid: string) {
     const x0 = P(gid, "x").get(), y0 = P(gid, "y").get();
-    groupDrag(e, (ev, dx, dy) => {
-      let nx = dx / k, ny = dy / k;
-      if (ev.shiftKey) { if (Math.abs(nx) > Math.abs(ny)) ny = 0; else nx = 0; }
-      P(gid, "x").set(Math.round(x0 + nx)); P(gid, "y").set(Math.round(y0 + ny));
+    const members = itemsInGroup(project, gid).filter((it) => it.kind !== "audio" && !itemHidden(project, it));
+    const memberIds = new Set(members.map((it) => it.id));
+    const boxes = members.flatMap((it) => {
+      const state = itemState(project, it, t);
+      if (!state.visible) return [];
+      const hw = (it.w * state.scale) / 2, hh = (it.h * state.scale) / 2;
+      return [{ left: state.x - hw, right: state.x + hw, top: state.y - hh, bottom: state.y + hh }];
     });
+    const bounds = boxes.length ? {
+      left: Math.min(...boxes.map((b) => b.left)), right: Math.max(...boxes.map((b) => b.right)),
+      top: Math.min(...boxes.map((b) => b.top)), bottom: Math.max(...boxes.map((b) => b.bottom)),
+    } : { left: project.width / 2, right: project.width / 2, top: project.height / 2, bottom: project.height / 2 };
+    const cx = (bounds.left + bounds.right) / 2, cy = (bounds.top + bounds.bottom) / 2;
+    const others = project.items.filter((it) => !memberIds.has(it.id) && it.kind !== "audio" && !itemHidden(project, it)).flatMap((it) => {
+      const state = itemState(project, it, t);
+      if (!state.visible) return [];
+      const hw = (it.w * state.scale) / 2, hh = (it.h * state.scale) / 2;
+      return [{ xs: [state.x - hw, state.x, state.x + hw], ys: [state.y - hh, state.y, state.y + hh] }];
+    });
+    const group = project.tracks.find((tr) => tr.id === gid);
+    const parentTransforms: ReturnType<typeof groupValues>[] = [];
+    for (let parentId = group?.parent; parentId;) {
+      const parent = project.tracks.find((tr) => tr.id === parentId && tr.kind === "group");
+      if (!parent) break;
+      parentTransforms.push(groupValues(parent, t));
+      parentId = parent.parent;
+    }
+    const toWorld = (x: number, y: number) => {
+      let vx = x, vy = y, vz = 0;
+      for (const transform of parentTransforms) {
+        vx *= transform.scale; vy *= transform.scale; vz *= transform.scale;
+        const rad = Math.PI / 180;
+        let c = Math.cos(transform.rz * rad), s = Math.sin(transform.rz * rad);
+        [vx, vy] = [vx * c - vy * s, vx * s + vy * c];
+        c = Math.cos(transform.ry * rad); s = Math.sin(transform.ry * rad);
+        [vx, vz] = [vx * c + vz * s, -vx * s + vz * c];
+        c = Math.cos(transform.rx * rad); s = Math.sin(transform.rx * rad);
+        [vy, vz] = [vy * c - vz * s, vy * s + vz * c];
+      }
+      return { x: vx, y: vy };
+    };
+    const xx = toWorld(1, 0), yy = toWorld(0, 1);
+    const det = xx.x * yy.y - yy.x * xx.y;
+    const toLocal = (x: number, y: number) => Math.abs(det) < 1e-8
+      ? { x, y }
+      : { x: (x * yy.y - y * yy.x) / det, y: (xx.x * y - xx.y * x) / det };
+    groupDrag(e, (ev, dx, dy) => {
+      let nx = dx / (k * camZoom), ny = dy / (k * camZoom);
+      if (ev.shiftKey) { if (Math.abs(nx) > Math.abs(ny)) ny = 0; else nx = 0; }
+      const desired = toWorld(nx, ny);
+      let wx = desired.x, wy = desired.y;
+      const guides: { v?: number; h?: number } = {};
+      if (ui.snap && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+        if (ui.grid && ui.gridOpts.snap) {
+          const S = ui.gridOpts.size / 2;
+          wx = Math.round((cx + wx - project.width / 2) / S) * S + project.width / 2 - cx;
+          wy = Math.round((cy + wy - project.height / 2) / S) * S + project.height / 2 - cy;
+        }
+        const tol = 10 / (k * camZoom), halfW = (bounds.right - bounds.left) / 2, halfH = (bounds.bottom - bounds.top) / 2;
+        let bx = tol, by = tol;
+        const tryX = (target: number) => {
+          for (const offset of [-halfW, 0, halfW]) {
+            const at = cx + wx + offset, distance = Math.abs(at - target);
+            if (distance < bx) { bx = distance; wx += target - at; guides.v = target; }
+          }
+        };
+        const tryY = (target: number) => {
+          for (const offset of [-halfH, 0, halfH]) {
+            const at = cy + wy + offset, distance = Math.abs(at - target);
+            if (distance < by) { by = distance; wy += target - at; guides.h = target; }
+          }
+        };
+        tryX(project.width / 2); tryY(project.height / 2);
+        if (ui.gridOpts.thirds) { tryX(project.width / 3); tryX((project.width * 2) / 3); tryY(project.height / 3); tryY((project.height * 2) / 3); }
+        for (const other of others) { for (const target of other.xs) tryX(target); for (const target of other.ys) tryY(target); }
+      }
+      setGuides(guides);
+      const local = toLocal(wx, wy);
+      P(gid, "x").set(Math.round(x0 + local.x)); P(gid, "y").set(Math.round(y0 + local.y));
+    }, () => setGuides({}));
   }
   function startGroupScale(e: React.PointerEvent, gid: string, cx: number, cy: number) {
     const s0 = P(gid, "scale").get(), d0 = Math.max(4, Math.hypot(e.clientX - cx, e.clientY - cy));
@@ -1156,9 +1270,12 @@ export function Viewer() {
   const vertical = project.height > project.width;
 
   return (
-    <section className="card viewer" aria-label="Canvas" style={{ position: "relative" }}>
+    <section ref={viewerRef} className="card viewer" aria-label="Canvas" style={{ position: "relative" }}>
       {/* item effects: one SVG filter per item, rebuilt for the current moment (they can animate) */}
-      <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", resolveFx(project.canvasFx, t), t) ?? ""}${items.filter((it) => it.fx?.length).map((it) => itemFxFilter(`fxi-${it.id}`, resolveFx(it.fx, (preview?.itemId === it.id ? preview.t : t) - it.start), (preview?.itemId === it.id ? preview.t : t) - it.start) ?? "").join("")}</defs>` }} />
+      <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", resolveFx(project.canvasFx, t), t) ?? ""}${items.filter((it) => it.fx?.length || it.anim?.in?.kind === "neon" || it.anim?.out?.kind === "neon").map((it) => {
+        const local = (preview?.itemId === it.id ? preview.t : t) - it.start;
+        return itemFxFilter(`fxi-${it.id}`, resolveItemFx(it, local), local);
+      }).join("")}</defs>` }} />
       {project.items.filter((i) => i.kind === "audio" && i.src).map((i) => <AudioPlayer key={i.id} item={i} />)}
       <div className={"stagewrap" + (board ? " board" : "") + (ui.hand ? " hand" : "")} ref={wrap}
         onWheel={board && cam ? (e) => {
@@ -1306,7 +1423,7 @@ export function Viewer() {
               // the fading copy at the item's old place in the stack (while it changes layer)
               // (text on a path: the copy is its letters on the path, never the plain text at its own spot)
               if (ghost) return path
-                ? <TextOnPath key={it.id + "~layer"} item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} />
+                ? <TextOnPath key={it.id + "~layer"} item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} />
                 : <ItemView key={it.id + "~layer"} item={{ ...it, id: `${it.id}~layer` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ clipPath: clip, pointerEvents: "none" }} />;
               // on the board a locked item stays inside its canvas card (nothing of it spills over the edge)
               const Wrap = board && itemLocked(project, it) ? BoardClip : Fragment;
@@ -1320,7 +1437,7 @@ export function Viewer() {
                   {ui.onion && maskOf(project, it) && <ItemView key={`${it.id}~whole`} item={{ ...it, id: `${it.id}~whole` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ opacity: 0.22, pointerEvents: "none" }} />}
                   <TextMaskDefs project={project} item={it} s={s} t={tt} />
                   <ItemView item={it} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} extra={{ clipPath: clip, ...(textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
-                  {path && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} />}
+                  {path && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} />}
                 </Wrap>
               );
             })}
@@ -1537,6 +1654,9 @@ export function Viewer() {
         <span className="sp" />
         <button className={"ib" + (ui.onion ? " on" : "")} title="Onion skin" onClick={() => setUI({ onion: !ui.onion })}><Icon name="frame" /></button>
         <GridButton />
+        <button className="ib" title={fullscreen ? "Exit fullscreen preview" : "Fullscreen preview"} aria-label={fullscreen ? "Exit fullscreen preview" : "Fullscreen preview"} onClick={toggleFullscreen}>
+          <Icon name={fullscreen ? "shrink" : "expand"} />
+        </button>
         <button className={"ib" + (orbit ? " on" : "")} title="3D orbit view" onClick={() => setOrbit(!orbit)}><Icon name="cube" /></button>
           </>
         );
