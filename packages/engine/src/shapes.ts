@@ -148,7 +148,11 @@ export interface LineSpec {
   color: string;
   dash: LineDash;
   arrow: LineArrow;
-  cap: "round" | "butt";
+  cap: "round" | "butt" | "point";
+  /** Draw animated alternating dashes along this line. */
+  marchingAnts?: boolean;
+  /** Marching-ant animation speed multiplier (1 = default speed). */
+  marchingSpeed?: number;
   /** rounded corners where the line bends (px, in the line's own box; 0 = sharp) */
   round?: number;
   /** a bend for each piece between two points: its two control points (same units as pts), or null for straight */
@@ -232,6 +236,33 @@ export function partialLine(pts: [number, number][], frac: number): [number, num
     break;
   }
   return out;
+}
+/** Shortens a path and adds triangular tips, so pointed ends render consistently in SVG and Canvas. */
+export function taperedEnds(pts: [number, number][], width: number): { body: [number, number][]; tips: [number, number][][] } {
+  if (pts.length < 2) return { body: pts, tips: [] };
+  const lens = [0];
+  for (let i = 1; i < pts.length; i++) lens.push(lens[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const total = lens[lens.length - 1];
+  if (total < 1) return { body: pts, tips: [] };
+  const cap = Math.min(Math.max(2, width * 2.5), total / 2);
+  const at = (distance: number): [number, number] => {
+    let i = 1;
+    while (i < pts.length - 1 && lens[i] < distance) i++;
+    const u = (distance - lens[i - 1]) / (lens[i] - lens[i - 1] || 1);
+    return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * u, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * u];
+  };
+  const tip = (p: [number, number], base: [number, number], dir: [number, number]): [number, number][] => {
+    const len = Math.hypot(dir[0], dir[1]) || 1, nx = -dir[1] / len * width / 2, ny = dir[0] / len * width / 2;
+    return [p, [base[0] + nx, base[1] + ny], [base[0] - nx, base[1] - ny]];
+  };
+  const startBase = at(cap), endBase = at(total - cap);
+  return {
+    body: subLine(pts, cap / total, 1 - cap / total),
+    tips: [
+      tip(pts[0], startBase, [startBase[0] - pts[0][0], startBase[1] - pts[0][1]]),
+      tip(pts[pts.length - 1], endBase, [pts[pts.length - 1][0] - endBase[0], pts[pts.length - 1][1] - endBase[1]]),
+    ],
+  };
 }
 /** Arrowhead triangles at the ends of a (pixel-space) polyline. */
 export function arrowHeads(pts: [number, number][], l: LineSpec): [number, number][][] {

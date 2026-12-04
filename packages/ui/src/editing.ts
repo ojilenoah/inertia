@@ -83,7 +83,7 @@ export function pasteStyle() {
       const it = p.items.find((i) => i.id === id); if (!it) continue;
       for (const [k, v] of Object.entries(c.style)) {
         if (k === "shape") { if (it.kind === "shape") it.shape = JSON.parse(JSON.stringify(v)); continue; }
-        if (k === "line") { if (it.line && v) { const l = v as NonNullable<Item["line"]>; it.line = { ...it.line, width: l.width, color: l.color, dash: l.dash, arrow: l.arrow, cap: l.cap }; } continue; }
+        if (k === "line") { if (it.line && v) { const l = v as NonNullable<Item["line"]>; it.line = { ...it.line, width: l.width, color: l.color, dash: l.dash, arrow: l.arrow, cap: l.cap, marchingAnts: l.marchingAnts, marchingSpeed: l.marchingSpeed }; } continue; }
         if (k === "fill" && (it.kind === "text" || it.kind === "line")) continue;
         (it as unknown as Record<string, unknown>)[k] = JSON.parse(JSON.stringify(v));
       }

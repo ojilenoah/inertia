@@ -28,6 +28,7 @@ export function backgroundCSS(bg: Background, t: Seconds): { background: string;
   switch (bg.kind) {
     case "video": // the video itself is drawn on top; this colour shows until it loads
     case "solid":
+    case "paper": // Older saved projects keep this kind; render only its base colour.
       return { background: c[0] };
     case "linear":
       return { background: `linear-gradient(${bg.angle + Math.sin(t * sp * 0.8) * 25}deg, ${c.join(", ")})` };

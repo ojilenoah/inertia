@@ -8,6 +8,7 @@ import { Viewer } from "./Viewer";
 import { Assets } from "./Assets";
 import { syncPresets } from "./presets";
 import { syncBrand } from "./brand";
+import { loadBrandFonts } from "./fontfiles";
 import { copyKeyframe, copyStyle, nudge, pasteKeyframe, pasteStyle, copyPickedKeys, deletePickedKeys, pastePickedKeys, toggleLock, addMarker, loopIn, loopOut, groupSelection, ungroupSelection } from "./editing";
 import { Home } from "./Home";
 import { TitleBar, hasTitleBar } from "./TitleBar";
@@ -190,7 +191,14 @@ export function Editor() {
     return () => { removeEventListener("popstate", pop); removeEventListener("moshion-leave", leave); };
   }, []);
   // projects saved as files (Documents/Moshion, or the folder picked in the browser)
-  useEffect(() => { diskInit().then(() => syncWithDisk()).catch(() => {}); syncPresets(); syncBrand(); }, []);
+  useEffect(() => {
+    diskInit().then(async () => {
+      await syncWithDisk();
+      await syncBrand();
+      await loadBrandFonts().catch((error) => useStore.getState().toast(`Couldn't load custom fonts: ${error instanceof Error ? error.message : String(error)}`));
+    }).catch(() => {});
+    syncPresets();
+  }, []);
   // the project you had open before this update joins the library, so it shows up under "Your projects"
   useEffect(() => {
     try {

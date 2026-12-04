@@ -167,7 +167,7 @@ export function allKeyTimes(item: Item): number[] {
   item.shapeKeys?.forEach((k) => add(k.t));
   for (const ks of Object.values(item.numKeys ?? {})) ks?.forEach((k) => add(k.t));
   for (const ks of Object.values(item.colorKeys ?? {})) ks?.forEach((k) => add(k.t));
-  item.textRanges?.forEach((rg) => rg.keys?.forEach((k) => add(k.t)));
+  item.textRanges?.forEach((rg) => { rg.keys?.forEach((k) => add(k.t)); rg.fontKeys?.forEach((k) => add(k.t)); });
   item.fx?.forEach((f) => f.keys?.forEach((k) => add(k.t)));
   item.layerKeys?.forEach((k) => add(k.t));
   return [...s].sort((a, b) => a - b);
@@ -234,7 +234,10 @@ export function keyLookAndText(item: Item, local: Seconds) {
   }
   for (const [k, ks] of Object.entries(item.numKeys ?? {}) as [NumKey, Keyframe[]][]) if (ks.length && !ks.some((q) => Math.abs(q.t - local) < EPS)) { ks.push({ t: local, v: numAt(item, k, local), ease: "ease" }); ks.sort((a, b) => a.t - b.t); }
   for (const [k, ks] of Object.entries(item.colorKeys ?? {}) as [ColorKey, { t: number; v: string }[]][]) if (ks.length && !ks.some((q) => Math.abs(q.t - local) < EPS)) { ks.push({ t: local, v: colorAt(item, k, local) }); ks.sort((a, b) => a.t - b.t); }
-  for (const rg of item.textRanges ?? []) if (rg.keys?.length && !rg.keys.some((q) => Math.abs(q.t - local) < EPS)) { rg.keys.push({ t: local, v: rangeColorAt(rg, local) }); rg.keys.sort((a, b) => a.t - b.t); }
+  for (const rg of item.textRanges ?? []) {
+    if (rg.keys?.length && !rg.keys.some((q) => Math.abs(q.t - local) < EPS)) { rg.keys.push({ t: local, v: rangeColorAt(rg, local, item.color ?? "#111111") }); rg.keys.sort((a, b) => a.t - b.t); }
+    if (rg.fontKeys?.length && !rg.fontKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.fontKeys.push({ t: local, v: rangeFontAt(rg, local, item.fontFamily ?? "Geist") }); rg.fontKeys.sort((a, b) => a.t - b.t); }
+  }
   if (item.textKeys?.length && !item.textKeys.some((q) => Math.abs(q.t - local) < EPS)) {
     item.textKeys.push({ t: local, text: textAt(item, local).text }); item.textKeys.sort((a, b) => a.t - b.t);
   }
@@ -259,8 +262,14 @@ export function removeLookAndTextKeys(item: Item, local: Seconds) {
     const [g] = ks.splice(i, 1); if (!ks.length) { setBaseColor(item, k, g.v); delete item.colorKeys![k]; }
   }
   for (const rg of item.textRanges ?? []) {
-    if (!rg.keys) continue; const i = rg.keys.findIndex((q) => Math.abs(q.t - local) < 1e-3); if (i < 0) continue;
-    const [g] = rg.keys.splice(i, 1); if (!rg.keys.length) { rg.color = g.v; delete rg.keys; }
+    if (rg.keys) {
+      const i = rg.keys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.keys.splice(i, 1); if (!rg.keys.length) { rg.color = g.v; delete rg.keys; } }
+    }
+    if (rg.fontKeys) {
+      const i = rg.fontKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.fontKeys.splice(i, 1); if (!rg.fontKeys.length) { rg.fontFamily = g.v; delete rg.fontKeys; } }
+    }
   }
   if (item.shapeKeys) {
     const i = item.shapeKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
@@ -282,7 +291,7 @@ export function removeLookAndTextKeys(item: Item, local: Seconds) {
 
 /** Move look/text keyframes at time `from` to `to` (dragging a diamond). */
 export function moveLookAndTextKeys(item: Item, from: Seconds, to: Seconds) {
-  const lists = [item.layerKeys ?? [], ...Object.values(item.numKeys ?? {}), ...Object.values(item.colorKeys ?? {}), ...(item.textRanges ?? []).map((rg) => rg.keys ?? []), ...(item.fx ?? []).map((f) => f.keys ?? [])].filter(Boolean) as { t: number }[][];
+  const lists = [item.layerKeys ?? [], ...Object.values(item.numKeys ?? {}), ...Object.values(item.colorKeys ?? {}), ...(item.textRanges ?? []).flatMap((rg) => [rg.keys ?? [], rg.fontKeys ?? []]), ...(item.fx ?? []).map((f) => f.keys ?? [])].filter(Boolean) as { t: number }[][];
   for (const ks of lists) { const k = ks.find((q) => Math.abs(q.t - from) < 1e-3); if (k && !ks.some((q) => q !== k && Math.abs(q.t - to) < 1e-3)) { k.t = to; ks.sort((a, b) => a.t - b.t); } }
   const sk = item.shapeKeys?.find((q) => Math.abs(q.t - from) < 1e-3);
   if (sk && !item.shapeKeys!.some((q) => q !== sk && Math.abs(q.t - to) < 1e-3)) { sk.t = to; item.shapeKeys!.sort((a, b) => a.t - b.t); }
@@ -302,7 +311,7 @@ export function shiftLookAndTextKeys(item: Item, dt: Seconds) {
   item.fx?.forEach((f) => f.keys?.forEach((k) => (k.t += dt)));
   for (const ks of Object.values(item.numKeys ?? {})) ks?.forEach((k) => (k.t += dt));
   for (const ks of Object.values(item.colorKeys ?? {})) ks?.forEach((k) => (k.t += dt));
-  item.textRanges?.forEach((rg) => rg.keys?.forEach((k) => (k.t += dt)));
+  item.textRanges?.forEach((rg) => { rg.keys?.forEach((k) => (k.t += dt)); rg.fontKeys?.forEach((k) => (k.t += dt)); });
   item.shapeKeys?.forEach((k) => (k.t += dt));
   for (const s of item.strokes ?? []) { s.a += dt; s.b += dt; }
   for (const ks of Object.values(item.lookKeys ?? {})) ks?.forEach((k) => (k.t += dt));
@@ -366,7 +375,19 @@ function sampleColor(ks: { t: number; v: string }[] | undefined, t: Seconds, fal
   return `#${h(A[0] + (B[0] - A[0]) * p)}${h(A[1] + (B[1] - A[1]) * p)}${h(A[2] + (B[2] - A[2]) * p)}`;
 }
 export function colorAt(item: Item, k: ColorKey, local: Seconds): string { return sampleColor(item.colorKeys?.[k], local, baseColor(item, k)); }
-export function rangeColorAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds): string { return sampleColor(rg.keys, local, rg.color); }
+export function rangeColorAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback = "#111111"): string { return sampleColor(rg.keys, local, rg.color ?? fallback); }
+/** Font family switches halfway between discrete font keyframes. */
+export function rangeFontAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback = "Geist"): string {
+  const ks = rg.fontKeys;
+  if (!ks?.length) return rg.fontFamily ?? fallback;
+  if (local <= ks[0].t) return ks[0].v;
+  const last = ks[ks.length - 1];
+  if (local >= last.t) return last.v;
+  let i = 0;
+  while (i < ks.length - 2 && local >= ks[i + 1].t) i++;
+  const a = ks[i], b = ks[i + 1], p = easeFn("ease")((local - a.t) / (b.t - a.t || 1e-9));
+  return p < 0.5 ? a.v : b.v;
+}
 
 /** Change a number setting with the keyframe rule. */
 export function setNum(item: Item, k: NumKey, t: Seconds, v: number, snapS = 0.02) {
@@ -393,15 +414,41 @@ export function setRangeColor(item: Item, rangeId: string, t: Seconds, v: string
   const times = allKeyTimes(item);
   if (!times.length) { rg.color = v; return; }
   const local = snapLocal(item, t, snapS);
-  if (!rg.keys?.length) rg.keys = times.filter((x) => Math.abs(x - local) >= EPS).map((x) => ({ t: x, v: rg.color }));
+  if (!rg.keys?.length) rg.keys = times.filter((x) => Math.abs(x - local) >= EPS).map((x) => ({ t: x, v: rg.color ?? item.color ?? "#111111" }));
   const hit = rg.keys.find((q) => Math.abs(q.t - local) < EPS);
   if (hit) hit.v = v; else { rg.keys.push({ t: local, v }); rg.keys.sort((a, b) => a.t - b.t); }
+}
+/** Change one letter range's font with the keyframe rule. */
+export function setRangeFont(item: Item, rangeId: string, t: Seconds, v: string, snapS = 0.02) {
+  const rg = item.textRanges?.find((q) => q.id === rangeId);
+  if (!rg) return;
+  const times = allKeyTimes(item);
+  if (!times.length) { rg.fontFamily = v; return; }
+  const local = snapLocal(item, t, snapS);
+  if (!rg.fontKeys?.length) rg.fontKeys = times.filter((x) => Math.abs(x - local) >= EPS).map((x) => ({ t: x, v: rg.fontFamily ?? item.fontFamily ?? "Geist" }));
+  const hit = rg.fontKeys.find((q) => Math.abs(q.t - local) < EPS);
+  if (hit) hit.v = v; else { rg.fontKeys.push({ t: local, v }); rg.fontKeys.sort((a, b) => a.t - b.t); }
 }
 /** Colour of each letter (index into the text) that has its own colour at this moment. */
 export function letterColors(item: Item, local: Seconds): Map<number, string> | null {
   if (!item.textRanges?.length) return null;
   const out = new Map<number, string>();
-  for (const rg of item.textRanges) { const c = rangeColorAt(rg, local); for (let i = rg.start; i < rg.end; i++) out.set(i, c); }
+  for (const rg of item.textRanges) {
+    if (rg.color === undefined && !rg.keys?.length) continue;
+    const c = rangeColorAt(rg, local, item.color ?? "#111111");
+    for (let i = rg.start; i < rg.end; i++) out.set(i, c);
+  }
+  return out;
+}
+/** Font family of each letter that has a range-specific font. */
+export function letterFonts(item: Item, local: Seconds): Map<number, string> | null {
+  if (!item.textRanges?.some((rg) => rg.fontFamily !== undefined || rg.fontKeys?.length)) return null;
+  const out = new Map<number, string>();
+  for (const rg of item.textRanges) {
+    if (rg.fontFamily === undefined && !rg.fontKeys?.length) continue;
+    const font = rangeFontAt(rg, local, item.fontFamily ?? "Geist");
+    for (let i = rg.start; i < rg.end; i++) out.set(i, font);
+  }
   return out;
 }
 
@@ -504,7 +551,7 @@ export function remapKeyTimes(item: Item, map: (t: Seconds) => Seconds | null) {
   for (const ks of Object.values(item.numKeys ?? {})) fix(ks);
   for (const ks of Object.values(item.colorKeys ?? {})) fix(ks);
   fix(item.textKeys); fix(item.shapeKeys); fix(item.layerKeys);
-  item.textRanges?.forEach((rg) => fix(rg.keys));
+  item.textRanges?.forEach((rg) => { fix(rg.keys); fix(rg.fontKeys); });
   item.fx?.forEach((f) => fix(f.keys));
   for (const st of item.strokes ?? []) { const a = map(st.a), b = map(st.b); if (a != null) st.a = a; if (b != null) st.b = b; }
 }

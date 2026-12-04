@@ -3,7 +3,7 @@ import type { Asset, Item, Project } from "@moshion/engine";
 import { mediaTime, placeItem, uid, volumeAt } from "@moshion/engine";
 import { useStore } from "./store";
 import { readImage } from "./persist";
-import { writeMedia } from "./disk";
+import { readMedia, writeMedia } from "./disk";
 
 /* ---------------- big media (video, audio) lives in IndexedDB; images stay inline ---------------- */
 const DB = "moshion-media", STORE = "blobs";
@@ -154,3 +154,16 @@ export function mediaBlob(id: string): Promise<Blob | null> { return getBlob(id)
 
 /** Put a file back into local media storage (when a project is loaded from disk). */
 export function putMediaBlob(id: string, b: Blob) { return putBlob(id, b); }
+
+/** Store and read custom fonts in the same persistent media store as video and audio. */
+export async function saveFontBlob(id: string, blob: Blob) {
+  await putBlob(id, blob);
+  await writeMedia(id, blob);
+}
+export async function loadFontBlob(id: string, mime: string): Promise<Blob | null> {
+  const local = await mediaBlob(id);
+  if (local) return local;
+  const saved = await readMedia(id, mime);
+  if (saved) await putBlob(id, saved);
+  return saved;
+}

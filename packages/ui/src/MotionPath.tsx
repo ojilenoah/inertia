@@ -343,6 +343,7 @@ export function PathDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
   const { setUI, edit, checkpoint, setT, toast } = useStore.getState();
   const [live, setLive] = useState<Pt[] | null>(null);
   const [hover, setHover] = useState<Pt | null>(null);
+  const [smoothness, setSmoothness] = useState(100);
   const m = draw ? project.items.find((i) => i.id === draw.motionId && i.kind === "motion") : undefined;
   const blocks = m ? motionBlocks(m) : [];
   const blk = draw && (blocks[draw.block] ?? blocks[blocks.length - 1]);
@@ -351,6 +352,7 @@ export function PathDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
   const press = useRef<{ at: Pt; h: Pt | null; place: boolean } | null>(null);
   const penOut = useRef<Pt | undefined>(undefined);
   const pen = draw?.pen !== false;
+  const scaleHandle = (h: Pt | null | undefined): Pt | undefined => h ? [h[0] * smoothness / 100, h[1] * smoothness / 100] : undefined;
 
   const go = (i: number) => {
     if (!m || !draw) return;
@@ -392,8 +394,8 @@ export function PathDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
   // what the next pen piece would look like (from the last node to the pointer, or to where it was pressed)
   const preview: Pt[] | null = pen && !placing
     ? press.current && !press.current.place
-      ? segPts(lastNode, press.current.at, [penOut.current ?? [0, 0], press.current.h ? [-press.current.h[0], -press.current.h[1]] : [0, 0]])
-      : hover ? segPts(lastNode, hover, [penOut.current ?? [0, 0], [0, 0]]) : null
+      ? (() => { const out = scaleHandle(penOut.current), h = scaleHandle(press.current.h); return segPts(lastNode, press.current.at, [out ?? [0, 0], h ? [-h[0], -h[1]] : [0, 0]]); })()
+      : hover ? segPts(lastNode, hover, [scaleHandle(penOut.current) ?? [0, 0], [0, 0]]) : null
     : null;
   return (
     <>
@@ -430,7 +432,7 @@ export function PathDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
             if (!pr) return;
             if (pr.place) { penOut.current = pr.h ?? undefined; setHover(null); return; } // dragging off the start pulls out its handle
             checkpoint();
-            const prevOut = penOut.current, h = pr.h;
+            const prevOut = scaleHandle(penOut.current), h = scaleHandle(pr.h);
             const after = draw.after;
             edit((p) => {
               const mm = p.items.find((i) => i.id === m.id); if (!mm) return;
@@ -439,7 +441,7 @@ export function PathDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
               else penAddNode(mm, pr.at, prevOut, h ? [-h[0], -h[1]] : undefined);
             }, false);
             if (after != null) { setUI({ pathDraw: { ...draw, after: after + 1 }, pathSel: { motionId: m.id, node: after + 1 } }); }
-            penOut.current = h ?? undefined;
+            penOut.current = pr.h ?? undefined;
             return;
           }
           const raw = pts.current; pts.current = [];
@@ -460,7 +462,7 @@ export function PathDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
           })()}
         </svg>
       )}
-      <div className="pathhint">
+      <div className="pathhint" onPointerDown={(e) => e.stopPropagation()}>
         <b>{placing ? "Click where the path starts" : pen ? `Pen · ${nodes.length} node${nodes.length === 1 ? "" : "s"}` : blocks.length > 1 ? `Block ${draw.block + 1} of ${blocks.length}` : "Draw the path"}</b>
         <span>{placing ? (pen ? "anywhere, also off the canvas · then click for each next node" : "then drag to where it ends")
           : pen ? "tap / click to add a node · Done, Enter or right-click (long-press) stops"
@@ -470,6 +472,11 @@ export function PathDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
           <button className={pen ? "on" : ""} title="Click to place nodes; drag to curve" onClick={() => setUI({ pathDraw: { ...draw, pen: true } })}>Pen</button>
           <button className={!pen ? "on" : ""} title="Draw each piece freehand" onClick={() => setUI({ pathDraw: { ...draw, pen: false, block: Math.min(draw.block, blocks.length - 1) } })}>Hand-draw</button>
         </div>
+        {pen && <label className="pathsmooth" title="Scales the Bézier handles you pull while drawing with Pen">
+          <span>Smoothing</span>
+          <input type="range" min={0} max={200} step={5} value={smoothness} onChange={(e) => setSmoothness(Number(e.target.value))} />
+          <small>{smoothness}%</small>
+        </label>}
         {!pen && <button onClick={() => go(draw.block - 1)} disabled={draw.block === 0}>‹ Back</button>}
         <button className="on" onClick={() => go(draw.block + 1)}>{!pen && draw.block + 1 < blocks.length ? "Next block ↵" : "Done ↵"}</button>
         <button onClick={() => setUI({ pathDraw: null })}>Esc</button>

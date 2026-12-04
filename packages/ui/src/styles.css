@@ -75,6 +75,7 @@ button.chip:hover { color: var(--ink); }
 
 /* ---------- viewer ---------- */
 .viewer { grid-area: viewer; display: flex; flex-direction: column; }
+.viewer:fullscreen { width: 100vw; height: 100vh; max-height: 100vh; margin: 0; border-radius: 0; }
 .stagewrap { flex: 1; min-height: 0; display: grid; place-items: center; background: #000; position: relative; overflow: hidden; }
 .stage { position: relative; overflow: visible; } /* the canvas itself (.world) clips its items; paths and handles may reach past it */
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -376,12 +377,6 @@ button.chip:hover { color: var(--ink); }
 .mo [contenteditable] { -webkit-user-select: text; user-select: text; }
 
 /* richer text panel */
-.fontlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; max-height: 172px; overflow-y: auto; padding: 2px; border-radius: 4px; background: var(--panel-2); }
-.fontlist button { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border-radius: 3px; text-align: left; color: var(--ink); }
-.fontlist button:hover { background: var(--panel-3); }
-.fontlist button.on { background: var(--ink); color: var(--panel); }
-.fontlist .fa { font-size: 17px; width: 26px; flex: none; }
-.fontlist .fn { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tgl { display: flex; gap: 3px; align-items: center; }
 .tgl button { width: 30px; height: 26px; border-radius: 3px; background: var(--panel-2); font: 600 13px var(--sans); display: grid; place-items: center; color: var(--ink-2); }
 .tgl button.on { background: var(--ink); color: var(--panel); }
@@ -766,6 +761,9 @@ button.chip:hover { color: var(--ink); }
 .pathhint button { height: 24px; padding: 0 9px; border-radius: 5px; background: var(--panel-2); color: var(--ink-2); font: 500 11px var(--sans); }
 .pathhint button.on { background: var(--accent); color: #111; }
 .pathhint button:disabled { opacity: .4; }
+.pathsmooth { display: flex; align-items: center; gap: 5px; color: var(--ink-2); font: 500 10px var(--sans); }
+.pathsmooth input { width: 72px; accent-color: var(--accent); }
+.pathsmooth small { width: 30px; color: var(--ink-3); font: 10px var(--mono); text-align: right; }
 .clip.mclip { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 55%, transparent) 0 6px, color-mix(in srgb, var(--c) 35%, transparent) 6px 12px); outline: 1px dashed color-mix(in srgb, var(--c) 80%, #fff); outline-offset: -1px; }
 .psel { height: 26px; border-radius: 4px; border: 0; background: var(--panel-2); color: var(--ink); font: 500 12px var(--sans); padding: 0 6px; max-width: 200px; }
 .muser { display: flex; align-items: center; gap: 6px; font: 500 12px var(--sans); padding: 3px 0; }
@@ -773,6 +771,8 @@ button.chip:hover { color: var(--ink); }
 /* ---------- shapes & lines ---------- */
 .obj .sstroke { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .obj .lsvg { position: absolute; left: 0; top: 0; pointer-events: none; }
+.lineants { animation: lineants 0.6s linear infinite; }
+@keyframes lineants { to { stroke-dashoffset: var(--ants-shift); } }
 .shgrid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
 .shgrid button { aspect-ratio: 1; border-radius: 5px; background: var(--panel-2); color: var(--ink-2); display: grid; place-items: center; }
 .shgrid button:hover { background: var(--panel-3); color: var(--ink); }
@@ -816,6 +816,7 @@ button.chip:hover { color: var(--ink); }
 .fxhead button:hover { background: var(--panel-3); color: var(--ink); }
 
 .lcrow { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.lcrow .fpick { flex: 1; min-width: 0; }
 .lcpreview { font: 700 13px var(--sans); max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* markers & loop region */
@@ -1064,21 +1065,30 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 
 /* font picker */
 .fpick { display: flex; flex-direction: column; gap: 6px; }
-.fcur { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 10px; border-radius: 5px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); text-align: left; }
+.font-search { flex: 1; min-width: 0; width: 100%; height: 31px; border: 0; outline: none; border-radius: 5px; padding: 0 9px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); font: 500 12px var(--sans); }
+.font-picker-head { display: flex; align-items: center; gap: 5px; }
+.font-subtabs { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; min-width: 0; padding: 3px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.font-subtabs button { height: 25px; border-radius: 4px; font: 600 11px var(--sans); color: var(--ink-2); }
+.font-subtabs button:hover { color: var(--ink); }
+.font-subtabs button.on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.font-search-toggle { width: 31px; height: 31px; flex: 0 0 31px; display: grid; place-items: center; border-radius: 5px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink-2); }
+.font-search-toggle:hover, .font-search-toggle.on { background: color-mix(in srgb, var(--ink) 11%, transparent); color: var(--ink); }
+.font-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; max-height: 320px; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; padding: 3px; border-radius: 6px; background: var(--panel-2); align-content: start; }
+.font-grid::-webkit-scrollbar { display: none; }
+.font-tile { min-width: 0; min-height: 58px; display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; gap: 5px; padding: 7px; border-radius: 5px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); text-align: left; }
+.font-tile:hover { background: var(--panel-3); }
+.font-tile.on { background: var(--ink); color: var(--panel); }
+.font-tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 10px var(--sans); }
+.font-tile-sample { display: flex; align-items: center; min-height: 22px; overflow: hidden; white-space: nowrap; font-size: 20px; line-height: 1; }
+.font-tile-add .font-tile-sample { gap: 5px; font: 500 11px var(--sans); color: var(--ink-3); }
+.font-tile-add:hover .font-tile-sample { color: var(--ink); }
+.font-empty { grid-column: 1 / -1; padding: 3px 4px; color: var(--ink-3); font: 10px var(--sans); }
+.fcur { width: 100%; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px; border-radius: 5px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); text-align: left; }
 .fcur:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
-.fcur .fsample { font-size: 20px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
-.fcur .fname { flex: 1; font: 500 11px var(--sans); color: var(--ink-3); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fcur .fsample { font-size: 18px; line-height: 1; white-space: nowrap; }
+.fcur .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11px var(--sans); color: var(--ink-3); text-align: right; }
 .fcur svg { color: var(--ink-3); transition: transform .15s; } .fcur svg.up { transform: rotate(180deg); }
-.fbar2 input { width: 100%; height: 28px; border: 0; outline: none; border-radius: 5px; padding: 0 9px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); font: 500 12px var(--sans); }
-.fkinds { display: flex; flex-wrap: wrap; gap: 3px; }
-.fkinds button { height: 22px; padding: 0 8px; border-radius: 4px; font: 500 10.5px var(--sans); color: var(--ink-2); background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.fkinds button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 11%, transparent); }
-.fkinds button.on { background: var(--ink); color: var(--panel); }
-.fpick .fontlist { grid-template-columns: 1fr; max-height: 220px; background: none; padding: 0; gap: 2px; }
-.fpick .fontlist button { height: 36px; justify-content: space-between; }
-.fpick .fontlist .fa { width: auto; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fpick .fontlist .fn { font: 500 10.5px var(--sans); color: var(--ink-3); flex: none; }
-.fpick .fontlist button.on .fn { color: inherit; opacity: .7; }
+.fpick.compact .font-grid { max-height: 220px; }
 
 /* align: across / up-down / spread, each with a small label */
 .cm-align { grid-template-columns: 52px repeat(3, 1fr); row-gap: 2px; align-items: center; }
