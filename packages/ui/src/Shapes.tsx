@@ -4,7 +4,7 @@ import { anim } from "./anim";
 import { createPortal } from "react-dom";
 import type { Item, LineSpec, ShapeSpec } from "@moshion/engine";
 import { SHAPES_LIST, placeItem, shapeD, smoothStroke, uid } from "@moshion/engine";
-import { addChart, addParticles, importSVG } from "./newitems";
+import { addBento, addChart, addParticles, importSVG } from "./newitems";
 import { useStore } from "./store";
 import { Icon } from "./Icon";
 import { addItem, inkFor } from "./Panels";
@@ -59,6 +59,7 @@ export function ShapePicker() {
           <div className="psub">More</div>
           <div className="shmore">
             <button onClick={() => { setOpen(false); importSVG(); }}>Import SVG…</button>
+            <button onClick={() => { setOpen(false); addBento(); }}>Bento grid</button>
             <button onClick={() => { setOpen(false); addChart(); }}>Chart</button>
             {(["confetti", "sparks", "snow", "dust"] as const).map((k) => <button key={k} onClick={() => { setOpen(false); addParticles(k); }}>{k[0].toUpperCase() + k.slice(1)}</button>)}
           </div>

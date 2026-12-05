@@ -24,7 +24,7 @@ export interface Keyframe {
 
 export type Keys = Partial<Record<Prop, Keyframe[]>>;
 
-export type ItemKind = "rect" | "ellipse" | "star" | "text" | "image" | "audio" | "video" | "motion" | "shape" | "line" | "camera" | "chart" | "particles";
+export type ItemKind = "rect" | "ellipse" | "star" | "text" | "image" | "audio" | "video" | "motion" | "shape" | "line" | "camera" | "chart" | "particles" | "bento";
 /** Something imported into the project's Media: pictures inline, video/audio by id (stored locally). */
 /** Every CSS blend mode, grouped the way design apps show them. */
 export const BLEND_GROUPS: [string, [BlendMode, string][]][] = [
@@ -125,6 +125,8 @@ export interface Item {
   chart?: import("./extraitems").ChartSpec;
   /** A particle effect (confetti, sparks, snow, dust). */
   particles?: import("./extraitems").ParticleSpec;
+  /** Bento grid cells and their individual layout and shape settings. */
+  bento?: import("./bento").BentoSpec;
   /** A property driven by another: `prop` changes by (source's change since its start) × amount. */
   links?: { prop: Prop; src: string; srcProp: Prop; amount: number }[];
   textFx?: { kind: "count" | "scramble" | "cursor"; from?: number; to?: number; decimals?: number; prefix?: string; suffix?: string; dur?: Seconds };
@@ -193,6 +195,8 @@ export interface Item {
   shape?: import("./shapes").ShapeSpec;
   /** Shape keyframes: the shape changes between them (morphing). */
   shapeKeys?: { t: Seconds; spec: import("./shapes").ShapeSpec }[];
+  /** Bento keyframes: divider positions and region styles can change over time. */
+  bentoKeys?: { t: Seconds; spec: import("./bento").BentoSpec }[];
   /** kind "line": the drawn line and its style. */
   line?: import("./shapes").LineSpec;
   /** Motion clip: a drawn line for each keyframe block (local times a → b). */
@@ -213,7 +217,7 @@ export interface Item {
   anim?: ItemAnim;
 }
 
-export type InOutKind = "fade" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "scale" | "pop" | "blur" | "rotate" | "flip" | "zoom" | "typewriter" | "draw" | "neon";
+export type InOutKind = "fade" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "wipeRight" | "wipeLeft" | "wipeUp" | "wipeDown" | "scale" | "pop" | "blur" | "rotate" | "flip" | "zoom" | "typewriter" | "draw" | "neon";
 export type LoopKind = "float" | "pulse" | "spin" | "sway" | "wiggle" | "breathe" | "drift" | "kenburns";
 /**
  * An In or Out. `at`: for In, seconds after the item starts before it begins; for Out, seconds
@@ -235,6 +239,7 @@ export interface ItemAnim {
 }
 export const IN_OUT_LABEL: Record<InOutKind, string> = {
   fade: "Fade", slideUp: "Slide up", slideDown: "Slide down", slideLeft: "Slide left", slideRight: "Slide right",
+  wipeRight: "Wipe right", wipeLeft: "Wipe left", wipeUp: "Wipe up", wipeDown: "Wipe down",
   scale: "Scale", pop: "Pop", blur: "Blur", rotate: "Rotate", flip: "Flip 3D", zoom: "Zoom", typewriter: "Typewriter", draw: "Draw by stroke",
   neon: "Neon",
 };
@@ -414,4 +419,6 @@ export type ItemState = Record<Prop, number> & {
   reveal?: number;
   /** Share of a line revealed by its Draw by stroke In animation, 0..1. */
   draw?: number;
+  /** Rectangular reveal used by directional wipe In/Out animations. */
+  wipe?: { direction: "right" | "left" | "up" | "down"; progress: number; out: boolean };
 };

@@ -2,6 +2,7 @@ import type { Item, Keyframe, Look, Seconds } from "./types";
 import { NO_LOOK } from "./types";
 import { easeFn, smoothValue } from "./easing";
 import type { ShapeSpec } from "./shapes";
+import { bentoAt } from "./bento";
 
 /*
  * Keyframes for an item's look (blur, glow, shadow, depth) and its text.
@@ -165,6 +166,7 @@ export function allKeyTimes(item: Item): number[] {
   for (const ks of Object.values(item.lookKeys ?? {})) ks?.forEach((k) => add(k.t));
   item.textKeys?.forEach((k) => add(k.t));
   item.shapeKeys?.forEach((k) => add(k.t));
+  item.bentoKeys?.forEach((k) => add(k.t));
   for (const ks of Object.values(item.numKeys ?? {})) ks?.forEach((k) => add(k.t));
   for (const ks of Object.values(item.colorKeys ?? {})) ks?.forEach((k) => add(k.t));
   item.textRanges?.forEach((rg) => { rg.keys?.forEach((k) => add(k.t)); rg.fontKeys?.forEach((k) => add(k.t)); });
@@ -232,6 +234,9 @@ export function keyLookAndText(item: Item, local: Seconds) {
   if (item.shapeKeys?.length && !item.shapeKeys.some((q) => Math.abs(q.t - local) < EPS)) {
     item.shapeKeys.push({ t: local, spec: JSON.parse(JSON.stringify(shapeAt(item, local).spec)) }); item.shapeKeys.sort((a, b) => a.t - b.t);
   }
+  if (item.bentoKeys?.length && !item.bentoKeys.some((q) => Math.abs(q.t - local) < EPS)) {
+    item.bentoKeys.push({ t: local, spec: JSON.parse(JSON.stringify(bentoAt(item, local))) }); item.bentoKeys.sort((a, b) => a.t - b.t);
+  }
   for (const [k, ks] of Object.entries(item.numKeys ?? {}) as [NumKey, Keyframe[]][]) if (ks.length && !ks.some((q) => Math.abs(q.t - local) < EPS)) { ks.push({ t: local, v: numAt(item, k, local), ease: "ease" }); ks.sort((a, b) => a.t - b.t); }
   for (const [k, ks] of Object.entries(item.colorKeys ?? {}) as [ColorKey, { t: number; v: string }[]][]) if (ks.length && !ks.some((q) => Math.abs(q.t - local) < EPS)) { ks.push({ t: local, v: colorAt(item, k, local) }); ks.sort((a, b) => a.t - b.t); }
   for (const rg of item.textRanges ?? []) {
@@ -275,6 +280,10 @@ export function removeLookAndTextKeys(item: Item, local: Seconds) {
     const i = item.shapeKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
     if (i >= 0) { const [gone] = item.shapeKeys.splice(i, 1); if (!item.shapeKeys.length) { item.shape = gone.spec; delete item.shapeKeys; } }
   }
+  if (item.bentoKeys) {
+    const i = item.bentoKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+    if (i >= 0) { const [gone] = item.bentoKeys.splice(i, 1); if (!item.bentoKeys.length) { item.bento = gone.spec; delete item.bentoKeys; } }
+  }
   if (item.strokes) item.strokes = item.strokes.filter((s) => Math.abs(s.a - local) >= 1e-3 && Math.abs(s.b - local) >= 1e-3);
   if (item.lookKeys) for (const k of LOOK_KEYS) {
     const ks = item.lookKeys[k]; if (!ks) continue;
@@ -295,6 +304,8 @@ export function moveLookAndTextKeys(item: Item, from: Seconds, to: Seconds) {
   for (const ks of lists) { const k = ks.find((q) => Math.abs(q.t - from) < 1e-3); if (k && !ks.some((q) => q !== k && Math.abs(q.t - to) < 1e-3)) { k.t = to; ks.sort((a, b) => a.t - b.t); } }
   const sk = item.shapeKeys?.find((q) => Math.abs(q.t - from) < 1e-3);
   if (sk && !item.shapeKeys!.some((q) => q !== sk && Math.abs(q.t - to) < 1e-3)) { sk.t = to; item.shapeKeys!.sort((a, b) => a.t - b.t); }
+  const bk = item.bentoKeys?.find((q) => Math.abs(q.t - from) < 1e-3);
+  if (bk && !item.bentoKeys!.some((q) => q !== bk && Math.abs(q.t - to) < 1e-3)) { bk.t = to; item.bentoKeys!.sort((a, b) => a.t - b.t); }
   for (const s of item.strokes ?? []) { if (Math.abs(s.a - from) < 1e-3) s.a = to; if (Math.abs(s.b - from) < 1e-3) s.b = to; }
   for (const ks of Object.values(item.lookKeys ?? {})) {
     if (!ks) continue;
@@ -313,6 +324,7 @@ export function shiftLookAndTextKeys(item: Item, dt: Seconds) {
   for (const ks of Object.values(item.colorKeys ?? {})) ks?.forEach((k) => (k.t += dt));
   item.textRanges?.forEach((rg) => { rg.keys?.forEach((k) => (k.t += dt)); rg.fontKeys?.forEach((k) => (k.t += dt)); });
   item.shapeKeys?.forEach((k) => (k.t += dt));
+  item.bentoKeys?.forEach((k) => (k.t += dt));
   for (const s of item.strokes ?? []) { s.a += dt; s.b += dt; }
   for (const ks of Object.values(item.lookKeys ?? {})) ks?.forEach((k) => (k.t += dt));
   item.textKeys?.forEach((k) => (k.t += dt));
@@ -550,7 +562,7 @@ export function remapKeyTimes(item: Item, map: (t: Seconds) => Seconds | null) {
   for (const ks of Object.values(item.lookKeys ?? {})) fix(ks);
   for (const ks of Object.values(item.numKeys ?? {})) fix(ks);
   for (const ks of Object.values(item.colorKeys ?? {})) fix(ks);
-  fix(item.textKeys); fix(item.shapeKeys); fix(item.layerKeys);
+  fix(item.textKeys); fix(item.shapeKeys); fix(item.bentoKeys); fix(item.layerKeys);
   item.textRanges?.forEach((rg) => { fix(rg.keys); fix(rg.fontKeys); });
   item.fx?.forEach((f) => fix(f.keys));
   for (const st of item.strokes ?? []) { const a = map(st.a), b = map(st.b); if (a != null) st.a = a; if (b != null) st.b = b; }

@@ -1,5 +1,6 @@
 import { migrateTextAnim } from "./textanim";
 import { allKeyTimes } from "./morph";
+import { bentoAt } from "./bento";
 // Pure-ish edit helpers. They mutate the draft they are given (use with immer).
 import { itemsInGroup, ownValue, parentState } from "./evaluate";
 import { splitMotionAt } from "./motion";
@@ -118,6 +119,12 @@ export function splitItem(project: Project, id: string, t: Seconds): Item | null
     const sp = left.length ? left[left.length - 1].spec : it.shapeKeys[0].spec;
     it.shapeKeys = left.length ? left : [{ t: 0, spec: sp }];
     b.shapeKeys = [{ t: 0, spec: sp }, ...right];
+  }
+  if (it.bentoKeys) {
+    const left = it.bentoKeys.filter((q) => q.t <= cut + EPS), right = it.bentoKeys.filter((q) => q.t > cut + EPS).map((q) => ({ ...q, t: q.t - cut }));
+    const spec = bentoAt(it, cut);
+    it.bentoKeys = left.length ? left : [{ t: 0, spec }];
+    b.bentoKeys = [{ t: 0, spec }, ...right];
   }
   it.end = t;
   project.items.push(b);

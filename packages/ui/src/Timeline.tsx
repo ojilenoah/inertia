@@ -358,7 +358,7 @@ export function Timeline() {
     const orig = stretch ? JSON.parse(JSON.stringify(item)) as Item : null;
     // resizing a parent (a path, or anything with children): its children scale with it in time, keyframes and all
     const kidsAt = mode !== "m" ? childrenOf(project, [item.id]).map((o) => JSON.parse(JSON.stringify(o)) as Item) : [];
-    const KEYED = ["keys", "lookKeys", "numKeys", "colorKeys", "textKeys", "shapeKeys", "layerKeys", "textRanges", "fx", "strokes"] as const;
+    const KEYED = ["keys", "lookKeys", "numKeys", "colorKeys", "textKeys", "shapeKeys", "bentoKeys", "layerKeys", "textRanges", "fx", "strokes"] as const;
     const scaleKids = (p: Project, it: Item) => {
       const f = (it.end - it.start) / (e0 - s0 || 1);
       for (const k0 of kidsAt) {
@@ -419,7 +419,7 @@ export function Timeline() {
           else { const [v, h] = ui.snap ? snap(e0 + dt, targets, tol) : [e0 + dt, null]; hit = h; ne = Math.max(s0 + 1 / p.fps, v); }
           const f = (ne - ns) / (e0 - s0 || 1);
           // from the keyframes as they were when the drag began, so it never drifts
-          for (const k of ["keys", "lookKeys", "numKeys", "colorKeys", "textKeys", "shapeKeys", "layerKeys", "textRanges", "fx", "strokes"] as const) (it as unknown as Record<string, unknown>)[k] = JSON.parse(JSON.stringify((orig as unknown as Record<string, unknown>)[k] ?? null)) ?? undefined;
+          for (const k of ["keys", "lookKeys", "numKeys", "colorKeys", "textKeys", "shapeKeys", "bentoKeys", "layerKeys", "textRanges", "fx", "strokes"] as const) (it as unknown as Record<string, unknown>)[k] = JSON.parse(JSON.stringify((orig as unknown as Record<string, unknown>)[k] ?? null)) ?? undefined;
           remapKeyTimes(it, (q) => Math.round(q * f * 1e4) / 1e4);
           if (orig.anim) {
             const a = JSON.parse(JSON.stringify(orig.anim)) as NonNullable<Item["anim"]>;

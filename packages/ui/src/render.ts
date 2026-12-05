@@ -1,5 +1,5 @@
 import type { Item, ItemState, Project } from "@moshion/engine";
-import { arrowHeads, dashArray, fxOpt, hexA, shapeD, taperedEnds } from "@moshion/engine";
+import { arrowHeads, bentoAt, bentoPencilStrokes, bentoRegionLayouts, dashArray, fxOpt, hexA, shapeD, taperedEnds } from "@moshion/engine";
 import type { MorphChar } from "@moshion/engine";
 import { pinHAt, pinMap, pinMatrix } from "@moshion/engine";
 import { morphLayout } from "./textmorph";
@@ -10,7 +10,7 @@ import { mediaBlob } from "./media";
 import { loadBrandFonts } from "./fontfiles";
 import { Reader, videoSource, type VideoSource } from "./videoengine";
 import { drawParticles } from "./newitems";
-import { itemFxFilter, itemHidden, letterColors, letterFonts, resolveFx, resolveItem, resolveItemFx, resolveScene } from "@moshion/engine";
+import { itemFxFilter, itemHidden, letterColors, letterFonts, resolveFx, resolveItem, resolveItemFx, resolveScene, wipeArea } from "@moshion/engine";
 import { itemShapeD } from "./shapeMorph";
 import { hollowParts } from "./shapeMorph";
 import { depthStep, lookShadows, maskItems, maskOutline, pathGlyphs, pathPlace, repeatCopies, textLetters, textMaskOf, type Glyph, type ItemPlace } from "./extras";
@@ -645,6 +645,56 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
   { const fl = filterOf(it, s); ctx.filter = fl === "none" ? fl : scalePx(fl, devScale(ctx)); }
   if (it.kind === "text") { drawText(ctx, it, s, rs.sans, t - it.start, await textMedia(it, t - it.start, rs)); return; }
   if (it.kind === "line" && it.line) { drawLine(ctx, it, t, s.draw); return; }
+  if (it.kind === "bento" && it.bento) {
+    const spec = bentoAt(it, t - it.start);
+    const regions = bentoRegionLayouts(spec, it.w, it.h, t - it.start);
+    ctx.save(); ctx.translate(-it.w / 2, -it.h / 2);
+    const lineOpacity = Math.max(0, Math.min(1, spec.lineOpacity ?? 1));
+    const clipCells = spec.style === "rounded";
+    if (clipCells) { ctx.clip(new Path2D(shapeD({ type: "rect", round: spec.roundness }, it.w, it.h, t - it.start).d)); }
+    for (const region of regions) {
+      ctx.save();
+      ctx.translate(region.x, region.y);
+      const path = new Path2D(region.d);
+      if (!region.hollow || back) { ctx.fillStyle = back ? "#fff" : region.fill; ctx.fill(path, region.evenodd ? "evenodd" : "nonzero"); }
+      if (spec.style !== "technical" && region.hollow) {
+        ctx.save(); ctx.globalAlpha *= lineOpacity;
+        ctx.strokeStyle = spec.lineColor; ctx.lineWidth = spec.lineWidth; ctx.lineJoin = "round"; ctx.lineCap = "round";
+        ctx.setLineDash([]);
+        ctx.stroke(path); ctx.restore();
+      }
+      if (spec.style === "technical") {
+        for (const stroke of region.pencilStrokes) {
+          ctx.save(); ctx.globalAlpha *= lineOpacity;
+          ctx.fillStyle = spec.lineColor;
+          ctx.fill(new Path2D(stroke.d)); ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+    if (clipCells) ctx.restore();
+    if (spec.style === "technical") {
+      for (const stroke of bentoPencilStrokes(spec, it.w, it.h)) {
+        ctx.save(); ctx.globalAlpha *= lineOpacity;
+        ctx.fillStyle = spec.lineColor;
+        ctx.fill(new Path2D(stroke.d)); ctx.restore();
+      }
+    }
+    if (spec.style !== "technical") {
+      ctx.save(); ctx.globalAlpha *= lineOpacity; ctx.strokeStyle = spec.lineColor; ctx.lineWidth = spec.lineWidth; ctx.lineJoin = "round"; ctx.lineCap = "round";
+      ctx.setLineDash([]);
+      const outer = shapeD({ type: "rect", round: spec.style === "rounded" ? spec.roundness : 0 }, it.w, it.h, t - it.start);
+      ctx.stroke(new Path2D(outer.d));
+      for (const divider of spec.dividers) {
+        ctx.beginPath(); ctx.moveTo(divider.a[0] * it.w, divider.a[1] * it.h);
+        ctx.lineTo(divider.b[0] * it.w, divider.b[1] * it.h);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
   if (it.kind === "chart" && it.chart) {
     const img = await svgImage(chartSVG(it.chart, it.w, it.h, chartProgress(it, t - it.start), rs.sans));
     if (img) ctx.drawImage(img, -it.w / 2, -it.h / 2, it.w, it.h);
@@ -859,6 +909,16 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
     f.clearRect(0, 0, flat.width, flat.height);
     f.drawImage(tmp, 0, 0, pw, ph, 0, 0, pw, ph);
     defs.innerHTML = "";
+  }
+  if (s.wipe) {
+    const [x, y, w, h] = wipeArea(s.wipe);
+    f.save();
+    f.setTransform(1, 0, 0, 1, 0, 0);
+    f.globalCompositeOperation = "destination-in";
+    f.globalAlpha = 1;
+    f.fillStyle = "#fff";
+    f.fillRect(x * pw, y * ph, w * pw, h * ph);
+    f.restore();
   }
   // 2) place it: plain 2D when it isn't tilted, otherwise a perspective warp
   ctx.save();
