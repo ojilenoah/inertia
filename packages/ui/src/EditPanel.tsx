@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import type { Background, InOutKind, Item, ItemAnim, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
+import type { Background, BentoRegion, BentoSpec, InOutKind, Item, ItemAnim, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
 import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
 import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, setColor, setNum, setRangeColor, setRangeFont } from "@moshion/engine";
 import type { ItemFx } from "@moshion/engine";
 import { motionTimes, rowBelow } from "@moshion/engine";
-import { SHAPES_LIST, motionBlocks, setShape, shapeAt, strokeFor } from "@moshion/engine";
+import { bentoAt, removeBentoDivider, setBento, SHAPES_LIST, motionBlocks, setShape, shapeAt, strokeFor } from "@moshion/engine";
 import type { LineSpec, ShapeSpec } from "@moshion/engine";
 import { ShapeIcon } from "./Shapes";
+import { ScreenColorPickerButton } from "./screenColorPicker";
 import { savePreset } from "./presets";
 import { FX_OPTS, fxOpt, lookAt, setLook, setText, textAt, keyLookAndText } from "@moshion/engine";
 import { TEXT_MORPHS, clearPin, isPinned, morphChars, parentState, pinAt, setPinCorner } from "@moshion/engine";
@@ -131,8 +132,9 @@ const SECTIONS: { id: PanelSection; label: string; icon: string; when?: (it: Ite
   { id: "animate", label: "Animate: in, out & throughout", icon: "anim" },
   { id: "text", label: "Text", icon: "type", when: (it) => it.kind === "text" || !!it.text },
   { id: "shape", label: "Shape", icon: "shapes", when: (it) => ["shape", "rect", "ellipse", "star"].includes(it.kind) },
+  { id: "bento", label: "Bento grid", icon: "grid", when: (it) => it.kind === "bento" },
   { id: "line", label: "Line", icon: "line", when: (it) => it.kind === "line" },
-  { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !["text", "line", "chart", "particles"].includes(it.kind) },
+  { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !["text", "line", "chart", "particles", "bento"].includes(it.kind) },
   { id: "transform", label: "Position, size & 3D", icon: "cube" },
   { id: "effects", label: "Effects, opacity & blend", icon: "sparkle" },
   { id: "layer", label: "Layer", icon: "layers" },
@@ -738,6 +740,8 @@ const TGLYPH: Record<string, string> = {
 const GLYPH: Record<string, string> = {
   none: "M8 12h8", fade: "M5 12h3M10 12h3M15 12h4", draw: "M4 19L10 13L14 16L20 6", slideUp: "M12 19V6M7 11l5-5 5 5", slideDown: "M12 5v13M7 13l5 5 5-5",
   slideLeft: "M19 12H6M11 7l-5 5 5 5", slideRight: "M5 12h13M13 7l5 5-5 5", scale: "M8 8h8v8H8zM4 4h16v16H4z", pop: "M12 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12zM12 2v2M12 20v2M2 12h2M20 12h2",
+  wipeRight: "M3 5h18M3 12h13M3 19h8M16 9l4 3-4 3", wipeLeft: "M21 5H3M21 12H8M21 19h-8M8 9l-4 3 4 3",
+  wipeUp: "M5 21V3M12 21V8M19 21v-5M9 8l3-4 3 4", wipeDown: "M5 3v18M12 3v13M19 3v5M9 16l3 4 3-4",
   blur: "M6 9h12M4 12h16M6 15h12", rotate: "M19 12a7 7 0 1 1-2-5M19 4v4h-4", flip: "M12 3v18M6 7l-3 5 3 5M18 7l3 5-3 5", zoom: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14zM21 21l-4.3-4.3M8 11h6M11 8v6",
   typewriter: "M4 18h3M9 18h3M14 18h2M17 6v12", float: "M4 14c3-4 5-4 8 0s5 4 8 0", pulse: "M3 12h4l2-5 3 10 2-5h7", spin: "M20 12a8 8 0 1 1-3-6.2M20 4v4h-4",
   sway: "M12 4v10M8 18l4-4 4 4M6 8l6-4 6 4",
@@ -825,6 +829,7 @@ function Color({ value, onChange, allowNone }: { value: string | undefined; onCh
       {brand.map((c) => <button key={"b" + c} className={"sw brand" + (value?.toLowerCase() === c.toLowerCase() ? " on" : "")} style={{ background: c }} title={`${c} · brand colour`} onClick={() => onChange(c)} />)}
       {SW.filter((c) => !brand.some((b) => b.toLowerCase() === c.toLowerCase())).map((c) => <button key={c} className={"sw" + (value?.toLowerCase() === c.toLowerCase() ? " on" : "")} style={{ background: c }} title={c} onClick={() => onChange(c)} />)}
       <label className="sw pick" title="Pick any colour"><input type="color" value={hex} onFocus={() => st().checkpoint()} onChange={(e) => onChange(e.target.value)} /></label>
+      <ScreenColorPickerButton className="sw" onPick={onChange} />
     </div>
   );
 }
@@ -842,6 +847,7 @@ export function EditPanel() {
   const panel = useStore((x) => x.ui.panel);
   const project = useStore((x) => x.project);
   const t = useStore((x) => x.t);
+  const bentoRegionId = useStore((x) => x.ui.bentoRegion);
   const graph = useStore((x) => x.ui.graph);
   const ref = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
@@ -858,6 +864,7 @@ export function EditPanel() {
   const { setUI, edit, toast, select } = st();
 
   useEffect(() => { setDrag(null); }, [panel?.section, panel?.itemId, panel?.trackId]);
+  useEffect(() => { setUI({ bentoRegion: null }); }, [panel?.itemId]);
   // the canvas preview only runs while the Animate card is open for that item
   useEffect(() => {
     const p = st().ui.animPreview;
@@ -868,6 +875,8 @@ export function EditPanel() {
     const off = (e: PointerEvent) => {
       const el = e.target as Element;
       if (ref.current?.contains(el) || el.closest?.(".fbar")) return;
+      const clickedObject = el.closest?.(".obj") as HTMLElement | null;
+      if (panel.section === "bento" && panel.itemId && clickedObject?.dataset.id === panel.itemId) return;
       setUI({ panel: null });
     };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setUI({ panel: null }); };
@@ -999,7 +1008,7 @@ export function EditPanel() {
   );
 
   const titles: Record<PanelSection, string> = {
-    animate: "Animate", text: "Text", fill: "Fill & border", transform: "Position, size & 3D", rotate: "Position, size & 3D", motion: "Motion path", shape: "Shape", line: "Line", opacity: "Opacity & blend",
+    animate: "Animate", text: "Text", fill: "Fill & border", transform: "Position, size & 3D", rotate: "Position, size & 3D", motion: "Motion path", shape: "Shape", bento: "Bento grid", line: "Line", opacity: "Opacity & blend",
     effects: "Effects", keys: "Keyframes", layer: "Layer", group: "Group", scene: "Canvas", media: "Sound & speed", chart: "Chart", particles: "Particles", mask: "Mask", track: "Motion tracking",
   };
 
@@ -1199,7 +1208,74 @@ export function EditPanel() {
             {info.params.includes("thickness") && <Row label="Thickness"><Slider value={spec.thickness ?? 0.4} min={0.05} max={0.95} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setS((s) => { s.thickness = v; }, false)} /></Row>}
             {info.params.includes("round") && <Row label="Roundness"><Slider value={spec.round ?? 0} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setS((s) => { s.round = v; }, false)} /></Row>}
             {info.params.includes("seed") && <Row label="Variation"><Slider value={spec.seed ?? 1} min={1} max={60} step={1} fmt={(v) => `#${Math.round(v)}`} onChange={(v) => setS((s) => { s.seed = Math.round(v); }, false)} /></Row>}
+            {info.params.includes("motion") && <Row label="Point motion"><Slider value={spec.motion ?? 0.04} min={0} max={0.15} step={0.005} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setS((s) => { s.motion = v; }, false)} /></Row>}
+            {info.params.includes("speed") && <Row label="Motion speed"><Slider value={spec.speed ?? 0.35} min={0} max={1.5} step={0.01} fmt={(v) => `${v.toFixed(2)} cycles/s`} onChange={(v) => setS((s) => { s.speed = v; }, false)} /></Row>}
             <Row label="Hollow"><Slider value={numAt(item, "hollow", t - item.start)} min={0} max={Math.round(Math.min(item.w, item.h) / 2)} fmt={(v) => (v ? `${Math.round(v)}px rim` : "Solid")} onChange={(v) => setF((it) => { setNum(it, "hollow", st().t, Math.round(v)); }, false)} /></Row>
+          </>
+        );
+      }
+      case "bento": {
+        const grid = bentoAt(item, t - item.start);
+        const current = grid.regions.find((region) => region.id === bentoRegionId) ?? grid.regions[0];
+        const currentShape = current && SHAPES_LIST.find((shape) => shape.type === current.shape.type);
+        const setB = (fn: (b: NonNullable<Item["bento"]>) => void, commit = true) => setF((it) => {
+          const next = JSON.parse(JSON.stringify(bentoAt(it, st().t - it.start))) as BentoSpec;
+          fn(next);
+          setBento(it, st().t, next);
+        }, commit);
+        const setRegion = (fn: (region: BentoRegion) => void, commit = true) => {
+          if (!current) return;
+          setB((b) => { const region = b.regions.find((x) => x.id === current.id); if (region) fn(region); }, commit);
+        };
+        return (
+          <>
+            <Row label="Look"><Seg value={grid.style} options={[["rounded", "Rounded"], ["technical", "Pencil"]]} onChange={(v) => setB((b) => { b.style = v as BentoSpec["style"]; })} /></Row>
+            {grid.style === "rounded" && <Row label="Roundness"><Slider value={grid.roundness} min={0} max={0.45} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setB((b) => { b.roundness = v; }, false)} /></Row>}
+            {grid.dividers.length > 0 && <>
+              <div className="psub">Dividers · remove a cut to merge its regions</div>
+              <div className="chips" style={{ flexWrap: "wrap" }}>
+                {grid.dividers.map((divider, index) => <button key={divider.id} className="chip" title="Remove this divider"
+                  onClick={() => setB((b) => {
+                    const next = removeBentoDivider(b, divider.id);
+                    b.dividers = next.dividers; b.regions = next.regions;
+                  })}>
+                  Cut {index + 1} ×
+                </button>)}
+              </div>
+            </>}
+            <Row label="Line colour"><Color value={grid.lineColor} onChange={(c) => setB((b) => { b.lineColor = c ?? "#000000"; }, false)} /></Row>
+            <Row label="Line width"><Slider value={grid.lineWidth} min={0} max={32} step={0.5} fmt={(v) => `${v.toFixed(v % 1 ? 1 : 0)}px`} onChange={(v) => setB((b) => { b.lineWidth = v; }, false)} /></Row>
+            <Row label="Line opacity"><Slider value={grid.lineOpacity ?? 1} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setB((b) => { b.lineOpacity = v; }, false)} /></Row>
+            <div className="psub">At 0% the dividers disappear and their line-width-sized gaps show through.</div>
+            <div className="psub">Grid items · select a region on the canvas</div>
+            <div className="chips" style={{ flexWrap: "wrap" }}>
+              {grid.regions.map((region, index) => <button key={region.id}
+                className={"chip" + ((region.id === current?.id || (!bentoRegionId && index === 0)) ? " on" : "")}
+                onClick={() => setUI({ bentoRegion: region.id })}>
+                <i style={{ display: "inline-block", width: 10, height: 10, marginRight: 5, border: "1px solid currentColor", background: region.hollow ? "transparent" : region.fill }} />
+                {index + 1}{region.hollow ? " · hollow" : ""}
+              </button>)}
+            </div>
+            {current && <>
+              <div className="psub">Region {grid.regions.indexOf(current) + 1}</div>
+              <div className="shgrid">
+                {SHAPES_LIST.map((shape) => <button key={shape.type} className={current.shape.type === shape.type ? "on" : ""} title={shape.label}
+                  onClick={() => setRegion((region) => {
+                    const prior = region.shape;
+                    region.shape = { ...shape.spec, ...(prior.round != null && shape.params.includes("round") ? { round: prior.round } : {}) };
+                  })}><ShapeIcon spec={shape.spec} /></button>)}
+              </div>
+              {currentShape?.params.map((key) => <Row key={key} label={key === "round" ? "Corners" : key === "count" ? "Points / sides" : key === "inner" ? "Inner size" : key === "thickness" ? "Thickness" : key === "seed" ? "Variation" : key === "motion" ? "Point motion" : "Motion speed"}>
+                <Slider value={current.shape[key] ?? ({ count: 6, inner: 0.45, round: 0, thickness: 0.4, seed: 1, motion: 0.04, speed: 0.35 } as const)[key]}
+                  min={key === "count" ? 3 : key === "round" || key === "inner" || key === "thickness" ? 0 : key === "seed" ? 1 : 0}
+                  max={key === "count" ? 24 : key === "round" || key === "inner" || key === "thickness" || key === "motion" ? 1 : key === "speed" ? 2 : 20}
+                  step={key === "count" || key === "seed" ? 1 : 0.01}
+                  fmt={(v) => key === "speed" ? `${v.toFixed(2)}/s` : key === "count" || key === "seed" ? `${Math.round(v)}` : `${Math.round(v * 100)}%`}
+                  onChange={(v) => setRegion((region) => { region.shape[key] = v; }, false)} />
+              </Row>)}
+              <Row label="Hollow"><Seg value={current.hollow ? "on" : "off"} options={[["off", "Filled"], ["on", "Hollow"]]} onChange={(v) => setRegion((region) => { region.hollow = v === "on"; })} /></Row>
+              {!current.hollow && <Row label="Fill"><Color value={current.fill} onChange={(c) => setRegion((region) => { region.fill = c ?? "#3A5BFF"; }, false)} /></Row>}
+            </>}
           </>
         );
       }
@@ -1494,6 +1570,7 @@ export function EditPanel() {
                 {q.colors.map((col, i) => (
                   <span key={i} className="gcol" style={{ background: col }}>
                     <input type="color" value={/^#[0-9a-f]{6}$/i.test(col) ? col : "#ffffff"} onFocus={() => st().checkpoint()} onChange={(ev) => setF((it) => { const cs = [...it.particles!.colors]; cs[i] = ev.target.value; it.particles = { ...it.particles!, colors: cs }; }, false)} />
+                    <ScreenColorPickerButton className="gdropper" onPick={(color) => setF((it) => { const cs = [...it.particles!.colors]; cs[i] = color; it.particles = { ...it.particles!, colors: cs }; }, false)} />
                     {q.colors.length > 1 && <button title="Remove" onClick={() => setF((it) => { it.particles = { ...it.particles!, colors: it.particles!.colors.filter((_, j) => j !== i) }; })}><Icon name="x" size={9} /></button>}
                   </span>
                 ))}
@@ -1648,6 +1725,7 @@ function GradientFill({ item }: { item: Item }) {
             {g.stops.map((c, i) => (
               <span key={i} className="gcol" style={{ background: c }} title={`${c} · click to change`}>
                 <input type="color" value={/^#[0-9a-f]{6}$/i.test(c) ? c : "#888888"} onFocus={() => st().checkpoint()} onChange={(ev) => set((gr) => { gr.stops[i] = ev.target.value; }, false)} />
+                <ScreenColorPickerButton className="gdropper" onPick={(color) => set((gr) => { gr.stops[i] = color; }, false)} />
                 {g.stops.length > 2 && <button title="Remove this colour" onClick={() => set((gr) => { gr.stops.splice(i, 1); })}><Icon name="x" size={9} /></button>}
               </span>
             ))}
@@ -1797,6 +1875,7 @@ function SceneBody({ bgId }: { bgId?: string }) {
             {(bg.kind === "solid" ? bgNow!.colors.slice(0, 1) : bgNow!.colors).map((c, i) => (
               <span key={i} className="gcol" style={{ background: c }} title={`${c} · click to change`}>
                 <input type="color" value={/^#[0-9a-f]{6}$/i.test(c) ? c : "#888888"} onFocus={() => checkpoint()} onChange={(ev) => setLook((b) => { b.colors[i] = ev.target.value; }, false)} />
+                <ScreenColorPickerButton className="gdropper" onPick={(color) => setLook((b) => { b.colors[i] = color; }, false)} />
                 {bg.kind !== "solid" && bg.colors.length > 2 && !keyed && <button title="Remove this colour" onClick={() => setBg((b) => { b.colors.splice(i, 1); })}><Icon name="x" size={9} /></button>}
               </span>
             ))}

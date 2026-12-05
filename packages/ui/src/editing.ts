@@ -1,12 +1,12 @@
 import type { Item, Keyframe, Project, Prop } from "@moshion/engine";
 import { groupItems, groupOf, groupTracks, ungroupTrack } from "@moshion/engine";
-import { LOOK_KEYS, removeLookAndTextKeys, allKeyTimes, colorAt, itemState, keyAt, lookAt, numAt, ownValue, setColor, setLook, setNum, setValue, setShape, setText, shapeAt, textAt } from "@moshion/engine";
-import type { ColorKey, LookKey, NumKey, ShapeSpec } from "@moshion/engine";
+import { LOOK_KEYS, removeLookAndTextKeys, allKeyTimes, bentoAt, colorAt, itemState, keyAt, lookAt, numAt, ownValue, setBento, setColor, setLook, setNum, setValue, setShape, setText, shapeAt, textAt } from "@moshion/engine";
+import type { BentoSpec, ColorKey, LookKey, NumKey, ShapeSpec } from "@moshion/engine";
 import { useStore } from "./store";
 import { maskFollowers } from "./extras";
 
 /* ---------------- copy / paste a keyframe ---------------- */
-interface KeyClip { props: Partial<Record<Prop, number>>; look: Partial<Record<LookKey, number>>; nums: Partial<Record<NumKey, number>>; colors: Partial<Record<ColorKey, string>>; text?: string; shape?: ShapeSpec; from?: string }
+interface KeyClip { props: Partial<Record<Prop, number>>; look: Partial<Record<LookKey, number>>; nums: Partial<Record<NumKey, number>>; colors: Partial<Record<ColorKey, string>>; text?: string; shape?: ShapeSpec; bento?: BentoSpec; from?: string }
 let keyClip: KeyClip | null = null;
 
 /** Copy the values of every setting animated on the selected item, at the playhead (or on `itemId` at time `at`). */
@@ -26,6 +26,7 @@ export function copyKeyframe(itemId?: string, at?: number) {
   // what the text says and the shape it has, when those change at keyframes
   if (it.textKeys?.length) clip.text = textAt(it, local).text;
   if (it.shapeKeys?.length) clip.shape = JSON.parse(JSON.stringify(shapeAt(it, local).spec));
+  if (it.bentoKeys?.length) clip.bento = JSON.parse(JSON.stringify(bentoAt(it, local)));
   clip.from = it.id;
   keyClip = clip;
   s.toast(itemId ? "Keyframe settings copied · right-click another keyframe › Paste settings" : "Keyframe copied · select an item, move the playhead and paste (Alt+V)");
@@ -50,6 +51,7 @@ export function pasteKeyframe(itemId?: string, at?: number) {
       for (const [k, v] of Object.entries(c.colors) as [ColorKey, string][]) setColor(it, k, T, v);
       if (c.text != null && it.kind === "text") setText(it, T, c.text);
       if (c.shape && it.kind === "shape") setShape(it, T, JSON.parse(JSON.stringify(c.shape)));
+      if (c.bento && it.kind === "bento") setBento(it, T, JSON.parse(JSON.stringify(c.bento)));
     }
   });
   s.toast(`Keyframe pasted${ids.length > 1 ? ` on ${ids.length} items` : ""}`);

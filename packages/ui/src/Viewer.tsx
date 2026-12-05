@@ -2,9 +2,9 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStacked } from "./layout";
 import type { PinchDetail } from "./touch";
 import type { Item, ItemState, Project, Prop } from "@moshion/engine";
-import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain, magicFrame, blurTrail, cameraAt, lookAt, textShown, stackAt as stackAtTime, stackCompare, boardPos, canvases, itemHidden, itemLocked, resolveFx, resolveScene, transLayers, transitionAt } from "@moshion/engine";
+import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain, magicFrame, blurTrail, cameraAt, lookAt, shapeAt, bentoAt, textShown, stackAt as stackAtTime, stackCompare, boardPos, canvases, itemHidden, itemLocked, resolveFx, resolveScene, transLayers, transitionAt, wipeArea } from "@moshion/engine";
 import type { Layer } from "@moshion/engine";
-import { ChartView, ParticlesView } from "./newitems";
+import { BentoView, ChartView, ParticlesView } from "./newitems";
 import { BoardPlane, fitCam, useStills, type Cam } from "./Board";
 import { itemFxFilter, keyTimes, letterColors, letterFonts, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, setNum } from "@moshion/engine";
 import { subLine } from "@moshion/engine";
@@ -371,6 +371,19 @@ function ItemView({ item: raw, s, editing, cropping, local = 0, extra }: { item:
   const letters = letterColors(raw, local);
   const fonts = letterFonts(raw, local);
   const { edit, setUI } = useStore.getState();
+  const wipe = s.wipe;
+  const wipeMask = wipe && (() => {
+    const [x, y, w, h] = wipeArea(wipe);
+    const start = (wipe.direction === "left" ? x : wipe.direction === "up" ? y : wipe.direction === "down" ? y : x) * 100;
+    const span = (wipe.direction === "left" || wipe.direction === "right" ? w : h) * 100;
+    const end = start + span;
+    const to = wipe.direction === "left" ? "left" : wipe.direction === "right" ? "right" : wipe.direction === "up" ? "top" : "bottom";
+    return wipe.out
+      ? `linear-gradient(to ${to}, transparent ${start}%, #000 ${start}%, #000 ${end}%, transparent ${end}%)`
+      : `linear-gradient(to ${to}, #000 0%, #000 ${end}%, transparent ${end}%)`;
+  })();
+  const maskLayers = [wipeMask, extra?.maskImage].filter((mask): mask is string => typeof mask === "string");
+  const combinedMask = maskLayers.length ? maskLayers.join(", ") : undefined;
   // corner pin: the item warps in perspective onto its four corners (applied in its own frame, before it turns)
   const pinH = raw.kind === "line" || raw.kind === "motion" || (raw.pinMode === "shape" && RESHAPABLE(raw)) ? null : pinHAt(raw, local);
   const style: React.CSSProperties = {
@@ -380,6 +393,11 @@ function ItemView({ item: raw, s, editing, cropping, local = 0, extra }: { item:
     ...(isFlat(s) ? { transformStyle: "flat", ["--bf" as string]: "visible", ["--backd" as string]: "none" } : {}),
     filter: [item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "", lookFilter(item), s.blur ? `blur(${s.blur}px)` : ""].filter(Boolean).join(" ") || undefined, mixBlendMode: item.blend && item.blend !== "normal" ? item.blend : undefined,
     ...extra,
+    ...(wipeMask ? {
+      maskImage: combinedMask,
+      WebkitMaskImage: combinedMask,
+      ...(maskLayers.length > 1 ? { maskComposite: "intersect" as const, WebkitMaskComposite: "source-in" as const } : {}),
+    } : {}),
   };
   if (item.kind === "text") {
     const align = item.align ?? "left";
@@ -447,6 +465,7 @@ function ItemView({ item: raw, s, editing, cropping, local = 0, extra }: { item:
   }
   if (item.kind === "chart") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ChartView item={item} local={local} /></div>;
   if (item.kind === "particles") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ParticlesView item={item} local={local} /></div>;
+  if (item.kind === "bento") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><BentoView item={item} local={local} /></div>;
   if (item.kind === "camera") return <div className="obj camframe" data-id={item.id} style={{ ...style, borderRadius: 0 }}><span>Camera</span></div>;
   if (item.kind === "line" && item.line) {
     return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><LineSvg item={item} draw={s.draw} /></div>;
@@ -531,6 +550,7 @@ function useAnimPreview(project: Project): { itemId: string; t: number; label: s
     const cyc = lead + a.in.dur + 0.9, ph = now % cyc;
     return { itemId: it.id, t: it.start + Math.min(at - lead + ph, life - 0.001), label: `In · ${a.in.dur.toFixed(2)}s` };
   }
+
   if (slot === "out" && a?.out) {
     const lead = 0.5, end = it.end - (a.out.at ?? 0), cyc = lead + a.out.dur + 0.6, ph = now % cyc;
     return { itemId: it.id, t: Math.min(end - a.out.dur - lead + ph, it.end - 0.001), label: `Out · ${a.out.dur.toFixed(2)}s` };
@@ -540,6 +560,38 @@ function useAnimPreview(project: Project): { itemId: string; t: number; label: s
     return { itemId: it.id, t: base + (now % 4), label: "Throughout" };
   }
   return null;
+}
+
+/** Keep an actively edited blob moving in the canvas without advancing the project playhead. */
+function useBlobPreview(project: Project): { itemId: string; t: number } | null {
+  const selected = useStore((s) => s.selected);
+  const panel = useStore((s) => s.ui.panel);
+  const playing = useStore((s) => s.playing);
+  const t = useStore((s) => s.t);
+  const item = project.items.find((i) => i.id === selected);
+  const isEditing = panel?.itemId === selected && (
+    (item?.kind === "shape" && panel.section === "shape") ||
+    (item?.kind === "bento" && panel.section === "bento")
+  );
+  const shapes = item?.kind === "shape"
+    ? [shapeAt(item, t - item.start).spec]
+    : item?.kind === "bento" ? bentoAt(item, t - item.start).regions.map((region) => region.shape) : [];
+  const moving = shapes.some((shape) => shape.type === "blob" && (shape.motion ?? 0.04) > 0 && (shape.speed ?? 0.35) > 0);
+  const enabled = !!selected && !!isEditing && moving && !playing;
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    setNow(0);
+    let raf = 0, last = 0;
+    const start = performance.now();
+    const tick = (frame: number) => {
+      if (frame - last >= 1000 / 30) { setNow((frame - start) / 1000); last = frame; }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [enabled, selected, t, playing]);
+  return enabled && selected ? { itemId: selected, t: t + now } : null;
 }
 
 /** A screen look drawn over the canvas, with its settings (sizes are in video px; k = video px → screen px). */
@@ -779,6 +831,7 @@ export function Viewer() {
     : sel.kind === "motion" ? (() => { const s0 = itemState(project, sel, t), lt = Math.min(Math.max(t - sel.start, 0), sel.end - sel.start), f = pathTransform(sel, lt), c = pathPivot(sel), q = f ? f(c) : c; return { ...s0, x: q[0], y: q[1] }; })()
     : itemState(project, sel, t)) : null;
   const preview = useAnimPreview(project);
+  const blobPreview = useBlobPreview(project);
   // the box around a selected group, measured from its items on screen
   const selGroupTrack = ui.selGroup ? project.tracks.find((x) => x.id === ui.selGroup && x.kind === "group") : undefined;
   const [gbox, setGbox] = useState<{ l: number; t: number; w: number; h: number } | null>(null);
@@ -1272,7 +1325,7 @@ export function Viewer() {
   return (
     <section ref={viewerRef} className="card viewer" aria-label="Canvas" style={{ position: "relative" }}>
       {/* item effects: one SVG filter per item, rebuilt for the current moment (they can animate) */}
-      <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", resolveFx(project.canvasFx, t), t) ?? ""}${items.filter((it) => it.fx?.length || it.anim?.in?.kind === "neon" || it.anim?.out?.kind === "neon").map((it) => {
+      <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", resolveFx(project.canvasFx, t), t) ?? ""}${items.filter((it) => it.fx?.length).map((it) => {
         const local = (preview?.itemId === it.id ? preview.t : t) - it.start;
         return itemFxFilter(`fxi-${it.id}`, resolveItemFx(it, local), local);
       }).join("")}</defs>` }} />
@@ -1410,7 +1463,7 @@ export function Viewer() {
            <BackgroundLayer project={project} t={t} />
            <div style={{ position: "absolute", inset: 0, transformStyle: "flat", transform: innerTransform, filter: [project.canvasFx?.some((f) => !f.off && f.amount > 0) ? "url(#fxi-canvas)" : "", looksTransform(project, t).filter ?? ""].join(" ").trim() || undefined, transition: orbit ? "transform .5s cubic-bezier(.2,.8,.2,1)" : undefined }}>
             {stackAtTime(project, t, items).map(({ it, alpha, ghost }) => {
-              const tt = preview?.itemId === it.id ? preview.t : t;
+              const tt = preview?.itemId === it.id ? preview.t : blobPreview?.itemId === it.id ? blobPreview.t : t;
               const s0 = itemState(project, it, tt);
               if (!s0.visible) return null;
               // a hidden mask: invisible, but there to be picked (Ctrl-click) — faint with onion skin on

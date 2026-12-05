@@ -8,7 +8,7 @@ import { loadAutosave } from "./persist";
 export type Side = "left" | "right";
 export type Tool = "select" | "blade" | "ripple";
 export type Section = "exact";
-export type PanelSection = "animate" | "text" | "fill" | "transform" | "rotate" | "opacity" | "effects" | "keys" | "layer" | "group" | "scene" | "motion" | "shape" | "line" | "media" | "chart" | "particles" | "mask" | "track";
+export type PanelSection = "animate" | "text" | "fill" | "transform" | "rotate" | "opacity" | "effects" | "keys" | "layer" | "group" | "scene" | "motion" | "shape" | "line" | "media" | "chart" | "particles" | "bento" | "mask" | "track";
 export type View = "home" | "edit" | "nodes" | "board";
 
 /** Picked keyframes: for each clip, the times (the item's own) that are picked. */
@@ -51,6 +51,8 @@ export interface UIState {
   wheel: { x: number; y: number; itemId: string | null; trackId?: string; scene?: boolean } | null;
   /** Canvas edit mode: 2D (X/Y box) or 3D (move/rotate gizmo + orientation ball). */
   mode3d: boolean;
+  /** Selected Bento region. */
+  bentoRegion?: string | null;
   /** The edit panel opened from the floating bar (or a track header). */
   /** `anchor`: the top/bottom of what opened it (the bar over a clip); the card opens above it. */
   panel: { section: PanelSection; itemId: string | null; trackId?: string; bgId?: string; fxId?: string; canvas?: boolean; x: number; y: number; anchor?: { top: number; bottom: number };
@@ -159,7 +161,7 @@ function makeStore() {
     ui: {
       view: inProjectAtLoad() ? "edit" : "home", side: "left", theme: prefersDark ? "dark" : "light",
       pps: 100, viewStart: 0, snap: true, grid: false, gridOpts: { style: "dots", size: 90, color: "blue", opacity: 0.45, snap: true, thirds: false }, tool: "select",
-      graph: true, graphProp: "pos", hdrW: 64, uiScale: 1, phoneVid: null, orbit: false, viewK: 1, trackSort: "layer", assets: false, selTracks: [], mode3d: false, multi: [], selGroup: null, inGroup: null, cropping: null, panel: null, ctx: null, editingText: null, wheel: null, modal: null, animPreview: null, exporting: false, onion: false, loop: null, leaveAsk: false, pathDraw: null, lineTool: null, toast: null,
+      graph: true, graphProp: "pos", hdrW: 64, uiScale: 1, phoneVid: null, orbit: false, viewK: 1, trackSort: "layer", assets: false, selTracks: [], mode3d: false, bentoRegion: null, multi: [], selGroup: null, inGroup: null, cropping: null, panel: null, ctx: null, editingText: null, wheel: null, modal: null, animPreview: null, exporting: false, onion: false, loop: null, leaveAsk: false, pathDraw: null, lineTool: null, toast: null,
     },
     setT: (t) => set((s) => { s.t = Math.max(0, Math.min(s.project.duration, t)); }),
     togglePlay: () => set((s) => { s.playing = !s.playing; if (s.playing && s.t >= s.project.duration - 1e-3) s.t = 0; }),

@@ -7,6 +7,7 @@ import { pickImageFile } from "./persist";
 import { placeItem, uid } from "@moshion/engine";
 import { useStore } from "./store";
 import { Icon } from "./Icon";
+import { ScreenColorPickerButton } from "./screenColorPicker";
 import { importFiles, pickMedia, placeAsset, useMediaURL } from "./media";
 import { deletePreset, usePreset, usePresets } from "./presets";
 
@@ -112,10 +113,15 @@ function BrandKit() {
         {b.colors.map((c, i) => (
           <span key={c + i} className="gcol" style={{ background: c }} title={c}>
             <input type="color" value={c} onChange={(e) => setBrand((x) => { x.colors[i] = e.target.value; })} />
+            <ScreenColorPickerButton className="gdropper" onPick={(color) => setBrand((x) => { x.colors[i] = color; })} />
             <button title="Remove" onClick={() => setBrand((x) => { x.colors.splice(i, 1); })}><Icon name="x" size={9} /></button>
           </span>
         ))}
-        <label className="gcol add" title="Add a colour"><input type="color" value={pick} onChange={(e) => setPick(e.target.value)} onBlur={(e) => setBrand((x) => { if (!x.colors.includes(e.target.value)) x.colors.push(e.target.value); })} /><Icon name="plus" size={11} /></label>
+        <span className="gcol add" title="Add a colour">
+          <input type="color" value={pick} onChange={(e) => setPick(e.target.value)} onBlur={(e) => setBrand((x) => { if (!x.colors.includes(e.target.value)) x.colors.push(e.target.value); })} />
+          <ScreenColorPickerButton className="gdropper" onPick={(color) => { setPick(color); setBrand((x) => { if (!x.colors.includes(color)) x.colors.push(color); }); }} />
+          <Icon name="plus" size={11} />
+        </span>
       </div>
       <div className="psub">Fonts</div>
       <div className="bfonts">

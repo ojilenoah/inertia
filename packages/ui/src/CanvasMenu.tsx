@@ -171,7 +171,7 @@ export function CanvasMenu() {
           {row("Save as preset", "", () => savePreset(it))}
           {keyTimes(it).length > 0 && row("Clear all keyframes", "", () => {
             const s = useStore.getState();
-            s.edit((p) => { const x = p.items.find((q) => q.id === it.id); if (!x) return; for (const k of Object.keys(x.keys) as (keyof typeof x.keys)[]) { x.base[k] = ownValue(x, k, s.t); delete x.keys[k]; } delete x.lookKeys; delete x.textKeys; delete x.numKeys; delete x.colorKeys; delete x.shapeKeys; x.fx?.forEach((f) => delete f.keys); });
+            s.edit((p) => { const x = p.items.find((q) => q.id === it.id); if (!x) return; for (const k of Object.keys(x.keys) as (keyof typeof x.keys)[]) { x.base[k] = ownValue(x, k, s.t); delete x.keys[k]; } delete x.lookKeys; delete x.textKeys; delete x.numKeys; delete x.colorKeys; delete x.shapeKeys; delete x.bentoKeys; x.fx?.forEach((f) => delete f.keys); });
             s.toast("Keyframes cleared · Ctrl+Z brings them back");
           }, true)}
         </motion.div>

@@ -1,5 +1,6 @@
 import { followOffset } from "./motion";
 import { easeFn, smoothValue } from "./easing";
+import { neonFlicker } from "./textanim";
 import type { Item, ItemState, Keyframe, Project, Prop, Seconds, Track } from "./types";
 import { PROPS } from "./types";
 
@@ -195,8 +196,20 @@ export function itemState(project: Project, item: Item, t: Seconds, skip?: Reado
 const easeOut = (p: number) => 1 - Math.pow(1 - p, 3);
 const back = easeFn("back");
 
+/** Visible rectangle of a directional wipe, as normalized x/y/width/height. */
+export function wipeArea(wipe: NonNullable<ItemState["wipe"]>): [number, number, number, number] {
+  const p = Math.min(1, Math.max(0, wipe.progress));
+  const size = wipe.out ? 1 - p : p;
+  switch (wipe.direction) {
+    case "right": return [wipe.out ? p : 0, 0, size, 1];
+    case "left": return [wipe.out ? 0 : 1 - p, 0, size, 1];
+    case "down": return [0, wipe.out ? p : 0, 1, size];
+    case "up": return [0, wipe.out ? 0 : 1 - p, 1, size];
+  }
+}
+
 /** Apply an in/out preset at progress p (0 = fully off, 1 = in place). `dir` is +1 entering, -1 leaving. */
-function inOut(kind: string, p: number, dir: 1 | -1, s: ItemState) {
+function inOut(kind: string, p: number, dir: 1 | -1, s: ItemState, local: Seconds, neonSeed: number) {
   const e = easeOut(p), off = 1 - e;
   switch (kind) {
     case "fade": s.opacity *= e; break;
@@ -210,7 +223,11 @@ function inOut(kind: string, p: number, dir: 1 | -1, s: ItemState) {
     case "rotate": s.rz += dir * off * -90; s.opacity *= e; break;
     case "flip": s.ry += dir * off * 90; s.opacity *= Math.min(1, e * 1.5); break;
     case "zoom": s.scale *= 1 + off * 0.5; s.blur = (s.blur ?? 0) + off * 12; s.opacity *= e; break;
-    case "neon": s.opacity *= e; break;
+    case "neon": s.opacity *= e * neonFlicker(local, p, neonSeed); break;
+    case "wipeRight": s.wipe = { direction: "right", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
+    case "wipeLeft": s.wipe = { direction: "left", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
+    case "wipeUp": s.wipe = { direction: "up", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
+    case "wipeDown": s.wipe = { direction: "down", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
     case "typewriter": s.reveal = Math.min(s.reveal ?? 1, p); break;
   }
 }
@@ -219,17 +236,18 @@ function applyAnim(item: Item, local: Seconds, s: ItemState) {
   const a = item.anim;
   if (!a) return;
   const life = item.end - item.start;
+  const neonSeed = [...item.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
   // whole-item In/Out (text-by-letter ones are applied per piece in textanim.ts)
   if (a.in && !a.in.unit && a.in.dur > 0) {
     const t0 = a.in.at ?? 0;
-    if (local < t0 + a.in.dur && a.in.kind !== "draw") inOut(a.in.kind, Math.min(1, Math.max(0, (local - t0) / a.in.dur)), 1, s);
+    if (local < t0 + a.in.dur && a.in.kind !== "draw") inOut(a.in.kind, Math.min(1, Math.max(0, (local - t0) / a.in.dur)), 1, s, local, neonSeed);
   }
   if (item.kind === "line" && a.in?.kind === "draw" && !a.in.unit && a.in.dur > 0) {
     s.draw = Math.min(1, Math.max(0, (local - (a.in.at ?? 0)) / a.in.dur));
   }
   if (a.out && !a.out.unit && a.out.dur > 0) {
     const t1 = life - (a.out.at ?? 0);
-    if (local > t1 - a.out.dur) inOut(a.out.kind, Math.min(1, Math.max(0, (t1 - local) / a.out.dur)), -1, s);
+    if (local > t1 - a.out.dur) inOut(a.out.kind, Math.min(1, Math.max(0, (t1 - local) / a.out.dur)), -1, s, local, neonSeed);
   }
   if (a.loop && !a.loop.unit) {
     const { kind, speed, amount: k } = a.loop, w = 2 * Math.PI * speed * local;

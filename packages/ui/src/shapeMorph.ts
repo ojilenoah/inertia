@@ -62,7 +62,7 @@ export function hollowParts(item: Item, local: number): { outer: { d: string; ev
 export function itemShapeD(item: Item, local: number, w: number, h: number): { d: string; evenodd?: boolean } | null {
   if (item.kind !== "shape") return null;
   const sa = shapeAt(item, local);
-  if (!sa.to || sa.p == null) return shapeD(sa.spec, w, h);
+  if (!sa.to || sa.p == null) return shapeD(sa.spec, w, h, local);
   const A = outlinePoints(sa.spec, w, h), B = outlinePoints(sa.to, w, h), p = sa.p;
   const d = A.map(([x, y], i) => `${i ? "L" : "M"}${(x + (B[i][0] - x) * p).toFixed(1)} ${(y + (B[i][1] - y) * p).toFixed(1)}`).join("") + "Z";
   return { d };

@@ -60,6 +60,10 @@ export interface PieceFx {
 const NONE: PieceFx = { o: 1, dx: 0, dy: 0, s: 1, r: 0, ry: 0, blur: 0, rx: 0, sx: 1, sy: 1, sk: 0 };
 
 const rnd = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+/** Deterministic Neon flicker shared by text pieces and whole-item animation presets. */
+export function neonFlicker(local: number, progress: number, piece: number): number {
+  return rnd(Math.floor(local * 30) + piece * 7) < progress * progress ? 1 : 0.08;
+}
 const easeOut = (p: number) => 1 - Math.pow(1 - p, 3);
 const back = easeFn("back");
 const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&*@";
@@ -108,7 +112,7 @@ function applyStep(fx: PieceFx, kind: TextAnimKind, p: number, i: number, n: num
     case "rain": fx.dy -= off * size * 3; fx.o *= e; break;
     case "random": fx.o *= e; fx.s *= 0.85 + 0.15 * e; break;
     case "shuffle": fx.dx += (rnd(i * 5 + 1) - 0.5) * size * 6 * off; fx.dy += (rnd(i * 5 + 2) - 0.5) * size * 4 * off; fx.r += (rnd(i * 5 + 3) - 0.5) * 220 * off; fx.o *= e; break;
-    case "neon": if (p < 1) fx.o *= rnd(Math.floor(local * 30) + i * 7) < p * p ? 1 : 0.08; break;
+    case "neon": fx.o *= neonFlicker(local, p, i); break;
     case "crash": {
       const fall = Math.min(1, p / 0.7), land = Math.max(0, (p - 0.7) / 0.3);
       fx.dy -= (1 - fall * fall) * size * 1.6; fx.r += (1 - fall) * (rnd(i * 9) - 0.5) * 120;

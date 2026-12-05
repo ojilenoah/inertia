@@ -20,11 +20,15 @@ export interface ShapeSpec {
   thickness?: number;
   /** blob: a different random shape per number */
   seed?: number;
+  /** blob: point travel as a fraction of its radius (0..0.15). */
+  motion?: number;
+  /** blob: oscillation cycles per second. */
+  speed?: number;
   /** path (imported SVG): outlines as points in a 0..1 box */
   rings?: [number, number][][];
 }
 
-export interface ShapeInfo { type: ShapeType; label: string; spec: ShapeSpec; params: ("count" | "inner" | "round" | "thickness" | "seed")[] }
+export interface ShapeInfo { type: ShapeType; label: string; spec: ShapeSpec; params: ("count" | "inner" | "round" | "thickness" | "seed" | "motion" | "speed")[] }
 export const SHAPES_LIST: ShapeInfo[] = [
   { type: "rect", label: "Rectangle", spec: { type: "rect", round: 0.12 }, params: ["round"] },
   { type: "ellipse", label: "Ellipse", spec: { type: "ellipse" }, params: [] },
@@ -41,9 +45,9 @@ export const SHAPES_LIST: ShapeInfo[] = [
   { type: "capsule", label: "Capsule", spec: { type: "capsule" }, params: [] },
   { type: "bubble", label: "Speech", spec: { type: "bubble", round: 0.35 }, params: ["round"] },
   { type: "drop", label: "Drop", spec: { type: "drop" }, params: [] },
-  { type: "blob", label: "Blob", spec: { type: "blob", count: 7, round: 0.6, seed: 3 }, params: ["count", "round", "seed"] },
+  { type: "blob", label: "Blob", spec: { type: "blob", count: 7, round: 0.6, seed: 3, motion: 0.04, speed: 0.35 }, params: ["count", "round", "seed", "motion", "speed"] },
 ];
-export const SHAPE_PARAM_LABEL = { count: "Points / sides", inner: "Inner size", round: "Roundness", thickness: "Thickness", seed: "Variation" } as const;
+export const SHAPE_PARAM_LABEL = { count: "Points / sides", inner: "Inner size", round: "Roundness", thickness: "Thickness", seed: "Variation", motion: "Motion amount", speed: "Motion speed" } as const;
 
 type P = [number, number];
 const f = (n: number) => Math.round(n * 100) / 100;
@@ -72,7 +76,7 @@ function radial(w: number, h: number, n: number, r: (i: number) => number, start
 const rnd = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
 /** The outline of a shape in a w×h box. `evenodd` shapes have holes. */
-export function shapeD(s: ShapeSpec, w: number, h: number): { d: string; evenodd?: boolean } {
+export function shapeD(s: ShapeSpec, w: number, h: number, time = 0): { d: string; evenodd?: boolean } {
   const round = s.round ?? 0;
   switch (s.type) {
     case "path": {
@@ -125,7 +129,13 @@ export function shapeD(s: ShapeSpec, w: number, h: number): { d: string; evenodd
     }
     case "blob": {
       const n = Math.max(3, Math.round(s.count ?? 7)), seed = s.seed ?? 1;
-      const pts = radial(w, h, n, (i) => 0.62 + 0.38 * rnd(seed * 31 + i * 7));
+      const motion = Math.max(0, Math.min(0.15, s.motion ?? 0.04));
+      const speed = Math.max(0, s.speed ?? 0.35);
+      const pts = radial(w, h, n, (i) => {
+        const base = 0.62 + 0.38 * rnd(seed * 31 + i * 7);
+        const phase = seed * 1.73 + i * 2.399;
+        return base + motion * Math.sin(time * speed * Math.PI * 2 + phase);
+      });
       // smooth closed curve through the points (Catmull-Rom → Bézier), tension from roundness
       const k = 0.08 + 0.2 * Math.min(1, Math.max(0, round));
       let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;

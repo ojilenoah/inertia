@@ -29,37 +29,9 @@ export function resolveFx(fx: ItemFx[] | undefined, local: number): ItemFx[] | u
   return fx?.map((f) => (f.keys?.length ? { ...f, amount: fxAmountAt(f, local) } : f));
 }
 
-/** Resolve item effects and add the transient outline used by the Neon In/Out preset. */
-export function resolveItemFx(item: Pick<Item, "id" | "fx" | "anim" | "start" | "end">, local: number): ItemFx[] | undefined {
-  const resolved = resolveFx(item.fx, local);
-  const entering = item.anim?.in?.kind === "neon" && !item.anim.in.unit ? item.anim.in : undefined;
-  const leaving = item.anim?.out?.kind === "neon" && !item.anim.out.unit ? item.anim.out : undefined;
-  if (!entering && !leaving) return resolved;
-
-  const life = item.end - item.start;
-  const steps: { start: number; end: number; entering: boolean }[] = [];
-  if (entering && entering.dur > 0) steps.push({ start: entering.at ?? 0, end: (entering.at ?? 0) + entering.dur, entering: true });
-  if (leaving && leaving.dur > 0) steps.push({ start: life - (leaving.at ?? 0) - leaving.dur, end: life - (leaving.at ?? 0), entering: false });
-  if (!steps.length) return resolved;
-  let amount = 1, flickerProgress: number | undefined;
-  for (const { start, end, entering: isEntering } of steps) {
-    const raw = isEntering ? (local - start) / Math.max(0.001, end - start) : (end - local) / Math.max(0.001, end - start);
-    const linear = Math.min(1, Math.max(0, raw));
-    const progress = 1 - (1 - linear) ** 3;
-    amount = Math.min(amount, progress);
-    if (local >= start && local < end) flickerProgress = Math.min(flickerProgress ?? 1, progress);
-  }
-  if (flickerProgress != null) {
-    const frame = Math.floor(local * 30), seed = [...item.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
-    const value = Math.sin(frame * 127.1 + seed * 311.7) * 43758.5453;
-    amount *= value - Math.floor(value) < flickerProgress * flickerProgress ? 1 : 0.08;
-  }
-
-  const effects = (resolved ?? []).map((effect) => ({ ...effect, opts: effect.opts ? { ...effect.opts } : undefined }));
-  const neon = effects.find((effect) => effect.kind === "neon");
-  if (neon) neon.amount *= amount;
-  else effects.push({ id: "anim-neon", kind: "neon", amount: 0.8 * amount, opts: {} });
-  return effects;
+/** Resolve only explicitly selected effects; animation presets are evaluated separately. */
+export function resolveItemFx(item: Pick<Item, "fx">, local: number): ItemFx[] | undefined {
+  return resolveFx(item.fx, local);
 }
 
 export const ITEM_FX: { kind: ItemFxKind; label: string; hint: string; opts: FxOpt[] }[] = [
