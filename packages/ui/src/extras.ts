@@ -1,6 +1,6 @@
 import type { Item, ItemState, Project, ShapeSpec } from "@moshion/engine";
 import { lineShape, pinAt, pinQuad } from "@moshion/engine";
-import { followOffset, groupChain, itemState, itemsInGroup, letterFonts, motionAt, numAt, pathPivot, pathTransform, pathTransformZ, sampleKeys, pieceFx, resolveItem, shapeAt, splitPieces, textAnimOf, textUnit } from "@moshion/engine";
+import { followOffset, groupChain, itemState, itemsInGroup, letterFonts, motionAt, numAt, pathPivot, pathTransform, pathTransformZ, sampleKeys, pieceFx, resolveItem, shapeAt, splitPieces, textAnimOf, textShown, textUnit } from "@moshion/engine";
 import { outlinePoints } from "./shapeMorph";
 
 type Pt = [number, number];
@@ -98,7 +98,7 @@ function toLocal(s: ItemState, it: Item, [wx, wy]: Pt): Pt {
 }
 /** An item's outline on the canvas at time t (keyframed shapes use the shape they have right now). */
 function outlineOf(project: Project, m: Item, t: number): Pt[] | null {
-  const loc = localOutline(m, t);
+  const loc = reshapeOutline(m, t) ?? localOutline(m, t);
   if (!loc) return null;
   const ms = itemState(project, m, t);
   return loc.map((p) => toWorld(ms, m, p));
@@ -188,7 +188,7 @@ function holeOutline(project: Project, m: Item, t: number): Pt[] | null {
   const inner = localOutline(m, t, m.w - 2 * th, m.h - 2 * th);
   if (!inner || inner.length < 3) return null;
   const ms = itemState(project, m, t);
-  return inner.map(([u, v]) => toWorld(ms, m, [u + th, v + th]));
+  return reshapePoints(m, t, inner.map(([u, v]) => [u + th, v + th] as Pt)).map((p) => toWorld(ms, m, p));
 }
 export function maskOutline(project: Project, item: Item, t: number): { pts: Pt[]; rings: Pt[][]; invert: boolean } | null {
   const mk = maskOf(project, item);
@@ -217,14 +217,19 @@ export function maskOutline(project: Project, item: Item, t: number): { pts: Pt[
     // A hollow shape's inner edge: the cut follows the hole's side (things go into the hole and come out of it)
     const ms = itemState(project, m, t);
     const th = mk!.inner ? Math.min(numAt(m, "hollow", Math.min(Math.max(t, m.start), m.end) - m.start), Math.min(m.w, m.h) / 2 - 1) : 0;
-    const loc = th > 0.5 ? localOutline(m, t, m.w - 2 * th, m.h - 2 * th)?.map(([u, v]) => [u + th, v + th] as Pt) : localOutline(m, t);
+    const loc = th > 0.5
+      ? (() => {
+        const inner = localOutline(m, t, m.w - 2 * th, m.h - 2 * th);
+        return inner && reshapePoints(m, t, inner.map(([u, v]) => [u + th, v + th] as Pt));
+      })()
+      : reshapeOutline(m, t) ?? localOutline(m, t);
     if (!loc || loc.length < 3) return null;
     const { free, far } = edgeRegionLocal(ms, m, loc, edge);
     // Through: hidden only in the shape's far half, so it comes out again past it. On a hollow shape's inner edge:
     // hidden in the far half of the rim (between the inner and outer edges) — in at the inner line, out at the outer
     if (mk!.through) {
       if (th > 0.5) {
-        const outer = localOutline(m, t), of = outer && outer.length > 2 ? edgeRegionLocal(ms, m, outer, edge).far : null;
+        const outer = reshapeOutline(m, t) ?? localOutline(m, t), of = outer && outer.length > 2 ? edgeRegionLocal(ms, m, outer, edge).far : null;
         if (of && far) return { pts: of, rings: [clockwise(of), clockwise(far)], invert: true };
         if (of) return { pts: of, rings: [clockwise(of)], invert: true };
       }
@@ -414,7 +419,7 @@ export function depthStep(it: Item, base: string): { dx: number; dy: number; col
 
 /* ---------------- letters along a path ---------------- */
 /** One letter placed on a path: its width, and the 2D matrix (a b c d e f) that puts it on the canvas. */
-export type Glyph = { ch: string; i: number; w: number; m: [number, number, number, number, number, number]; a: number };
+export type Glyph = { ch: string; i: number; w: number; m: [number, number, number, number, number, number]; a: number; blur?: number; color?: string };
 /** Items text can run along: lines, motion paths and anything with an outline (circle, square, star, shapes…). */
 /** Items that can ride along something (everything that's drawn, except lines and paths themselves). */
 export const canRide = (it: Item) => !["line", "motion", "audio", "camera"].includes(it.kind);
@@ -570,7 +575,7 @@ function hingeAt(src: PathSrc, at: (d: number) => Pt, d: number, off: number, ti
   return { O, ax: [(X[0] - O[0]) / e, (X[1] - O[1]) / e] as Pt, by: [(Y[0] - O[0]) / e, (Y[1] - O[1]) / e] as Pt };
 }
 
-export function pathGlyphs(project: Project, item: Item, t: number, sans: string): { glyphs: Glyph[]; size: number; font: string; center: { x: number; y: number; angle: number } } | null {
+export function pathGlyphs(project: Project, item: Item, t: number, sans: string): { glyphs: Glyph[]; size: number; font: string; textWidth: number; center: { x: number; y: number; angle: number } } | null {
   if (item.kind !== "text") return null;
   const src = pathSource(project, item, t);
   if (!src || src.pts.length < 2) return null;
@@ -579,13 +584,30 @@ export function pathGlyphs(project: Project, item: Item, t: number, sans: string
   const size = (fs * (s.scale || 1)) / src.unit; // in the path's own units
   const font = pathFont(item, fs, sans), k = size / fs;
   const spacing = (numAt(item, "letterSpacing", local) ?? item.letterSpacing ?? -0.04) * size;
-  const chars = [...textCase(item.text ?? "", item.textCase).replace(/\s*\n\s*/g, " ")];
+  const chars = [...textCase(textShown(item, local).text, item.textCase).replace(/\s*\n\s*/g, " ")];
   const fonts = letterFonts(item, local);
   const widths = chars.map((ch, i) => {
     const family = fonts?.get(i), fontForChar = family ? pathFont({ ...item, fontFamily: family }, fs, sans) : font;
     return charW(fontForChar, ch) * k + spacing;
   });
   const textW = widths.reduce((a, b) => a + b, 0);
+  const animation = textAnimOf(item);
+  const animationPieces = animation ? splitPieces(chars.join(""), textUnit(item)) : [];
+  const animationCount = animationPieces.filter((p) => p.anim).length;
+  const pieceFxByChar: ({ fx: ReturnType<typeof pieceFx>; offset: number; pieceIndex: number } | undefined)[] = new Array(chars.length);
+  const pieceEffects: ReturnType<typeof pieceFx>[] = [];
+  if (animation) {
+    let charAt = 0, pieceAt = 0;
+    for (const piece of animationPieces) {
+      const length = [...piece.text].length;
+      if (piece.anim) {
+        const index = pieceAt++, fx = pieceFx(item, local, index, animationCount, piece.text);
+        pieceEffects.push(fx);
+        for (let j = 0; j < length; j++) pieceFxByChar[charAt + j] = { fx, offset: j, pieceIndex: index };
+      }
+      charAt += length;
+    }
+  }
   const tilt = (pathTiltOf(item, local) * Math.PI) / 180;
   const { total, at } = runPath(src, o, Math.abs(Math.sin(tilt)) > 0.7);
   if (!(total > 0)) return null;
@@ -600,21 +622,89 @@ export function pathGlyphs(project: Project, item: Item, t: number, sans: string
   const upZ = upOf(src);
   /** a letter's place at distance d along the path: where its middle lands, and its across / down directions on the canvas */
   const place = (d: number) => hingeAt(src, at, d, off, tilt, h, e, upZ);
+  const groupTransforms = new Map<number, [number, number, number, number, number, number]>();
+  if (animation) {
+    let charAt = 0, pieceAt = 0, advance = 0;
+    for (const piece of animationPieces) {
+      const length = [...piece.text].length;
+      let pieceWidth = 0;
+      for (let i = charAt; i < charAt + length; i++) pieceWidth += widths[i];
+      if (piece.anim) {
+        const fx = pieceEffects[pieceAt];
+        const mid = start + advance + pieceWidth / 2;
+        const { O, ax, by } = place(mid);
+        const basis: [number, number, number, number, number, number] = [ax[0], ax[1], by[0], by[1], O[0], O[1]];
+        const det = basis[0] * basis[3] - basis[1] * basis[2];
+        if (Math.abs(det) > 1e-8) {
+          const inv: [number, number, number, number, number, number] = [
+            basis[3] / det, -basis[1] / det, -basis[2] / det, basis[0] / det,
+            (basis[2] * basis[5] - basis[3] * basis[4]) / det,
+            (basis[1] * basis[4] - basis[0] * basis[5]) / det,
+          ];
+          const r = (fx.r * Math.PI) / 180, sk = Math.tan((fx.sk * Math.PI) / 180);
+          const transform = mul6(
+            [1, 0, 0, 1, fx.dx, fx.dy],
+            mul6([Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), 0, 0],
+              mul6([1, 0, sk, 1, 0, 0],
+                [fx.s * fx.sx * Math.cos((fx.ry * Math.PI) / 180), 0, 0, fx.s * fx.sy * Math.cos((fx.rx * Math.PI) / 180), 0, 0])),
+          );
+          groupTransforms.set(pieceAt, mul6(basis, mul6(transform, inv)));
+        }
+        pieceAt++;
+      }
+      charAt += length;
+      advance += pieceWidth;
+    }
+  }
   const out: Glyph[] = [];
+  const revealLimit = s.reveal == null ? chars.length : Math.floor(chars.length * Math.max(0, Math.min(1, s.reveal)));
   let d = start;
   chars.forEach((ch, i) => {
     const w = widths[i], mid = d + w / 2;
     d += w;
-    if (ch === " ") return;
+    if (i >= revealLimit || ch === " ") return;
     if (src.closed && textW > total && mid - start > total) return; // longer than the way round: don't overlap
     const { O, ax, by } = place(mid);
     // the far side of a tilted shape shows letters from behind (mirrored)
     const back = ax[0] * by[1] - ax[1] * by[0] < 0;
-    const a = back ? (o.far === "hide" ? 0 : o.far === "fade" ? 0.25 : 1) : 1;
-    if (a > 0) out.push({ ch, i, w: w - spacing, m: [ax[0], ax[1], by[0], by[1], O[0], O[1]], a });
+    const farAlpha = back ? (o.far === "hide" ? 0 : o.far === "fade" ? 0.25 : 1) : 1;
+    const piece = pieceFxByChar[i];
+    const fx = piece?.fx;
+    const transform = piece ? groupTransforms.get(piece.pieceIndex) : undefined;
+    const matrix: [number, number, number, number, number, number] = [ax[0], ax[1], by[0], by[1], O[0], O[1]];
+    const m = transform ? mul6(transform, matrix) : matrix;
+    const chOut = fx?.text == null ? ch : [...fx.text][piece?.offset ?? 0] ?? ch;
+    const a = farAlpha * (fx?.o ?? 1);
+    if (a > 0) out.push({ ch: chOut, i, w: w - spacing, m, a, blur: fx?.blur, color: fx?.color });
   });
   const c = place(middle);
-  return { glyphs: out, size, font: pathFont(item, size, sans), center: { x: c.O[0], y: c.O[1], angle: (Math.atan2(c.ax[1], c.ax[0]) * 180) / Math.PI } };
+  const ownState = itemState(project, { ...item, anim: undefined }, t);
+  const followsMotion = !!item.follow && item.follow.letters !== false;
+  const dx = followsMotion ? 0 : sampleKeys(item.keys.x, local, item.base.x) - item.base.x + s.x - ownState.x;
+  const dy = followsMotion ? 0 : sampleKeys(item.keys.y, local, item.base.y) - item.base.y + s.y - ownState.y;
+  const dr = sampleKeys(item.keys.rz, local, item.base.rz) - item.base.rz + s.rz - ownState.rz;
+  const drx = sampleKeys(item.keys.rx, local, item.base.rx) - item.base.rx + s.rx - ownState.rx;
+  const dry = sampleKeys(item.keys.ry, local, item.base.ry) - item.base.ry + s.ry - ownState.ry;
+  const [rx, ry, rz] = [drx, dry, dr].map((v) => (v * Math.PI) / 180);
+  const [cx, sx] = [Math.cos(rx), Math.sin(rx)], [cy, sy] = [Math.cos(ry), Math.sin(ry)], [cz, sz] = [Math.cos(rz), Math.sin(rz)];
+  const transformPoint = (x: number, y: number): Pt => {
+    let px = x - c.O[0], py = y - c.O[1], z = 0;
+    [px, py] = [px * cz - py * sz, px * sz + py * cz];
+    [px, z] = [px * cy + z * sy, -px * sy + z * cy];
+    [py, z] = [py * cx - z * sx, py * sx + z * cx];
+    const perspective = 1400 / Math.max(1, 1400 - z);
+    return [c.O[0] + px * perspective, c.O[1] + py * perspective];
+  };
+  if (dx || dy || dr || drx || dry) {
+    for (const glyph of out) {
+      const [a, b, cc, dd, x, y] = glyph.m;
+      const O = transformPoint(x, y), X = transformPoint(x + a, y + b), Y = transformPoint(x + cc, y + dd);
+      glyph.m = [X[0] - O[0], X[1] - O[1], Y[0] - O[0], Y[1] - O[1], O[0] + dx, O[1] + dy];
+    }
+  }
+  const centerPoint = (x: number, y: number): Pt => { const p = transformPoint(x, y); return [p[0] + dx, p[1] + dy]; };
+  const center = centerPoint(c.O[0], c.O[1]), tangent = centerPoint(c.O[0] + c.ax[0], c.O[1] + c.ax[1]);
+  return { glyphs: out, size, font: pathFont(item, size, sans), textWidth: textW, center: { x: center[0], y: center[1], angle: (Math.atan2(tangent[1] - center[1], tangent[0] - center[0]) * 180) / Math.PI } };
 }
 
 /**
@@ -671,6 +761,18 @@ export function placeCss(p: ItemPlace): string {
 
 /** Shapes that can be reshaped by their corners (their outline and border are redrawn, not warped). */
 export const RESHAPABLE = (it: Item) => ["shape", "rect", "ellipse", "star"].includes(it.kind);
+function reshapePoints(m: Item, t: number, loc: Pt[]): Pt[] {
+  if (m.pinMode !== "shape" || !RESHAPABLE(m)) return loc;
+  const off = pinAt(m, t - m.start);
+  if (!off) return loc;
+  const q = pinQuad(m.w, m.h, off).map(([x, y]) => [x + m.w / 2, y + m.h / 2] as Pt);
+  return loc.map(([px, py]) => {
+    const u = px / (m.w || 1), v = py / (m.h || 1);
+    const tx = q[0][0] + (q[1][0] - q[0][0]) * u, ty = q[0][1] + (q[1][1] - q[0][1]) * u;
+    const bx = q[3][0] + (q[2][0] - q[3][0]) * u, by = q[3][1] + (q[2][1] - q[3][1]) * u;
+    return [tx + (bx - tx) * v, ty + (by - ty) * v] as Pt;
+  });
+}
 /**
  * Corner pin in Reshape mode: the shape's outline (from its box's top-left, in its own px) bent so its box's corners
  * land on the pinned corners — each point keeps its place between the sides. Null when not reshaped.
@@ -681,11 +783,5 @@ export function reshapeOutline(m: Item, t: number): Pt[] | null {
   if (!off) return null;
   const loc = localOutline(m, t);
   if (!loc) return null;
-  const q = pinQuad(m.w, m.h, off).map(([x, y]) => [x + m.w / 2, y + m.h / 2] as Pt);
-  return loc.map(([px, py]) => {
-    const u = px / (m.w || 1), v = py / (m.h || 1);
-    const tx = q[0][0] + (q[1][0] - q[0][0]) * u, ty = q[0][1] + (q[1][1] - q[0][1]) * u;
-    const bx = q[3][0] + (q[2][0] - q[3][0]) * u, by = q[3][1] + (q[2][1] - q[3][1]) * u;
-    return [tx + (bx - tx) * v, ty + (by - ty) * v] as Pt;
-  });
+  return reshapePoints(m, t, loc);
 }

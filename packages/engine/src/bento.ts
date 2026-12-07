@@ -223,6 +223,35 @@ export function bentoPencilStrokes(spec: BentoSpec, w: number, h: number): { id:
   return strokes;
 }
 
+export function bentoStrokePaths(spec: BentoSpec, w: number, h: number): BentoPoint[][] {
+  const radius = spec.style === "rounded" ? Math.min(w, h) / 2 * clamp(spec.roundness, 0, 1) : 0;
+  const frame: BentoPoint[] = [];
+  const arc = (cx: number, cy: number, from: number, to: number) => {
+    for (let i = 0; i <= 8; i++) {
+      const angle = ((from + (to - from) * i / 8) * Math.PI) / 180;
+      frame.push([cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius]);
+    }
+  };
+  if (radius) {
+    frame.push([radius, 0], [w - radius, 0]);
+    arc(w - radius, radius, -90, 0);
+    frame.push([w, h - radius]);
+    arc(w - radius, h - radius, 0, 90);
+    frame.push([radius, h]);
+    arc(radius, h - radius, 90, 180);
+    frame.push([0, radius]);
+    arc(radius, radius, 180, 270);
+    frame.push(frame[0]);
+  } else frame.push([0, 0], [w, 0], [w, h], [0, h], [0, 0]);
+  return [
+    frame,
+    ...spec.dividers.map((divider) => [
+      [divider.a[0] * w, divider.a[1] * h],
+      [divider.b[0] * w, divider.b[1] * h],
+    ] as BentoPoint[]),
+  ];
+}
+
 export function bentoRegionLayouts(spec: BentoSpec, w: number, h: number, time = 0): BentoRegionLayout[] {
   return spec.regions.map((region) => {
     const sourcePoints = region.points.map(([px, py]) => [px * w, py * h] as BentoPoint);

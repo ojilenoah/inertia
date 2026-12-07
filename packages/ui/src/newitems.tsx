@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { BentoSpec, Item, Project, ShapeSpec } from "@moshion/engine";
-import { BENTO_DEFAULTS, PARTICLE_DEFAULTS, addBentoDivider, bentoAt, bentoPencilStrokes, bentoRegionLayouts, chartProgress, chartSVG, moveBentoDivider, particlesAt, placeItem, removeBentoDivider, setBento, shapeD, uid } from "@moshion/engine";
+import { BENTO_DEFAULTS, PARTICLE_DEFAULTS, addBentoDivider, bentoAt, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, chartProgress, chartSVG, moveBentoDivider, particlesAt, placeItem, removeBentoDivider, setBento, shapeD, subLine, uid } from "@moshion/engine";
 import type { BentoPoint } from "@moshion/engine";
 import type { Particle, ParticleSpec } from "@moshion/engine";
 import { useStore } from "./store";
@@ -64,9 +64,16 @@ export function ChartView({ item, local }: { item: Item; local: number }) {
   if (!item.chart) return null;
   return <div style={{ position: "absolute", inset: 0 }} dangerouslySetInnerHTML={{ __html: chartSVG(item.chart, item.w, item.h, chartProgress(item, local)) }} />;
 }
-export function BentoView({ item, local }: { item: Item; local: number }) {
+export function BentoView({ item, local, draw }: { item: Item; local: number; draw?: number }) {
   const spec = bentoAt(item, local);
   const regions = bentoRegionLayouts(spec, item.w, item.h, local);
+  const drawingStrokes = draw != null && draw < 1
+    ? bentoStrokePaths(spec, item.w, item.h).map((points, i) => {
+      const progress = Math.max(0, Math.min(1, draw * (spec.dividers.length + 1) - i));
+      const visible = subLine(points, 0, progress);
+      return visible.map(([x, y], index) => `${index ? "L" : "M"}${x} ${y}`).join("");
+    })
+    : null;
   const selected = useStore((s) => s.selected === item.id);
   const editing = selected;
   const [drawing, setDrawing] = useState<{ a: BentoPoint; b: BentoPoint } | null>(null);
@@ -444,9 +451,16 @@ export function BentoView({ item, local }: { item: Item; local: number }) {
     <svg tabIndex={editing ? 0 : undefined} aria-keyshortcuts="Delete Backspace" viewBox={`0 0 ${item.w} ${item.h}`} preserveAspectRatio="none" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible", pointerEvents: editing ? "auto" : "none", cursor: hover ? "move" : drawing ? "crosshair" : undefined, touchAction: "none" }}
       aria-label="Bento grid" onPointerDown={pointerDown} onPointerMove={handlePointerMove} onPointerLeave={() => setHover(null)}
       onContextMenu={(event) => { if (editing) { event.preventDefault(); event.stopPropagation(); } }}>
-      {clipCells && <defs><clipPath id={clipId}><path d={frameD} /></clipPath></defs>}
+      <defs>
+        {clipCells && <clipPath id={clipId}><path d={frameD} /></clipPath>}
+        {regions.map((region, index) => (
+          <clipPath key={region.id} id={`${clipId}-region-${index}`} clipPathUnits="userSpaceOnUse">
+            <path d={`${region.outlinePoints.map(([x, y], pointIndex) => `${pointIndex ? "L" : "M"}${x * item.w - region.x} ${y * item.h - region.y}`).join("")}Z`} />
+          </clipPath>
+        ))}
+      </defs>
       <g clipPath={clipCells ? `url(#${clipId})` : undefined}>
-        {regions.map((region) => <g key={region.id} onPointerDown={(event) => {
+        {regions.map((region, index) => <g key={region.id} clipPath={`url(#${clipId}-region-${index})`} onPointerDown={(event) => {
           if (event.button === 2) { beginDividerDraw(event, region.id); return; }
           if (editing) {
             const svg = event.currentTarget.ownerSVGElement;
@@ -457,19 +471,22 @@ export function BentoView({ item, local }: { item: Item; local: number }) {
           }
         }} transform={`translate(${region.x} ${region.y})`}>
           <path d={region.d} fill={region.hollow ? "transparent" : region.fill} fillRule={region.evenodd ? "evenodd" : "nonzero"}
-            stroke={spec.style !== "technical" && region.hollow ? spec.lineColor : "none"} strokeOpacity={lineOpacity}
+            stroke={spec.style !== "technical" && region.hollow && drawingStrokes == null ? spec.lineColor : "none"} strokeOpacity={lineOpacity}
             strokeWidth={spec.lineWidth} strokeLinejoin="round" strokeLinecap="round" />
-          {spec.style === "technical" && region.pencilStrokes.map((stroke, i) =>
+          {spec.style === "technical" && drawingStrokes == null && region.pencilStrokes.map((stroke, i) =>
             <path key={i} d={stroke.d} fill={spec.lineColor} opacity={lineOpacity} />)}
         </g>)}
       </g>
-      {spec.style === "technical" && <g pointerEvents="none">
+      {spec.style === "technical" && drawingStrokes == null && <g pointerEvents="none">
         {bentoPencilStrokes(spec, item.w, item.h).map((stroke) => <path key={stroke.id} d={stroke.d}
           fill={spec.lineColor} opacity={lineOpacity} />)}
       </g>}
-      {spec.style !== "technical" && <g fill="none" stroke={spec.lineColor} strokeOpacity={lineOpacity} strokeWidth={spec.lineWidth} pointerEvents="none" strokeLinejoin="round" strokeLinecap="round">
+      {spec.style !== "technical" && drawingStrokes == null && <g fill="none" stroke={spec.lineColor} strokeOpacity={lineOpacity} strokeWidth={spec.lineWidth} pointerEvents="none" strokeLinejoin="round" strokeLinecap="round">
         <path d={shapeD({ type: "rect", round: spec.style === "rounded" ? spec.roundness : 0 }, item.w, item.h, local).d} />
         {spec.dividers.map((divider) => <path key={divider.id} d={`M${divider.a[0] * item.w} ${divider.a[1] * item.h}L${divider.b[0] * item.w} ${divider.b[1] * item.h}`} />)}
+      </g>}
+      {drawingStrokes && <g fill="none" stroke={spec.lineColor} strokeOpacity={lineOpacity} strokeWidth={spec.lineWidth} pointerEvents="none" strokeLinejoin="round" strokeLinecap="round">
+        {drawingStrokes.map((d, index) => d && <path key={index} d={d} />)}
       </g>}
       {editing && <g fill="none" stroke="transparent" strokeWidth={16} pointerEvents="stroke" vectorEffect="non-scaling-stroke">
         {spec.dividers.map((divider) => <path key={divider.id} d={`M${divider.a[0] * item.w} ${divider.a[1] * item.h}L${divider.b[0] * item.w} ${divider.b[1] * item.h}`}

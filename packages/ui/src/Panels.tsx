@@ -22,12 +22,13 @@ async function goHome() {
   useStore.getState().setUI({ view: "home", panel: null, ctx: null });
 }
 
-export function Header() {
+export function Header({ inTitleBar = false }: { inTitleBar?: boolean }) {
   const ui = useStore((s) => s.ui);
   const project = useStore((s) => s.project);
   const { setUI } = useStore.getState();
+  const ratioLabel = project.width === project.height ? "Square" : isVertical(project) ? "Tall" : "Wide";
   return (
-    <header className="card head">
+    <header className={"card head" + (inTitleBar ? " titlehead" : "")}>
       <button className="ib" title="All projects" aria-label="All projects" onClick={goHome}><Icon name="board" /></button>
       {/* just the name: the size shows under the canvas and the frame rate in the player */}
       <div className="ptitle">
@@ -45,6 +46,8 @@ export function Header() {
       </div>
       <span className="sp" />
       <SaveWarning />
+      <span className="head-ratio" title="Canvas shape">{ratioLabel}</span>
+      <button className="ib headtheme" title="Toggle theme" aria-label="Toggle theme" onClick={() => setUI({ theme: ui.theme === "dark" ? "light" : "dark" })}><Icon name={ui.theme === "dark" ? "moon" : "sun"} /></button>
       <button className="btn dark" onClick={() => setUI({ exporting: true })}><Icon name="export" />Export</button>
     </header>
   );
@@ -126,7 +129,6 @@ function SaveWarning() {
 /** The fixed bar under the tracks: player, then layout and theme. */
 export function PlayerBar() {
   const ui = useStore((s) => s.ui);
-  const vertical = useStore((s) => isVertical(s.project));
   const stacked = useStacked();
   const touch = useTouch();
   const { setUI } = useStore.getState();
@@ -154,8 +156,6 @@ export function PlayerBar() {
       <button className="ib" title={sideTip} aria-label={sideTip} onClick={() => setUI({ side: ui.side === "left" ? "right" : "left" })}>
         <span style={{ display: "inline-flex", transform: sideTurn }}><Icon name="side" /></span>
       </button>
-      <span className="pbar-ratio" title="Layout follows the video shape">{vertical ? "Tall" : "Wide"}</span>
-      <button className="ib" title="Toggle theme" onClick={() => setUI({ theme: ui.theme === "dark" ? "light" : "dark" })}><Icon name={ui.theme === "dark" ? "moon" : "sun"} /></button>
     </div>
   );
 }

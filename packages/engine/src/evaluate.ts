@@ -209,8 +209,9 @@ export function wipeArea(wipe: NonNullable<ItemState["wipe"]>): [number, number,
 }
 
 /** Apply an in/out preset at progress p (0 = fully off, 1 = in place). `dir` is +1 entering, -1 leaving. */
-function inOut(kind: string, p: number, dir: 1 | -1, s: ItemState, local: Seconds, neonSeed: number) {
+function inOut(kind: string, p: number, dir: 1 | -1, s: ItemState, local: Seconds, neonSeed: number, flashColor?: string, flashSpeed = 6) {
   const e = easeOut(p), off = 1 - e;
+  const flashPhase = ((local * flashSpeed) % 1 + 1) % 1;
   switch (kind) {
     case "fade": s.opacity *= e; break;
     case "slideUp": s.y += dir * off * 220; s.opacity *= e; break;
@@ -224,6 +225,25 @@ function inOut(kind: string, p: number, dir: 1 | -1, s: ItemState, local: Second
     case "flip": s.ry += dir * off * 90; s.opacity *= Math.min(1, e * 1.5); break;
     case "zoom": s.scale *= 1 + off * 0.5; s.blur = (s.blur ?? 0) + off * 12; s.opacity *= e; break;
     case "neon": s.opacity *= e * neonFlicker(local, p, neonSeed); break;
+    case "whiteFlash": {
+      if (flashPhase < 0.3) {
+        s.whiteFlash = 1;
+        s.whiteFlashColor = flashColor ?? "#ffffff";
+      }
+      break;
+    }
+    case "glowFlash": {
+      const pulseLength = 0.42;
+      if (flashPhase < pulseLength) {
+        const amount = 1 - flashPhase / pulseLength;
+        if (amount > (s.glowFlash ?? 0)) {
+          s.glowFlash = amount;
+          s.glowFlashColor = flashColor ?? "#ffffff";
+          s.glowFlashRadius = 4 + 28 * (flashPhase / pulseLength);
+        }
+      }
+      break;
+    }
     case "wipeRight": s.wipe = { direction: "right", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
     case "wipeLeft": s.wipe = { direction: "left", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
     case "wipeUp": s.wipe = { direction: "up", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
@@ -240,14 +260,14 @@ function applyAnim(item: Item, local: Seconds, s: ItemState) {
   // whole-item In/Out (text-by-letter ones are applied per piece in textanim.ts)
   if (a.in && !a.in.unit && a.in.dur > 0) {
     const t0 = a.in.at ?? 0;
-    if (local < t0 + a.in.dur && a.in.kind !== "draw") inOut(a.in.kind, Math.min(1, Math.max(0, (local - t0) / a.in.dur)), 1, s, local, neonSeed);
+    if (local < t0 + a.in.dur && (a.in.kind !== "draw") && (!["whiteFlash", "glowFlash"].includes(a.in.kind) || local >= t0)) inOut(a.in.kind, Math.min(1, Math.max(0, (local - t0) / a.in.dur)), 1, s, local, neonSeed, a.in.flashColor, a.in.flashSpeed);
   }
-  if (item.kind === "line" && a.in?.kind === "draw" && !a.in.unit && a.in.dur > 0) {
+  if ((item.kind === "line" || item.kind === "bento") && a.in?.kind === "draw" && !a.in.unit && a.in.dur > 0) {
     s.draw = Math.min(1, Math.max(0, (local - (a.in.at ?? 0)) / a.in.dur));
   }
   if (a.out && !a.out.unit && a.out.dur > 0) {
     const t1 = life - (a.out.at ?? 0);
-    if (local > t1 - a.out.dur) inOut(a.out.kind, Math.min(1, Math.max(0, (t1 - local) / a.out.dur)), -1, s, local, neonSeed);
+    if (local > t1 - a.out.dur) inOut(a.out.kind, Math.min(1, Math.max(0, (t1 - local) / a.out.dur)), -1, s, local, neonSeed, a.out.flashColor, a.out.flashSpeed);
   }
   if (a.loop && !a.loop.unit) {
     const { kind, speed, amount: k } = a.loop, w = 2 * Math.PI * speed * local;

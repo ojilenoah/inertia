@@ -167,15 +167,48 @@ export interface LineSpec {
   round?: number;
   /** a bend for each piece between two points: its two control points (same units as pts), or null for straight */
   ctrl?: ([[number, number], [number, number]] | null)[];
+  /** The last point connects back to the first, making a closed, editable path. */
+  closed?: boolean;
 }
 /**
  * The points to draw a line through: straight pieces, bent pieces (cubic curves through their control points), and
  * rounded corners of radius `r` where two straight pieces meet.
  */
-export function lineShape(pts: [number, number][], ctrl: ([[number, number], [number, number]] | null)[] | undefined, r = 0, steps = 16): [number, number][] {
+export function lineShape(pts: [number, number][], ctrl: ([[number, number], [number, number]] | null)[] | undefined, r = 0, steps = 16, closed = false): [number, number][] {
   const n = pts.length;
   if (n < 2) return pts;
   const curved = (s: number) => !!ctrl?.[s];
+  if (closed) {
+    const corner = (i: number): [number, number][] | null => {
+      const prev = (i + n - 1) % n, next = (i + 1) % n;
+      if (!(r > 0) || curved(prev) || curved(i)) return null;
+      const [ax, ay] = pts[prev], [px, py] = pts[i], [bx, by] = pts[next];
+      const d1 = Math.hypot(ax - px, ay - py), d2 = Math.hypot(bx - px, by - py), rr = Math.min(r, d1 / 2, d2 / 2);
+      if (rr < 0.5) return null;
+      const p1: [number, number] = [px + ((ax - px) / d1) * rr, py + ((ay - py) / d1) * rr];
+      const p2: [number, number] = [px + ((bx - px) / d2) * rr, py + ((by - py) / d2) * rr];
+      const out: [number, number][] = [];
+      for (let k = 0; k <= 10; k++) { const u = k / 10, v = 1 - u; out.push([v * v * p1[0] + 2 * v * u * px + u * u * p2[0], v * v * p1[1] + 2 * v * u * py + u * u * p2[1]]); }
+      return out;
+    };
+    const corners = pts.map((_, i) => corner(i));
+    const first = corners[0];
+    const out: [number, number][] = first ? [...first] : [pts[0]];
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n, c = ctrl?.[i];
+      const end = corners[next]?.[0] ?? pts[next];
+      if (c) {
+        const a = pts[i], b = pts[next];
+        for (let k = 1; k <= steps; k++) {
+          const u = k / steps, v = 1 - u;
+          out.push([v * v * v * a[0] + 3 * v * v * u * c[0][0] + 3 * v * u * u * c[1][0] + u * u * u * b[0], v * v * v * a[1] + 3 * v * v * u * c[0][1] + 3 * v * u * u * c[1][1] + u * u * u * b[1]]);
+        }
+      } else out.push(end);
+      if (next !== 0 && corners[next]) out.push(...corners[next]!.slice(1));
+    }
+    if (out.length > 1 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) < 1e-6) out.pop();
+    return out;
+  }
   const corner = (i: number): [number, number][] | null => {
     if (!(r > 0) || i <= 0 || i >= n - 1 || curved(i - 1) || curved(i)) return null;
     const [ax, ay] = pts[i - 1], [px, py] = pts[i], [bx, by] = pts[i + 1];
@@ -201,6 +234,14 @@ export function lineShape(pts: [number, number][], ctrl: ([[number, number], [nu
     }
   }
   return out;
+}
+
+/** A closed editable line represented as a normalized path shape. */
+export function linePathShape(line: LineSpec, w: number, h: number): ShapeSpec {
+  const toPx = ([u, v]: [number, number]): [number, number] => [(u + 0.5) * w, (v + 0.5) * h];
+  const ctrl = line.ctrl?.map((c) => (c ? [toPx(c[0]), toPx(c[1])] as [[number, number], [number, number]] : null));
+  const pts = lineShape(line.pts.map(toPx), ctrl, line.round ?? 0, 16, line.closed);
+  return { type: "path", rings: [pts.map(([x, y]) => [x / w, y / h])] };
 }
 /**
  * A line with its corners rounded: each bend becomes a smooth curve of radius about `r` (never more than half of

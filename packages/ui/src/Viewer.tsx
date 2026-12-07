@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStacked } from "./layout";
 import type { PinchDetail } from "./touch";
 import type { Item, ItemState, Project, Prop } from "@moshion/engine";
@@ -151,13 +151,62 @@ function pathTextClip(project: Project, it: Item, t: number): string | undefined
 }
 
 /** Text running along a line, motion path or shape outline: each letter placed by its own matrix. */
-function TextOnPath({ item, s, g, clip, fonts }: { item: Item; s: ItemState; g: { glyphs: Glyph[]; size: number }; clip?: string; fonts?: Map<number, string> | null }) {
+function TextOnPath({ item, s, g, clip, fonts, local = 0, bounds, flashOverlay = false, glowOverlay = false }: { item: Item; s: ItemState; g: { glyphs: Glyph[]; size: number; textWidth: number; center: { x: number; y: number; angle: number } }; clip?: string; fonts?: Map<number, string> | null; local?: number; bounds?: { width: number; height: number }; flashOverlay?: boolean; glowOverlay?: boolean }) {
+  const fx = item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "";
+  const shadow = item.textShadow ? `drop-shadow(${item.textShadow.x}px ${item.textShadow.y}px ${item.textShadow.blur}px ${item.textShadow.color})` : undefined;
+  const colors = letterColors(item, local);
+  const videoFrame = useVideoFrame(item.textFill?.kind === "video" ? item.textFill.src : undefined, item);
+  const imageURL = item.textFill?.kind === "image" ? item.textFill.url : undefined;
+  const imageSize = useImageSize(imageURL);
+  const uid = useId().replace(/:/g, "");
+  const fillId = `path-fill-${uid}`;
+  const hasMedia = item.textFill?.kind === "video" ? !!videoFrame : !!imageURL;
+  const usesFill = hasMedia || !!item.textGradient;
+  const fill = usesFill ? `url(#${fillId})` : item.color ?? "#111";
+  const pad = item.textBg ? item.textPad ?? 24 : 0;
+  const boxW = Math.max(g.textWidth + pad * 2, 1), boxH = Math.max(g.size * (item.lineHeight ?? 0.9) + pad * 2, 1);
+  const mediaURL = item.textFill?.kind === "video" ? videoFrame?.url : imageURL;
+  const mediaSize = item.textFill?.kind === "video" ? videoFrame : imageSize;
+  const mediaScale = mediaSize?.w ? Math.max(boxW / mediaSize.w, boxH / mediaSize.h) * (item.textFill?.zoom ?? 1) : 1;
+  const mediaW = (mediaSize?.w ?? boxW) * mediaScale, mediaH = (mediaSize?.h ?? boxH) * mediaScale;
+  const angle = ((item.textGradient?.angle ?? 0) * Math.PI) / 180;
+  const gradLength = Math.abs(boxW * Math.sin(angle)) + Math.abs(boxH * Math.cos(angle));
+  const gradDX = Math.sin(angle) * gradLength / 2, gradDY = -Math.cos(angle) * gradLength / 2;
+  const filters = [fx, lookFilter(item), s.blur ? `blur(${s.blur}px)` : "", flashOverlay ? `url(#white-flash-path-${item.id})` : glowOverlay ? `url(#glow-flash-path-${item.id})` : ""].filter((value) => value && value !== "none").join(" ");
+  const glowRadius = s.glowFlashRadius ?? 16, filterMargin = glowRadius * 4;
   return (
-    <svg className="tpath" width="100%" height="100%" style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none", opacity: s.opacity, filter: lookFilter(item), clipPath: clip }}>
-      <g fontSize={g.size} fontWeight={item.fontWeight ?? 800} fontStyle={item.italic ? "italic" : undefined} fill={item.color ?? "#111"}
+    <svg className="tpath" width="100%" height="100%" style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none", opacity: s.opacity * (flashOverlay ? s.whiteFlash ?? 0 : glowOverlay ? s.glowFlash ?? 0 : 1), mixBlendMode: flashOverlay || glowOverlay ? "normal" : item.blend && item.blend !== "normal" ? item.blend : undefined, filter: filters || undefined, clipPath: clip }}>
+      <defs>
+        {flashOverlay && <filter id={`white-flash-path-${item.id}`} colorInterpolationFilters="sRGB"><feFlood floodColor={s.whiteFlashColor ?? "#ffffff"} result="flash" /><feComposite in="flash" in2="SourceAlpha" operator="in" /></filter>}
+        {glowOverlay && <filter id={`glow-flash-path-${item.id}`} filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x={-filterMargin} y={-filterMargin} width={(bounds?.width ?? 1920) + filterMargin * 2} height={(bounds?.height ?? 1080) + filterMargin * 2} colorInterpolationFilters="sRGB">
+          <feMorphology in="SourceAlpha" operator="dilate" radius={Math.max(1, glowRadius * 0.3)} result="expanded" />
+          <feGaussianBlur in="expanded" stdDeviation={Math.max(1, glowRadius * 0.55)} result="soft" />
+          <feFlood floodColor={s.glowFlashColor ?? "#ffffff"} result="color" />
+          <feComposite in="color" in2="soft" operator="in" result="coloredGlow" />
+          <feComposite in="coloredGlow" in2="SourceAlpha" operator="out" />
+        </filter>}
+        {!hasMedia && item.textGradient && <linearGradient id={fillId} gradientUnits="userSpaceOnUse" x1={g.center.x - gradDX} y1={g.center.y - gradDY} x2={g.center.x + gradDX} y2={g.center.y + gradDY}>
+          <stop offset="0%" stopColor={item.textGradient.from} /><stop offset="100%" stopColor={item.textGradient.to} />
+        </linearGradient>}
+        {hasMedia && mediaURL && <pattern id={fillId} patternUnits="userSpaceOnUse" patternContentUnits="userSpaceOnUse" x={0} y={0} width={100000} height={100000}>
+          <image href={mediaURL} x={g.center.x - mediaW / 2} y={g.center.y - mediaH / 2} width={mediaW} height={mediaH} preserveAspectRatio="none" />
+        </pattern>}
+      </defs>
+      <g fontSize={g.size} fontWeight={item.fontWeight ?? 800} fontStyle={item.italic ? "italic" : undefined}
         fontFamily={item.fontFamily ? `"${item.fontFamily}", var(--sans)` : "var(--sans)"} dominantBaseline="central" textRendering="geometricPrecision">
         {/* every letter can be picked (and dragged along) as the text itself, wherever it sits along the path */}
-        {g.glyphs.map((q, i) => <text key={i} data-pathtext={item.id} style={{ pointerEvents: "auto", cursor: "grab", fontFamily: fonts?.get(q.i) ? `"${fonts.get(q.i)}", var(--sans)` : undefined }} x={-q.w / 2} y={0} opacity={q.a < 1 ? q.a : undefined} transform={`matrix(${q.m.map((v) => +v.toFixed(4)).join(" ")})`}>{q.ch}</text>)}
+        {g.glyphs.map((q, i) => {
+          const matrix = `matrix(${q.m.map((v) => +v.toFixed(4)).join(" ")})`;
+          const letterFill = q.color ?? colors?.get(q.i) ?? fill;
+          const fontFamily = fonts?.get(q.i) ? `"${fonts.get(q.i)}", var(--sans)` : undefined;
+          const glyphFilter = [q.blur ? `blur(${q.blur}px)` : "", shadow].filter(Boolean).join(" ") || undefined;
+          return <g key={i} transform={matrix} opacity={q.a < 1 ? q.a : undefined}>
+            {item.textBg && <rect x={-q.w / 2 - pad} y={-g.size / 2 - pad} width={q.w + pad * 2} height={g.size + pad * 2} rx={item.radius ?? 0} fill={item.textBg} fillOpacity={item.bgOpacity ?? 1} />}
+            <text data-pathtext={item.id} style={{ pointerEvents: "auto", cursor: "grab", fontFamily, filter: glyphFilter }} x={-q.w / 2} y={0}
+              fill={letterFill} stroke={item.stroke?.width ? item.stroke.color : undefined} strokeWidth={item.stroke?.width || undefined} strokeLinejoin="round">{q.ch}</text>
+            {item.underline && <rect x={-q.w / 2} y={g.size * 0.16} width={q.w} height={Math.max(1, g.size * 0.06)} fill={letterFill} filter={glyphFilter} />}
+          </g>;
+        })}
       </g>
     </svg>
   );
@@ -362,7 +411,39 @@ function borderD(it: Item): string {
   return `M${r} 0H${w - r}A${r} ${r} 0 0 1 ${w} ${r}V${h - r}A${r} ${r} 0 0 1 ${w - r} ${h}H${r}A${r} ${r} 0 0 1 0 ${h - r}V${r}A${r} ${r} 0 0 1 ${r} 0Z`;
 }
 
-function ItemView({ item: raw, s, editing, cropping, local = 0, extra }: { item: Item; s: ItemState; editing: boolean; cropping: boolean; local?: number; extra?: React.CSSProperties }) {
+type ItemViewProps = { item: Item; s: ItemState; editing: boolean; cropping: boolean; local?: number; extra?: React.CSSProperties };
+
+function ItemView(props: ItemViewProps) {
+  const { s } = props;
+  return <>
+    {!!s.whiteFlash && <WhiteFlashFilter id={props.item.id} color={s.whiteFlashColor ?? "#ffffff"} />}
+    {!!s.glowFlash && <GlowFlashFilter id={props.item.id} width={props.item.w} height={props.item.h} radius={s.glowFlashRadius ?? 16} color={s.glowFlashColor ?? "#ffffff"} />}
+    <ItemContents {...props} />
+    {!!s.whiteFlash && <ItemContents {...props} editing={false} flashOverlay />}
+    {!!s.glowFlash && <ItemContents {...props} editing={false} glowOverlay />}
+  </>;
+}
+
+function WhiteFlashFilter({ id, color }: { id: string; color: string }) {
+  return <svg aria-hidden="true" style={{ position: "absolute", width: 0, height: 0, overflow: "hidden" }}>
+    <defs><filter id={`white-flash-${id}`} colorInterpolationFilters="sRGB"><feFlood floodColor={color} result="flash" /><feComposite in="flash" in2="SourceAlpha" operator="in" /></filter></defs>
+  </svg>;
+}
+
+function GlowFlashFilter({ id, width, height, radius, color }: { id: string; width: number; height: number; radius: number; color: string }) {
+  const margin = radius * 4;
+  return <svg aria-hidden="true" style={{ position: "absolute", width: 0, height: 0, overflow: "hidden" }}>
+    <defs><filter id={`glow-flash-${id}`} filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x={-margin} y={-margin} width={width + margin * 2} height={height + margin * 2} colorInterpolationFilters="sRGB">
+      <feMorphology in="SourceAlpha" operator="dilate" radius={Math.max(1, radius * 0.3)} result="expanded" />
+      <feGaussianBlur in="expanded" stdDeviation={Math.max(1, radius * 0.55)} result="soft" />
+      <feFlood floodColor={color} result="color" />
+      <feComposite in="color" in2="soft" operator="in" result="coloredGlow" />
+      <feComposite in="coloredGlow" in2="SourceAlpha" operator="out" />
+    </filter></defs>
+  </svg>;
+}
+
+function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, flashOverlay = false, glowOverlay = false }: ItemViewProps & { flashOverlay?: boolean; glowOverlay?: boolean }) {
   const videoFrame = useVideoFrame(raw.kind === "text" && raw.textFill?.kind === "video" ? raw.textFill.src : undefined, raw);
   const imgSize = useImageSize(raw.kind === "text" && raw.textFill?.kind === "image" ? raw.textFill.url : undefined);
   // look and text as they are at this moment (they can have keyframes)
@@ -391,8 +472,10 @@ function ItemView({ item: raw, s, editing, cropping, local = 0, extra }: { item:
     // flat items get a 2D transform (and no 3D layer), so their edges stay crisp however big they get
     transform: (isFlat(s) ? `rotate(${s.rz}deg) scale(${s.scale})` : xf(s)) + (pinH ? ` ${pinCSS(pinH)}` : ""), opacity: s.opacity, borderRadius: item.kind === "ellipse" ? "50%" : item.radius ?? 0,
     ...(isFlat(s) ? { transformStyle: "flat", ["--bf" as string]: "visible", ["--backd" as string]: "none" } : {}),
-    filter: [item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "", lookFilter(item), s.blur ? `blur(${s.blur}px)` : ""].filter(Boolean).join(" ") || undefined, mixBlendMode: item.blend && item.blend !== "normal" ? item.blend : undefined,
+    filter: [item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "", lookFilter(item), s.blur ? `blur(${s.blur}px)` : "", flashOverlay ? `url(#white-flash-${item.id})` : glowOverlay ? `url(#glow-flash-${item.id})` : ""].filter(Boolean).join(" ") || undefined, mixBlendMode: item.blend && item.blend !== "normal" ? item.blend : undefined,
     ...extra,
+    ...(flashOverlay ? { opacity: (typeof extra?.opacity === "number" ? extra.opacity : s.opacity) * (s.whiteFlash ?? 0), mixBlendMode: "normal" as const, pointerEvents: "none" as const } : {}),
+    ...(glowOverlay ? { opacity: (typeof extra?.opacity === "number" ? extra.opacity : s.opacity) * (s.glowFlash ?? 0), mixBlendMode: "normal" as const, pointerEvents: "none" as const } : {}),
     ...(wipeMask ? {
       maskImage: combinedMask,
       WebkitMaskImage: combinedMask,
@@ -465,7 +548,7 @@ function ItemView({ item: raw, s, editing, cropping, local = 0, extra }: { item:
   }
   if (item.kind === "chart") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ChartView item={item} local={local} /></div>;
   if (item.kind === "particles") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ParticlesView item={item} local={local} /></div>;
-  if (item.kind === "bento") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><BentoView item={item} local={local} /></div>;
+  if (item.kind === "bento") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><BentoView item={item} local={local} draw={s.draw} /></div>;
   if (item.kind === "camera") return <div className="obj camframe" data-id={item.id} style={{ ...style, borderRadius: 0 }}><span>Camera</span></div>;
   if (item.kind === "line" && item.line) {
     return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><LineSvg item={item} draw={s.draw} /></div>;
@@ -1476,7 +1559,7 @@ export function Viewer() {
               // the fading copy at the item's old place in the stack (while it changes layer)
               // (text on a path: the copy is its letters on the path, never the plain text at its own spot)
               if (ghost) return path
-                ? <TextOnPath key={it.id + "~layer"} item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} />
+                ? <TextOnPath key={it.id + "~layer"} item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} />
                 : <ItemView key={it.id + "~layer"} item={{ ...it, id: `${it.id}~layer` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ clipPath: clip, pointerEvents: "none" }} />;
               // on the board a locked item stays inside its canvas card (nothing of it spills over the edge)
               const Wrap = board && itemLocked(project, it) ? BoardClip : Fragment;
@@ -1490,7 +1573,11 @@ export function Viewer() {
                   {ui.onion && maskOf(project, it) && <ItemView key={`${it.id}~whole`} item={{ ...it, id: `${it.id}~whole` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ opacity: 0.22, pointerEvents: "none" }} />}
                   <TextMaskDefs project={project} item={it} s={s} t={tt} />
                   <ItemView item={it} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} extra={{ clipPath: clip, ...(textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
-                  {path && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} />}
+                  {path && <>
+                    <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} />
+                    {!!s.whiteFlash && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} flashOverlay />}
+                    {!!s.glowFlash && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} glowOverlay />}
+                  </>}
                 </Wrap>
               );
             })}
@@ -1646,7 +1733,7 @@ export function Viewer() {
            </div>
           </div>
           {/* a selected line: its points, to drag, add and delete */}
-          {sel?.kind === "line" && !ui.lineTool && ui.multi.length < 2 && (
+          {sel?.line && !ui.lineTool && ui.multi.length < 2 && (
             <div className="pathlayer linelayer" style={{ width: project.width, height: project.height, transform: `scale(${k})` }}>
               <LineEditor project={project} item={sel} t={t} k={k} />
             </div>

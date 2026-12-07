@@ -222,7 +222,7 @@ export const useStore = (g.__moshionStore ??= makeStore());
 const firstLoad = !g.__moshionInit;
 g.__moshionInit = true;
 
-export const isVertical = (p: Project) => p.height > p.width;
+export const isVertical = (p: Project) => p.height >= p.width;
 
 /** Delete the selected item, or every selected item. Items on locked tracks stay. */
 export function deleteSelection(): number {

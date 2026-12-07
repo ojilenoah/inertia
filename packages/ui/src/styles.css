@@ -60,6 +60,8 @@ button.chip:hover { color: var(--ink); }
 
 /* ---------- header ---------- */
 .head { grid-area: head; display: flex; align-items: center; gap: 6px; padding: 0 5px 0 6px; }
+.head-ratio { font: 500 10.5px var(--mono); color: var(--ink-3); padding: 0 2px; white-space: nowrap; }
+.head .headtheme { width: 28px; height: 28px; flex: none; }
 .transport { display: flex; align-items: center; gap: 2px; margin: 0 auto; }
 .play { width: 32px; height: 28px; background: var(--ink); color: var(--panel); border-radius: 3px; display: grid; place-items: center; }
 .tc { font: 500 17px var(--mono); letter-spacing: -.02em; padding: 0 6px 0 8px; min-width: 124px; }
@@ -519,14 +521,14 @@ button.chip:hover { color: var(--ink); }
 .mhit { position: absolute; pointer-events: none; z-index: 40; outline: 1.5px solid var(--sel); outline-offset: 1px; border-radius: 2px; background: color-mix(in srgb, var(--sel) 10%, transparent); }
 .atimeline { flex-shrink: 0; min-height: 26px; } .acards { flex-shrink: 0; }
 
-/* ---------- Media panel: a column beside the rail ---------- */
+/* ---------- Media panel ---------- */
 .ws.v-left.am { grid-template-columns: var(--vw) 46px 232px minmax(0, 1fr); grid-template-areas: "viewer rail assets head" "viewer rail assets timeline"; }
 .ws.v-right.am { grid-template-columns: minmax(0, 1fr) 232px 46px var(--vw); grid-template-areas: "head assets rail viewer" "timeline assets rail viewer"; }
 .ws.h-left.am { grid-template-columns: 46px 232px minmax(0, 1fr); grid-template-areas: "rail assets head" "rail assets viewer" "rail assets timeline"; }
 .ws.h-right.am { grid-template-columns: minmax(0, 1fr) 232px 46px; grid-template-areas: "head assets rail" "viewer assets rail" "timeline assets rail"; }
 .assets { grid-area: assets; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .assets.over { outline: 2px dashed var(--sel); outline-offset: -6px; }
-.ahead { height: 40px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 12px; }
+.ahead { height: 34px; flex: none; display: flex; align-items: center; gap: 3px; padding: 0 4px 0 12px; }
 .ahead b { font: 600 12.5px var(--sans); }
 .ahead .ib { width: 28px; height: 28px; }
 .atabs { display: flex; gap: 2px; padding: 0 8px 8px; flex: none; }
@@ -636,23 +638,43 @@ button.chip:hover { color: var(--ink); }
 /* keyframe under the playhead: edits go to it */
 .clip .kd.now { background: var(--accent); box-shadow: 0 0 0 1.5px rgba(0,0,0,.45), 0 0 8px var(--accent); width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; z-index: 4; }
 
-/* ---------- widescreen: video column beside the tracks, Media under the video ---------- */
+/* ---------- widescreen: video and Media above the full-width tracks ---------- */
 .ws.h-left, .ws.h-left.am { grid-template-columns: 46px var(--hw) minmax(0, 1fr); grid-template-rows: 46px calc(var(--vh) - 49px) minmax(0, 1fr); }
 .ws.h-left { grid-template-areas: "rail viewer head" "rail viewer timeline" "rail viewer timeline"; }
-.ws.h-left.am { grid-template-areas: "rail viewer head" "rail viewer timeline" "rail assets timeline"; }
+.ws.h-left.am { grid-template-areas: "rail viewer head" "rail viewer assets" "timeline timeline timeline"; }
 .ws.h-right, .ws.h-right.am { grid-template-columns: minmax(0, 1fr) var(--hw) 46px; grid-template-rows: 46px calc(var(--vh) - 49px) minmax(0, 1fr); }
 .ws.h-right { grid-template-areas: "head viewer rail" "timeline viewer rail" "timeline viewer rail"; }
-.ws.h-right.am { grid-template-areas: "head viewer rail" "timeline viewer rail" "timeline assets rail"; }
+.ws.h-right.am { grid-template-areas: "head viewer rail" "assets viewer rail" "timeline timeline timeline"; }
 .ws.h-left .agrid, .ws.h-right .agrid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 
-/* ---------- bottom bar: player + layout + theme ---------- */
+/* Desktop title bar holds the project controls, so the workspace can use that row too. */
+.ws.v-left.appbar, .ws.v-right.appbar { grid-template-rows: minmax(0, 1fr); }
+.ws.v-left.appbar { grid-template-areas: "viewer rail timeline"; }
+.ws.v-right.appbar { grid-template-areas: "timeline rail viewer"; }
+.ws.v-left.appbar.am { grid-template-areas: "viewer rail assets timeline"; }
+.ws.v-right.appbar.am { grid-template-areas: "timeline assets rail viewer"; }
+.ws.h-left.appbar { grid-template-rows: calc(var(--vh) - 3px) minmax(0, 1fr); }
+.ws.h-left.appbar { grid-template-areas: "rail viewer timeline" "rail . timeline"; }
+.ws.h-right.appbar { grid-template-rows: calc(var(--vh) - 3px) minmax(0, 1fr); }
+.ws.h-right.appbar { grid-template-areas: "timeline viewer rail" "timeline . rail"; }
+.ws.h-left.appbar.am { grid-template-areas: "rail viewer assets" "timeline timeline timeline"; }
+.ws.h-right.appbar.am { grid-template-areas: "assets viewer rail" "timeline timeline timeline"; }
+
+/* ---------- bottom bar: player + canvas side ---------- */
 .pbar { height: 42px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-top: 1px solid var(--line); }
 .pbar .transport { margin: 0; }
 .pbar .ib { width: 30px; height: 30px; }
-.pbar-ratio { font: 500 10.5px var(--mono); color: var(--ink-3); padding: 0 6px 0 0; }
-/* widescreen: Media always sits under the video */
-.ws.h-left .ahead .ib:last-child, .ws.h-right .ahead .ib:last-child { display: none; }
-.ws.h-left .atabs button, .ws.h-right .atabs button { flex: none; padding: 0 12px; }
+.ws.h-left .timeline, .ws.h-right .timeline { position: relative; }
+.ws.h-left .timeline > .tlbar, .ws.h-right .timeline > .tlbar { width: 50%; }
+.ws.h-left .timeline > .pbar, .ws.h-right .timeline > .pbar {
+  position: absolute; top: 0; right: 0; width: 50%; height: 40px; border-top: 0; border-left: 1px solid var(--line);
+  justify-content: flex-end; background: var(--panel); z-index: 4; overflow-x: auto; scrollbar-width: none;
+}
+.ws.h-left .timeline > .pbar::-webkit-scrollbar, .ws.h-right .timeline > .pbar::-webkit-scrollbar { display: none; }
+/* Media filters share the title row and scroll rather than pushing the import actions away. */
+.ahead .atabs { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 0; }
+.ahead .atabs::-webkit-scrollbar { display: none; }
+.ahead .atabs button { flex: none; padding: 0 6px; white-space: nowrap; }
 
 /* side handles: stretch one side; corners keep the shape */
 .selbox i.edge { border-radius: calc(3px / var(--k)); }
@@ -1241,6 +1263,14 @@ body.scrubbing, body.scrubbing * { cursor: ew-resize !important; user-select: no
 .tbname { color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
 .tbname::before { content: "/"; margin: 0 7px 0 2px; opacity: .5; }
 .tbar .sp { flex: 1; align-self: stretch; }
+.tbar > .sp { flex: 1; }
+.tbar .titlehead { grid-area: auto; height: 100%; flex: 0 1 auto; gap: 4px; padding: 0 6px; border-radius: 0; background: transparent; overflow: visible; }
+.tbar .titlehead > .sp { display: none; }
+.tbar .titlehead .ptitle { flex: 0 1 190px; margin: 0; }
+.tbar .titlehead .pname { width: 100%; min-width: 0; }
+.tbar .titlehead .savewarn { flex: none; margin-right: 0; }
+.tbar .titlehead .head-ratio { padding: 0 1px; }
+.tbar .titlehead .btn { height: 28px; padding: 0 9px; }
 .tbctl { display: flex; align-self: stretch; }
 .tbctl button { width: 46px; display: grid; place-items: center; color: var(--ink-2); transition: background .12s, color .12s; }
 .tbctl button:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
@@ -1277,7 +1307,7 @@ body.scrubbing, body.scrubbing * { cursor: ew-resize !important; user-select: no
 .ws.s-top .tlbar > *, .ws.s-bottom .tlbar > * { flex: none; }
 .ws.s-top .pbar > *, .ws.s-bottom .pbar > * { flex: none; }
 .ws.s-top .pbar .sp, .ws.s-bottom .pbar .sp { flex: 1; }
-.ws.s-top .tcm, .ws.s-bottom .tcm, .ws.s-top .pbar-ratio, .ws.s-bottom .pbar-ratio { display: none; }
+.ws.s-top .tcm, .ws.s-bottom .tcm { display: none; }
 /* phones: everything still scrolls, but no scrollbars are ever drawn */
 .mo.phone *, .mo.phone *:hover { scrollbar-width: none; }
 .mo.phone *::-webkit-scrollbar { display: none; }

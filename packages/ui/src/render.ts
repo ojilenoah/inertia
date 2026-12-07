@@ -1,5 +1,5 @@
 import type { Item, ItemState, Project } from "@moshion/engine";
-import { arrowHeads, bentoAt, bentoPencilStrokes, bentoRegionLayouts, dashArray, fxOpt, hexA, shapeD, taperedEnds } from "@moshion/engine";
+import { arrowHeads, bentoAt, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, hexA, shapeD, subLine, taperedEnds } from "@moshion/engine";
 import type { MorphChar } from "@moshion/engine";
 import { pinHAt, pinMap, pinMatrix } from "@moshion/engine";
 import { morphLayout } from "./textmorph";
@@ -14,7 +14,7 @@ import { itemFxFilter, itemHidden, letterColors, letterFonts, resolveFx, resolve
 import { itemShapeD } from "./shapeMorph";
 import { hollowParts } from "./shapeMorph";
 import { depthStep, lookShadows, maskItems, maskOutline, pathGlyphs, pathPlace, repeatCopies, textLetters, textMaskOf, type Glyph, type ItemPlace } from "./extras";
-import { chartProgress, chartSVG, particlesAt, magicFrame, blurTrail, cameraAt, lookAt, textShown, mediaTime, volumeAt, stackAt, stackCompare, subLine, lineShape, transLayers, transitionAt } from "@moshion/engine";
+import { chartProgress, chartSVG, particlesAt, magicFrame, blurTrail, cameraAt, lookAt, textShown, mediaTime, volumeAt, stackAt, stackCompare, lineShape, transLayers, transitionAt } from "@moshion/engine";
 
 /*
  * Draws one frame of a project onto a 2D canvas, the same way the editor shows it,
@@ -174,8 +174,12 @@ export interface RenderSession {
   scratch: HTMLCanvasElement;
   /** One item painted flat before it's placed (and warped for 3D). */
   flat: HTMLCanvasElement;
+  /** Full-frame layer for path text, which doesn't fit the regular item-box paint path. */
+  pathText: HTMLCanvasElement;
   crop: HTMLCanvasElement;
   fxTmp: HTMLCanvasElement;
+  flash: HTMLCanvasElement;
+  glow: HTMLCanvasElement;
   /** Leave the background see-through (PNG frames). */
   transparent?: boolean;
   /** The two sides of a canvas transition. */
@@ -220,7 +224,7 @@ export async function prepare(project: Project, width: number, height: number): 
   const grain = await new Promise<HTMLImageElement | null>((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = GRAIN; });
   const stage = document.querySelector(".stage");
   const kEditor = stage ? stage.getBoundingClientRect().width / project.width : 0.3;
-  return { videos, engine, readers: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), crop: mk(), fxTmp: document.createElement("canvas"), sans, grain, screenPx: 1 / Math.max(0.05, kEditor) };
+  return { videos, engine, readers: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), crop: mk(), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), sans, grain, screenPx: 1 / Math.max(0.05, kEditor) };
 }
 
 /**
@@ -323,20 +327,165 @@ function maskSheets(w: number, h: number): [HTMLCanvasElement, HTMLCanvasElement
 }
 
 /** Text running along a line, motion path or shape outline (same letters and places as the editor). */
-function drawTextOnPath(ctx: Ctx, it: Item, s: ItemState, g: { glyphs: Glyph[]; font: string; size: number }, local: number) {
+function drawTextOnPath(ctx: Ctx, it: Item, s: ItemState, g: { glyphs: Glyph[]; font: string; size: number }, local: number, fill: string | CanvasGradient | CanvasPattern) {
   ctx.save();
-  ctx.font = g.font; ctx.fillStyle = it.color ?? "#111"; ctx.textBaseline = "middle";
-  const fonts = letterFonts(it, local);
+  ctx.font = g.font; ctx.textBaseline = "middle";
+  const fonts = letterFonts(it, local), colors = letterColors(it, local);
+  const pad = it.textBg ? it.textPad ?? 24 : 0;
   for (const q of g.glyphs) {
     ctx.save();
     const family = fonts?.get(q.i);
     if (family) ctx.font = `${it.italic ? "italic " : ""}${it.fontWeight ?? 800} ${g.size}px "${family}", sans-serif`;
     ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity * q.a));
     ctx.transform(...q.m);
+    if (q.blur) ctx.filter = `blur(${q.blur}px)`;
+    if (it.textBg) {
+      ctx.globalAlpha *= it.bgOpacity ?? 1;
+      ctx.fillStyle = it.textBg;
+      ctx.beginPath(); ctx.roundRect(-q.w / 2 - pad, -g.size / 2 - pad, q.w + pad * 2, g.size + pad * 2, itemRadius(it));
+      ctx.fill();
+      ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity * q.a));
+    }
+    if (it.textShadow) textShadowOn(ctx, it.textShadow);
+    ctx.fillStyle = q.color ?? colors?.get(q.i) ?? fill;
     ctx.fillText(q.ch, -q.w / 2, 0);
+    if (it.stroke?.width) {
+      ctx.shadowColor = "transparent"; ctx.lineWidth = it.stroke.width; ctx.strokeStyle = it.stroke.color; ctx.lineJoin = "round";
+      ctx.strokeText(q.ch, -q.w / 2, 0);
+    }
+    if (it.underline) {
+      ctx.fillStyle = q.color ?? colors?.get(q.i) ?? fill;
+      ctx.fillRect(-q.w / 2, g.size * 0.16, q.w, Math.max(1, g.size * 0.06));
+    }
     ctx.restore();
   }
   ctx.restore();
+}
+
+function itemRadius(it: Item) { return Math.min(it.radius ?? 0, it.w / 2, it.h / 2); }
+
+async function pathTextFill(it: Item, g: { textWidth: number; size: number; center: { x: number; y: number } }, local: number, ctx: Ctx, rs: RenderSession): Promise<string | CanvasGradient | CanvasPattern> {
+  const W = Math.max(1, g.textWidth + (it.textBg ? (it.textPad ?? 24) * 2 : 0));
+  const H = Math.max(1, g.size * (it.lineHeight ?? 0.9) + (it.textBg ? (it.textPad ?? 24) * 2 : 0));
+  const media = await textMedia(it, local, rs);
+  if (media) {
+    const zoom = it.textFill?.zoom ?? 1, scale = Math.max(W / media.w, H / media.h) * zoom;
+    const mw = media.w * scale, mh = media.h * scale;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.ceil(W)); canvas.height = Math.max(1, Math.ceil(H));
+    canvas.getContext("2d")!.drawImage(media.src, (W - mw) / 2, (H - mh) / 2, mw, mh);
+    const pattern = ctx.createPattern(canvas, "no-repeat");
+    if (pattern) { pattern.setTransform(new DOMMatrix().translate(g.center.x - W / 2, g.center.y - H / 2)); return pattern; }
+  }
+  if (it.textGradient) {
+    const a = (it.textGradient.angle * Math.PI) / 180, dx = Math.sin(a), dy = -Math.cos(a);
+    const length = Math.abs(W * dx) + Math.abs(H * dy);
+    const gradient = ctx.createLinearGradient(g.center.x - dx * length / 2, g.center.y - dy * length / 2, g.center.x + dx * length / 2, g.center.y + dy * length / 2);
+    gradient.addColorStop(0, it.textGradient.from); gradient.addColorStop(1, it.textGradient.to);
+    return gradient;
+  }
+  return it.color ?? "#111";
+}
+
+function makeGlow(source: HTMLCanvasElement, width: number, height: number, color: string, radius: number, rs: RenderSession) {
+  const flash = rs.flash, glow = rs.glow;
+  if (flash.width < width || flash.height < height) { flash.width = Math.max(flash.width, width); flash.height = Math.max(flash.height, height); }
+  if (glow.width < width || glow.height < height) { glow.width = Math.max(glow.width, width); glow.height = Math.max(glow.height, height); }
+  const fc = flash.getContext("2d")!, gc = glow.getContext("2d")!;
+  fc.setTransform(1, 0, 0, 1, 0, 0); fc.filter = "none"; fc.globalAlpha = 1;
+  fc.globalCompositeOperation = "source-over"; fc.clearRect(0, 0, flash.width, flash.height);
+  fc.drawImage(source, 0, 0, width, height, 0, 0, width, height);
+  fc.globalCompositeOperation = "source-in"; fc.fillStyle = color; fc.fillRect(0, 0, width, height);
+  gc.setTransform(1, 0, 0, 1, 0, 0); gc.filter = `blur(${Math.max(0, radius)}px)`; gc.globalAlpha = 1;
+  gc.globalCompositeOperation = "source-over"; gc.clearRect(0, 0, glow.width, glow.height);
+  gc.drawImage(flash, 0, 0, width, height, 0, 0, width, height);
+  gc.filter = "none"; gc.globalCompositeOperation = "destination-out"; gc.drawImage(flash, 0, 0, width, height, 0, 0, width, height);
+  gc.globalCompositeOperation = "source-over";
+  return glow;
+}
+
+async function drawPathTextItem(ctx: Ctx, it: Item, s: ItemState, g: { glyphs: Glyph[]; font: string; size: number; textWidth: number; center: { x: number; y: number } }, local: number, rs: RenderSession) {
+  const layer = rs.pathText;
+  if (layer.width !== ctx.canvas.width || layer.height !== ctx.canvas.height) {
+    layer.width = ctx.canvas.width;
+    layer.height = ctx.canvas.height;
+  }
+  const l = layer.getContext("2d")!;
+  l.setTransform(1, 0, 0, 1, 0, 0);
+  l.clearRect(0, 0, layer.width, layer.height);
+  l.setTransform(ctx.getTransform());
+  const fill = await pathTextFill(it, g, local, l, rs);
+  drawTextOnPath(l, it, s, g, local, fill);
+
+  const fxId = `fxe-${++fxCounter}`;
+  const fxMarkup = itemFxFilter(fxId, resolveItemFx(it, local), local, ctx.getTransform().a);
+  if (fxMarkup) {
+    const defs = fxDefs();
+    defs.innerHTML = `<defs>${fxMarkup}</defs>`;
+    const tmp = rs.fxTmp, tg = tmp.getContext("2d")!;
+    if (tmp.width !== layer.width || tmp.height !== layer.height) {
+      tmp.width = layer.width;
+      tmp.height = layer.height;
+    }
+    tg.setTransform(1, 0, 0, 1, 0, 0);
+    tg.clearRect(0, 0, tmp.width, tmp.height);
+    tg.filter = `url(#${fxId})`;
+    tg.drawImage(layer, 0, 0);
+    tg.filter = "none";
+    l.setTransform(1, 0, 0, 1, 0, 0);
+    l.clearRect(0, 0, layer.width, layer.height);
+    l.drawImage(tmp, 0, 0, layer.width, layer.height);
+    defs.innerHTML = "";
+  }
+
+  const look = filterOf(it, s);
+  if (look !== "none") {
+    const tmp = rs.fxTmp, tg = tmp.getContext("2d")!;
+    if (tmp.width !== layer.width || tmp.height !== layer.height) {
+      tmp.width = layer.width;
+      tmp.height = layer.height;
+    }
+    tg.setTransform(1, 0, 0, 1, 0, 0);
+    tg.clearRect(0, 0, tmp.width, tmp.height);
+    tg.filter = scalePx(look, devScale(ctx));
+    tg.drawImage(layer, 0, 0);
+    tg.filter = "none";
+    l.setTransform(1, 0, 0, 1, 0, 0);
+    l.clearRect(0, 0, layer.width, layer.height);
+    l.drawImage(tmp, 0, 0, layer.width, layer.height);
+  }
+
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = BLEND[it.blend ?? "normal"] ?? (it.blend as GlobalCompositeOperation);
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
+  if (s.whiteFlash) {
+    const flash = rs.flash, fc = flash.getContext("2d")!;
+    if (flash.width !== layer.width || flash.height !== layer.height) { flash.width = layer.width; flash.height = layer.height; }
+    fc.setTransform(1, 0, 0, 1, 0, 0);
+    fc.clearRect(0, 0, flash.width, flash.height);
+    fc.drawImage(layer, 0, 0);
+    fc.globalCompositeOperation = "source-in";
+    fc.fillStyle = s.whiteFlashColor ?? "#ffffff";
+    fc.fillRect(0, 0, flash.width, flash.height);
+    fc.globalCompositeOperation = "source-over";
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = Math.max(0, Math.min(1, s.whiteFlash));
+    ctx.globalCompositeOperation = "source-over";
+    ctx.drawImage(flash, 0, 0);
+    ctx.restore();
+  }
+  if (s.glowFlash) {
+    const glow = makeGlow(layer, layer.width, layer.height, s.glowFlashColor ?? "#ffffff", (s.glowFlashRadius ?? 16) * devScale(ctx), rs);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = Math.max(0, Math.min(1, s.glowFlash));
+    ctx.globalCompositeOperation = "source-over";
+    ctx.drawImage(glow, 0, 0);
+    ctx.restore();
+  }
 }
 
 /** A drawn line: dashed/dotted, arrowheads, marching ants, and only the current `draw` share. */
@@ -651,19 +800,23 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
     ctx.save(); ctx.translate(-it.w / 2, -it.h / 2);
     const lineOpacity = Math.max(0, Math.min(1, spec.lineOpacity ?? 1));
     const clipCells = spec.style === "rounded";
-    if (clipCells) { ctx.clip(new Path2D(shapeD({ type: "rect", round: spec.roundness }, it.w, it.h, t - it.start).d)); }
+    const drawing = s.draw != null && s.draw < 1;
+    if (clipCells) { ctx.save(); ctx.clip(new Path2D(shapeD({ type: "rect", round: spec.roundness }, it.w, it.h, t - it.start).d)); }
     for (const region of regions) {
       ctx.save();
+      ctx.beginPath();
+      region.outlinePoints.forEach(([x, y], i) => (i ? ctx.lineTo(x * it.w, y * it.h) : ctx.moveTo(x * it.w, y * it.h)));
+      ctx.closePath(); ctx.clip();
       ctx.translate(region.x, region.y);
       const path = new Path2D(region.d);
       if (!region.hollow || back) { ctx.fillStyle = back ? "#fff" : region.fill; ctx.fill(path, region.evenodd ? "evenodd" : "nonzero"); }
-      if (spec.style !== "technical" && region.hollow) {
+      if (spec.style !== "technical" && region.hollow && !drawing) {
         ctx.save(); ctx.globalAlpha *= lineOpacity;
         ctx.strokeStyle = spec.lineColor; ctx.lineWidth = spec.lineWidth; ctx.lineJoin = "round"; ctx.lineCap = "round";
         ctx.setLineDash([]);
         ctx.stroke(path); ctx.restore();
       }
-      if (spec.style === "technical") {
+      if (spec.style === "technical" && !drawing) {
         for (const stroke of region.pencilStrokes) {
           ctx.save(); ctx.globalAlpha *= lineOpacity;
           ctx.fillStyle = spec.lineColor;
@@ -673,14 +826,24 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
       ctx.restore();
     }
     if (clipCells) ctx.restore();
-    if (spec.style === "technical") {
+    if (spec.style === "technical" && !drawing) {
       for (const stroke of bentoPencilStrokes(spec, it.w, it.h)) {
         ctx.save(); ctx.globalAlpha *= lineOpacity;
         ctx.fillStyle = spec.lineColor;
         ctx.fill(new Path2D(stroke.d)); ctx.restore();
       }
     }
-    if (spec.style !== "technical") {
+    if (drawing) {
+      ctx.save(); ctx.globalAlpha *= lineOpacity; ctx.strokeStyle = spec.lineColor; ctx.lineWidth = spec.lineWidth; ctx.lineJoin = "round"; ctx.lineCap = "round";
+      for (const [index, points] of bentoStrokePaths(spec, it.w, it.h).entries()) {
+        const progress = Math.max(0, Math.min(1, s.draw! * (spec.dividers.length + 1) - index));
+        const visible = subLine(points, 0, progress);
+        if (visible.length < 2) continue;
+        ctx.beginPath(); visible.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (spec.style !== "technical") {
       ctx.save(); ctx.globalAlpha *= lineOpacity; ctx.strokeStyle = spec.lineColor; ctx.lineWidth = spec.lineWidth; ctx.lineJoin = "round"; ctx.lineCap = "round";
       ctx.setLineDash([]);
       const outer = shapeD({ type: "rect", round: spec.style === "rounded" ? spec.roundness : 0 }, it.w, it.h, t - it.start);
@@ -867,6 +1030,32 @@ function drawPinned(ctx: Ctx, f: CanvasRenderingContext2D, pw: number, ph: numbe
   ctx.restore();
 }
 
+function drawPlacedItem(ctx: Ctx, flat: HTMLCanvasElement, pw: number, ph: number, fw: number, fh: number, q: number, it: Item, s: ItemState, tilted: boolean, pinH: number[] | null, placed: ItemPlace | null | undefined, rs: RenderSession, k: number) {
+  const f = flat.getContext("2d")!;
+  if (placed) {
+    const p = placed;
+    ctx.translate(p.O[0], p.O[1]);
+    ctx.transform(p.ax[0] * p.f, p.ax[1] * p.f, p.by[0] * p.f, p.by[1] * p.f, 0, 0);
+    ctx.rotate((p.rz * Math.PI) / 180); ctx.scale(1 / q, 1 / q);
+    ctx.drawImage(flat, 0, 0, pw, ph, -pw / 2, -ph / 2, pw, ph);
+  } else if (!tilted) {
+    ctx.translate(s.x, s.y); ctx.rotate((s.rz * Math.PI) / 180); ctx.scale(s.scale / q, s.scale / q);
+    ctx.drawImage(flat, 0, 0, pw, ph, -pw / 2, -ph / 2, pw, ph);
+  } else if (pinH) {
+    drawPinned(ctx, f, pw, ph, q, it, s, pinH, rs);
+  } else {
+    const N = 14;
+    const dst = (i: number, j: number) => {
+      const u = -fw / 2 + (i / N) * fw, v = -fh / 2 + (j / N) * fh;
+      const [x, y] = project3D(s, u, v); return [x, y] as [number, number];
+    };
+    const crop = rs.crop, cc = crop.getContext("2d")!;
+    if (crop.width !== pw || crop.height !== ph) { crop.width = pw; crop.height = ph; } else cc.clearRect(0, 0, pw, ph);
+    cc.drawImage(flat, 0, 0, pw, ph, 0, 0, pw, ph);
+    drawWarped(ctx, crop, pw, ph, N, dst, 1.4 / k);
+  }
+}
+
 async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: RenderSession, placed?: ItemPlace | null) {
   // look and text as they are at this moment (they can have keyframes)
   const tx = textShown(raw, t - raw.start);
@@ -924,32 +1113,30 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity));
   ctx.globalCompositeOperation = BLEND[it.blend ?? "normal"] ?? (it.blend as GlobalCompositeOperation);
-  if (placed) {
-    // riding a line or outline: at its place there, hinged round the edge (its own turn within the surface)
-    const f = placed.f;
-    ctx.translate(placed.O[0], placed.O[1]);
-    ctx.transform(placed.ax[0] * f, placed.ax[1] * f, placed.by[0] * f, placed.by[1] * f, 0, 0);
-    ctx.rotate((placed.rz * Math.PI) / 180); ctx.scale(1 / q, 1 / q);
-    ctx.drawImage(flat, 0, 0, pw, ph, -pw / 2, -ph / 2, pw, ph);
-  } else if (!tilted) {
-    ctx.translate(s.x, s.y); ctx.rotate((s.rz * Math.PI) / 180); ctx.scale(s.scale / q, s.scale / q);
-    ctx.drawImage(flat, 0, 0, pw, ph, -pw / 2, -ph / 2, pw, ph);
-  } else if (pinH) {
-    drawPinned(ctx, f, pw, ph, q, it, s, pinH, rs);
-  } else {
-    const N = 14;
-    const dst = (i: number, j: number) => {
-      let u = -fw / 2 + (i / N) * fw, v = -fh / 2 + (j / N) * fh;
-      if (pinH) { const q = pinMap(pinH, u, v); if (!q) return [NaN, NaN] as [number, number]; [u, v] = q; }
-      const [x, y] = project3D(s, u, v); return [x, y] as [number, number];
-    };
-    // draw only the used part of the flat canvas
-    const crop = rs.crop, cc = crop.getContext("2d")!;
-    if (crop.width !== pw || crop.height !== ph) { crop.width = pw; crop.height = ph; } else cc.clearRect(0, 0, pw, ph);
-    cc.drawImage(flat, 0, 0, pw, ph, 0, 0, pw, ph);
-    drawWarped(ctx, crop, pw, ph, N, dst, 1.4 / k);
-  }
+  drawPlacedItem(ctx, flat, pw, ph, fw, fh, q, it, s, tilted, pinH, placed, rs, k);
   ctx.restore();
+  if (s.whiteFlash) {
+    const flash = rs.flash, fc = flash.getContext("2d")!;
+    if (flash.width < pw || flash.height < ph) { flash.width = Math.max(flash.width, pw); flash.height = Math.max(flash.height, ph); }
+    fc.setTransform(1, 0, 0, 1, 0, 0); fc.clearRect(0, 0, flash.width, flash.height);
+    fc.globalCompositeOperation = "source-over";
+    fc.drawImage(flat, 0, 0, pw, ph, 0, 0, pw, ph);
+    fc.globalCompositeOperation = "source-in"; fc.fillStyle = s.whiteFlashColor ?? "#ffffff"; fc.fillRect(0, 0, pw, ph);
+    fc.globalCompositeOperation = "source-over";
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity * s.whiteFlash));
+    ctx.globalCompositeOperation = "source-over";
+    drawPlacedItem(ctx, flash, pw, ph, fw, fh, q, it, s, tilted, pinH, placed, rs, k);
+    ctx.restore();
+  }
+  if (s.glowFlash) {
+    const glow = makeGlow(flat, pw, ph, s.glowFlashColor ?? "#ffffff", (s.glowFlashRadius ?? 16) * q, rs);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity * s.glowFlash));
+    ctx.globalCompositeOperation = "source-over";
+    drawPlacedItem(ctx, glow, pw, ph, fw, fh, q, it, s, tilted, pinH, placed, rs, k);
+    ctx.restore();
+  }
 }
 
 /** A hidden <svg> holding the filter of the item being exported. */
@@ -1123,7 +1310,7 @@ async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number
       for (const c of repeatCopies(project, it, t)) await drawItem(g, it, c.s, c.t, rs);
       for (const b of blurTrail(project, it, t)) await drawItem(g, it, { ...b.s, opacity: b.s.opacity * alpha * b.a }, b.t, rs);
       const path = it.kind === "text" && (it.onPath || it.follow) ? pathGlyphs(project, resolveItem(it, t - it.start), t, rs.sans) : null;
-      if (path) drawTextOnPath(g, resolveItem(it, t - it.start), s, path, t - it.start);
+      if (path) await drawPathTextItem(g, resolveItem(it, t - it.start), s, path, t - it.start, rs);
       else await drawItem(g, it, s, t, rs, it.onPath ? pathPlace(project, it, t) : null);
     };
     if (tmk) {
