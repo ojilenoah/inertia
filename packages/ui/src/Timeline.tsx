@@ -626,10 +626,9 @@ export function Timeline() {
         <div className="sep" />{groupBtn()}
         <span className="sp" />
         <div className="zoomer">
-          <button className="ib" title="Zoom out (−)" onClick={() => zoomTo(pps / 2.5)}><Icon name="zout" /></button>
+          <button className="ib zoomstep" title="Zoom out" aria-label="Zoom out" onClick={() => zoomTo(pps / 2.5)}><span aria-hidden="true">−</span></button>
           <ZoomFader value={pps2v(pps)} onChange={(v) => zoomTo(v2pps(v))} />
-          <span className="zunit" title="Time between the ruler's small ticks">{tickLabel}</span>
-          <button className="ib" title="Zoom in (+)" onClick={() => zoomTo(pps * 2.5)}><Icon name="zin" /></button>
+          <button className="ib zoomstep" title="Zoom in" aria-label="Zoom in" onClick={() => zoomTo(pps * 2.5)}><span aria-hidden="true">+</span></button>
           <button className="chip" title="Fit everything in view" onClick={fitAll}>Fit</button>
         </div>
         </>)}
