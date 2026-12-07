@@ -59,14 +59,13 @@ export function Assets() {
     >
       <div className="ahead">
         <b>Media</b>
-        <span className="sp" />
+        <div className="atabs">
+          {(["all", "image", "video", "audio", "presets", "scenes", "brand"] as const).map((k) => (
+            <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{({ all: "All", image: "Pictures", video: "Videos", audio: "Audio", presets: "Presets", scenes: "Scenes", brand: "Brand" } as Record<string, string>)[k]}</button>
+          ))}
+        </div>
         <button className="ib" title="Import pictures, videos or audio" onClick={async () => { const f = await pickMedia(); if (f.length) importFiles(f); }}><Icon name="plus" /></button>
         <button className="ib" title="Hide Media" onClick={() => useStore.getState().setUI({ assets: false })}><Icon name="x" size={13} /></button>
-      </div>
-      <div className="atabs">
-        {(["all", "image", "video", "audio", "presets", "scenes", "brand"] as const).map((k) => (
-          <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{({ all: "All", image: "Pictures", video: "Videos", audio: "Audio", presets: "Presets", scenes: "Scenes", brand: "Brand" } as Record<string, string>)[k]}</button>
-        ))}
       </div>
       {tab === "scenes" ? (
         <div className="plist">

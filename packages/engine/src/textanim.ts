@@ -210,7 +210,7 @@ export function textUnit(item: Item): TextUnit {
 export function stepLabel(step: { kind: string; unit?: TextUnit }): string {
   const IN_OUT: Record<string, string> = {
     fade: "Fade", slideUp: "Slide up", slideDown: "Slide down", slideLeft: "Slide left", slideRight: "Slide right",
-    scale: "Scale", pop: "Pop", blur: "Blur", rotate: "Rotate", flip: "Flip 3D", zoom: "Zoom", typewriter: "Typewriter",
+    scale: "Scale", pop: "Pop", blur: "Blur", rotate: "Rotate", flip: "Flip 3D", zoom: "Zoom", typewriter: "Typewriter", whiteFlash: "White flash", glowFlash: "Glow flash",
   };
   if (step.unit) return `${TEXT_ANIM_LABEL[step.kind as TextAnimKind] ?? step.kind} · ${step.unit === "letter" ? "letters" : step.unit === "word" ? "words" : "lines"}`;
   return IN_OUT[step.kind] ?? step.kind;

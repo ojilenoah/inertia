@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useStore } from "./store";
 import { putProject } from "./library";
 import { Mark } from "./Home";
+import { Header } from "./Panels";
 
 /** The installed desktop app draws its own title bar (Windows' own bar is turned off). `?frame` shows it in a browser. */
 export const hasTitleBar = () =>
@@ -13,7 +14,6 @@ const win = () => { try { return getCurrentWindow(); } catch { return null; } };
 
 export function TitleBar() {
   const view = useStore((s) => s.ui.view);
-  const name = useStore((s) => s.project.name);
   const [max, setMax] = useState(false);
   useEffect(() => {
     const w = win(); if (!w) return;
@@ -33,8 +33,8 @@ export function TitleBar() {
       <span className="tbrand" data-tauri-drag-region>
         <Mark size={15} />
         <b data-tauri-drag-region>inertia</b>
-        {view !== "home" && <span className="tbname" data-tauri-drag-region>{name || "Untitled"}</span>}
       </span>
+      {view !== "home" && <Header inTitleBar />}
       <span className="sp" data-tauri-drag-region />
       <span className="tbctl">
         <button title="Minimise" aria-label="Minimise" onClick={() => win()?.minimize()}>

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { Background, BentoRegion, BentoSpec, InOutKind, Item, ItemAnim, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
-import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount } from "@moshion/engine";
+import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
 import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, setColor, setNum, setRangeColor, setRangeFont } from "@moshion/engine";
 import type { ItemFx } from "@moshion/engine";
@@ -131,9 +131,9 @@ const SW = ["#111111", "#FFFFFF", "#E0571A", "#F4C400", "#3A5BFF", "#7B4DFF", "#
 const SECTIONS: { id: PanelSection; label: string; icon: string; when?: (it: Item, grouped: boolean) => boolean }[] = [
   { id: "animate", label: "Animate: in, out & throughout", icon: "anim" },
   { id: "text", label: "Text", icon: "type", when: (it) => it.kind === "text" || !!it.text },
-  { id: "shape", label: "Shape", icon: "shapes", when: (it) => ["shape", "rect", "ellipse", "star"].includes(it.kind) },
+  { id: "shape", label: "Shape", icon: "shapes", when: (it) => ["shape", "rect", "ellipse", "star"].includes(it.kind) && !it.line?.closed },
   { id: "bento", label: "Bento grid", icon: "grid", when: (it) => it.kind === "bento" },
-  { id: "line", label: "Line", icon: "line", when: (it) => it.kind === "line" },
+  { id: "line", label: "Line", icon: "line", when: (it) => it.kind === "line" || !!it.line },
   { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !["text", "line", "chart", "particles", "bento"].includes(it.kind) },
   { id: "transform", label: "Position, size & 3D", icon: "cube" },
   { id: "effects", label: "Effects, opacity & blend", icon: "sparkle" },
@@ -576,10 +576,9 @@ function RunAlong({ item }: { item: Item }) {
     it.onPath = id;
     const tg = project.items.find((i) => i.id === id);
     if (tg?.kind === "motion") {
-      // ride the motion: same time as its clip, right under it, and no leftover offset
+      // Ride the motion without changing the text clip's existing timing.
       if (old && it.parentLink?.id === old) delete it.parentLink;
-      it.start = tg.start; it.end = tg.end;
-      it.trackId = rowBelow(d, tg.trackId, tg.start, tg.end, it.id);
+      it.trackId = rowBelow(d, tg.trackId, it.start, it.end, it.id);
       inheritKeys(it, tg);
       return;
     }
@@ -746,7 +745,7 @@ const GLYPH: Record<string, string> = {
   typewriter: "M4 18h3M9 18h3M14 18h2M17 6v12", float: "M4 14c3-4 5-4 8 0s5 4 8 0", pulse: "M3 12h4l2-5 3 10 2-5h7", spin: "M20 12a8 8 0 1 1-3-6.2M20 4v4h-4",
   sway: "M12 4v10M8 18l4-4 4 4M6 8l6-4 6 4",
   scramble: "M4 8h4M10 8h2M14 8h6M4 16h6M12 16h2M16 16h4", tracking: "M4 12h4M16 12h4M8 9l-3 3 3 3M16 9l3 3-3 3",
-  bounce: "M4 18h16M7 14c1-8 4-8 5 0M13 14c1-5 3-5 4 0", flicker: "M12 3l-4 9h5l-2 9 7-12h-5l2-6z", rainbow: "M3 17a9 9 0 0 1 18 0M6 17a6 6 0 0 1 12 0M9 17a3 3 0 0 1 6 0", wiggle: "M3 12l3-4 3 8 3-8 3 8 3-8 3 4", breathe: "M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10zM12 3a9 9 0 1 0 0 18", drift: "M4 16c4-8 8 4 16-6", kenburns: "M4 6h12v9H4zM8 9h12v9H8z",
+  bounce: "M4 18h16M7 14c1-8 4-8 5 0M13 14c1-5 3-5 4 0", flicker: "M12 3l-4 9h5l-2 9 7-12h-5l2-6z", whiteFlash: "M12 2v5M12 17v5M4.93 4.93l3.54 3.54m7.06 7.06 3.54 3.54M2 12h5m10 0h5M4.93 19.07l3.54-3.54m7.06-7.06 3.54-3.54", glowFlash: "M12 2v4M12 18v4M2 12h4M18 12h4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8z", rainbow: "M3 17a9 9 0 0 1 18 0M6 17a6 6 0 0 1 12 0M9 17a3 3 0 0 1 6 0", wiggle: "M3 12l3-4 3 8 3-8 3 8 3-8 3 4", breathe: "M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10zM12 3a9 9 0 1 0 0 18", drift: "M4 16c4-8 8 4 16-6", kenburns: "M4 6h12v9H4zM8 9h12v9H8z",
 };
 function AnimGlyph({ k, out }: { k: string; out?: boolean }) {
   return <svg className="aglyph" viewBox="0 0 24 24" width={20} height={20} aria-hidden="true" style={out ? { transform: "scaleX(-1)" } : undefined}><path d={GLYPH[k] ?? GLYPH.none} /></svg>;
@@ -891,13 +890,27 @@ export function EditPanel() {
   const [h, setH] = useState(300);
   const stacked = useStacked();
   const frozen = useRef<{ key: string; x: number; top: number; bottom: number; upper: boolean } | null>(null);
-  useLayoutEffect(() => { const el = ref.current; if (el && Math.abs(el.scrollHeight - h) > 2) setH(el.scrollHeight); });
+  const measureHeight = (el: HTMLElement) => {
+    const body = el.querySelector<HTMLElement>(".popbody");
+    return el.scrollHeight + (body ? Math.max(0, body.scrollHeight - body.clientHeight) : 0);
+  };
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const next = measureHeight(el);
+    if (Math.abs(next - h) > 2) setH(next);
+  });
   // whatever changes its size (a tab, a section opening, a picture loading): measured again, so it's placed again
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setH((v) => (Math.abs(el.scrollHeight - v) > 2 ? el.scrollHeight : v)));
+    const ro = new ResizeObserver(() => {
+      const next = measureHeight(el);
+      setH((v) => (Math.abs(next - v) > 2 ? next : v));
+    });
     ro.observe(el); [...el.children].forEach((c) => ro.observe(c));
+    const body = el.querySelector<HTMLElement>(".popbody");
+    if (body) [...body.children].forEach((c) => ro.observe(c));
     return () => ro.disconnect();
   });
   const fit = (v: number, size: number, max: number) => Math.min(Math.max(8, v), Math.max(8, max - size - 8));
@@ -1048,11 +1061,17 @@ export function EditPanel() {
                   if (!mid) { delete it.follow; return; }
                   it.follow = { mode: it.follow?.mode ?? "exact", orient: it.follow?.orient, motionId: mid };
                   const m = d.items.find((q) => q.id === mid); if (!m) return;
-                  // sit right under the motion clip, for the same time, stacking below anything already there
-                  it.start = m.start; it.end = m.end;
-                  it.trackId = rowBelow(d, m.trackId, m.start, m.end, it.id);
+                  // Keep the child clip's time range; only place it below the motion while it is active.
+                  it.trackId = rowBelow(d, m.trackId, it.start, it.end, it.id);
                   // take the motion's keyframes (positions keep following the path)
-                  for (const kt of motionTimes(m)) for (const pr of ["x", "y"] as Prop[]) { const ks = (it.keys[pr] ??= []); if (!ks.some((k) => Math.abs(k.t - kt) < 1e-3)) { ks.push({ t: kt, v: it.base[pr], ease: "ease" }); ks.sort((a2, b2) => a2.t - b2.t); } }
+                  for (const mt of motionTimes(m)) {
+                    const kt = m.start + mt - it.start;
+                    if (kt < 0 || kt > it.end - it.start) continue;
+                    for (const pr of ["x", "y"] as Prop[]) {
+                      const ks = (it.keys[pr] ??= []);
+                      if (!ks.some((k) => Math.abs(k.t - kt) < 1e-3)) { ks.push({ t: kt, v: it.base[pr], ease: "ease" }); ks.sort((a2, b2) => a2.t - b2.t); }
+                    }
+                  }
                 });
                 if (mid) toast("Linked to the motion");
               }}>
@@ -1081,7 +1100,8 @@ export function EditPanel() {
         const isText = item.kind === "text";
         const setA = (fn: (a: ItemAnim) => void, commit = true) => setF((it) => { it.anim = JSON.parse(JSON.stringify(it.anim ?? {})); fn(it.anim!); }, commit);
         const hasNeonPreset = ["shape", "rect", "ellipse", "star", "line"].includes(item.kind);
-        const kinds = (Object.keys(IN_OUT_LABEL) as InOutKind[]).filter((k) => (k !== "typewriter" || isText) && (k !== "draw" || item.kind === "line") && (k !== "neon" || hasNeonPreset));
+        const hasVisibleShape = !["audio", "motion", "camera"].includes(item.kind);
+        const kinds = (Object.keys(IN_OUT_LABEL) as InOutKind[]).filter((k) => (k !== "typewriter" || isText) && (k !== "draw" || item.kind === "line" || item.kind === "bento") && (k !== "neon" || hasNeonPreset) && (k !== "whiteFlash" || hasVisibleShape));
         const tkinds = Object.keys(TEXT_ANIM_LABEL) as TextAnimKind[];
         const show = (slot: "in" | "out" | "loop") => setUI({ animPreview: { itemId: id, slot } });
         /** keep timing when switching preset; text presets remember letters/words/lines and stagger */
@@ -1090,6 +1110,7 @@ export function EditPanel() {
             const prev = a[slot];
             a[slot] = {
               kind: kind as InOutKind, dur: prev?.dur ?? Math.min(text ? 1 : 0.6, life / 2), at: prev?.at,
+              ...((kind === "whiteFlash" || kind === "glowFlash") && prev && (prev.kind === "whiteFlash" || prev.kind === "glowFlash") ? { flashColor: prev.flashColor, flashSpeed: prev.flashSpeed } : {}),
               ...(text ? { unit: prev?.unit ?? "letter", stagger: prev?.stagger ?? 0.6 } : {}),
             };
           });
@@ -1121,6 +1142,10 @@ export function EditPanel() {
                 {cur.unit && <>
                   <Row label="Animate by"><Seg value={cur.unit} options={[["letter", "Letters"], ["word", "Words"], ["line", "Lines"]]} onChange={(v) => setA((a) => { a[slot]!.unit = v as TextUnit; })} /></Row>
                   <Row label="Stagger"><Slider value={cur.stagger ?? 0.6} min={0} max={0.95} step={0.05} fmt={(v) => (v < 0.05 ? "together" : `${Math.round(v * 100)}%`)} onChange={(v) => setA((a) => { a[slot]!.stagger = v; }, false)} /></Row>
+                </>}
+                {(cur.kind === "whiteFlash" || cur.kind === "glowFlash") && !cur.unit && <>
+                  <Row label="Flash color"><Color value={cur.flashColor ?? "#ffffff"} onChange={(color) => setA((a) => { a[slot]!.flashColor = color ?? "#ffffff"; })} /></Row>
+                  <Row label="Flickers / sec"><Slider value={cur.flashSpeed ?? 6} min={1} max={20} step={1} fmt={(v) => `${Math.round(v)}`} onChange={(v) => setA((a) => { a[slot]!.flashSpeed = v; }, false)} /></Row>
                 </>}
                 <Row label={slot === "in" ? "Starts after" : "Ends before end"}>
                   <Slider value={cur.at ?? 0} min={0} max={Math.max(0.01, life - cur.dur)} step={0.05}
@@ -1281,16 +1306,26 @@ export function EditPanel() {
       }
       case "line": {
         const l = item.line!;
-        const setL = (fn: (x: LineSpec) => void, commit = true) => setF((it) => { if (it.line) fn(it.line); }, commit);
+        const setL = (fn: (x: LineSpec) => void, commit = true) => setF((it) => {
+          if (!it.line) return;
+          fn(it.line);
+          if (it.line.closed && it.kind === "shape") {
+            it.shape = linePathShape(it.line, it.w, it.h);
+            it.fill = it.line.color;
+            it.stroke = { width: it.line.width, color: it.line.color };
+          }
+        }, commit);
         return (
           <>
             <Row label="Colour"><Color value={l.color} onChange={(c) => c && setL((x) => { x.color = c; }, false)} /></Row>
             <Row label="Width"><Slider value={l.width} min={1} max={80} step={1} fmt={(v) => `${Math.round(v)}px`} onChange={(v) => setL((x) => { x.width = v; }, false)} /></Row>
-            <Row label="Style"><Seg value={l.dash} options={[["solid", "—"], ["dash", "- -"], ["dot", "···"], ["dashdot", "-·-"]]} onChange={(v) => setL((x) => { x.dash = v as LineSpec["dash"]; })} /></Row>
-            <Row label="Arrowheads"><Seg value={l.arrow} options={[["none", "None"], ["end", "→"], ["start", "←"], ["both", "↔"]]} onChange={(v) => setL((x) => { x.arrow = v as LineSpec["arrow"]; })} /></Row>
-            <Row label="Ends"><Seg value={l.cap} options={[["round", "Round"], ["butt", "Flat"], ["point", "Point"]]} onChange={(v) => setL((x) => { x.cap = v as LineSpec["cap"]; })} /></Row>
-            <Row label="Marching ants"><Seg value={l.marchingAnts ? "on" : "off"} options={[["off", "Off"], ["on", "On"]]} onChange={(v) => setL((x) => { x.marchingAnts = v === "on" || undefined; })} /></Row>
-            {l.marchingAnts && <Row label="Ant speed"><Slider value={l.marchingSpeed ?? 1} min={0.25} max={3} step={0.05} fmt={(v) => `${v.toFixed(2)}×`} onChange={(v) => setL((x) => { x.marchingSpeed = v; }, false)} /></Row>}
+            {!l.closed && <>
+              <Row label="Style"><Seg value={l.dash} options={[["solid", "—"], ["dash", "- -"], ["dot", "···"], ["dashdot", "-·-"]]} onChange={(v) => setL((x) => { x.dash = v as LineSpec["dash"]; })} /></Row>
+              <Row label="Arrowheads"><Seg value={l.arrow} options={[["none", "None"], ["end", "→"], ["start", "←"], ["both", "↔"]]} onChange={(v) => setL((x) => { x.arrow = v as LineSpec["arrow"]; })} /></Row>
+              <Row label="Ends"><Seg value={l.cap} options={[["round", "Round"], ["butt", "Flat"], ["point", "Point"]]} onChange={(v) => setL((x) => { x.cap = v as LineSpec["cap"]; })} /></Row>
+              <Row label="Marching ants"><Seg value={l.marchingAnts ? "on" : "off"} options={[["off", "Off"], ["on", "On"]]} onChange={(v) => setL((x) => { x.marchingAnts = v === "on" || undefined; })} /></Row>
+              {l.marchingAnts && <Row label="Ant speed"><Slider value={l.marchingSpeed ?? 1} min={0.25} max={3} step={0.05} fmt={(v) => `${v.toFixed(2)}×`} onChange={(v) => setL((x) => { x.marchingSpeed = v; }, false)} /></Row>}
+            </>}
             <Row label="Corners"><Slider value={l.round ?? 0} min={0} max={300} step={1} fmt={(v) => (v ? `${Math.round(v)}px` : "Sharp")} onChange={(v) => setL((x) => { x.round = v || undefined; }, false)} /></Row>
           </>
         );

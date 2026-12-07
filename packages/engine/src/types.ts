@@ -217,7 +217,7 @@ export interface Item {
   anim?: ItemAnim;
 }
 
-export type InOutKind = "fade" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "wipeRight" | "wipeLeft" | "wipeUp" | "wipeDown" | "scale" | "pop" | "blur" | "rotate" | "flip" | "zoom" | "typewriter" | "draw" | "neon";
+export type InOutKind = "fade" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "wipeRight" | "wipeLeft" | "wipeUp" | "wipeDown" | "scale" | "pop" | "blur" | "rotate" | "flip" | "zoom" | "typewriter" | "draw" | "neon" | "whiteFlash" | "glowFlash";
 export type LoopKind = "float" | "pulse" | "spin" | "sway" | "wiggle" | "breathe" | "drift" | "kenburns";
 /**
  * An In or Out. `at`: for In, seconds after the item starts before it begins; for Out, seconds
@@ -230,6 +230,8 @@ export interface AnimStep {
   at?: number;
   unit?: import("./textanim").TextUnit;
   stagger?: number;
+  flashColor?: string;
+  flashSpeed?: number;
 }
 export interface ItemAnim {
   in?: AnimStep;
@@ -241,7 +243,7 @@ export const IN_OUT_LABEL: Record<InOutKind, string> = {
   fade: "Fade", slideUp: "Slide up", slideDown: "Slide down", slideLeft: "Slide left", slideRight: "Slide right",
   wipeRight: "Wipe right", wipeLeft: "Wipe left", wipeUp: "Wipe up", wipeDown: "Wipe down",
   scale: "Scale", pop: "Pop", blur: "Blur", rotate: "Rotate", flip: "Flip 3D", zoom: "Zoom", typewriter: "Typewriter", draw: "Draw by stroke",
-  neon: "Neon",
+  neon: "Neon", whiteFlash: "White flash", glowFlash: "Glow flash",
 };
 export const LOOP_LABEL: Record<LoopKind, string> = {
   float: "Float", pulse: "Pulse", spin: "Spin", sway: "Sway", wiggle: "Wiggle", breathe: "Breathe", drift: "Drift", kenburns: "Ken Burns",
@@ -415,6 +417,13 @@ export type ItemState = Record<Prop, number> & {
   visible: boolean;
   /** Extra blur in px from an animation preset. */
   blur?: number;
+  /** White overlay on the item's visible alpha, 0..1. */
+  whiteFlash?: number;
+  whiteFlashColor?: string;
+  /** Outward halo generated from the item's visible alpha, 0..1. */
+  glowFlash?: number;
+  glowFlashColor?: string;
+  glowFlashRadius?: number;
   /** Share of text characters shown (typewriter), 0..1. */
   reveal?: number;
   /** Share of a line revealed by its Draw by stroke In animation, 0..1. */

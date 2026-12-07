@@ -18,6 +18,23 @@ export function ShapeIcon({ spec }: { spec: ShapeSpec }) {
 
 const PALETTE = ["#3A5BFF", "#7B4DFF", "#E0571A", "#1F9D63", "#E2A100", "#D9338A", "#111111"];
 
+export function addLine() {
+  const { project, t, edit, select } = useStore.getState();
+  const id = uid("item");
+  const start = Math.max(0, Math.min(t, project.duration)), end = start + 3;
+  edit((p) => {
+    const pl = placeItem(p, "video", start, end, p.items.find((q) => q.id === useStore.getState().selected)?.trackId, () => uid("V"));
+    let trackId: string | undefined = pl.trackId;
+    if (!trackId) { trackId = uid("V"); p.tracks.unshift({ id: trackId, name: `Track ${p.tracks.filter((x) => x.kind === "video").length + 1}`, kind: "video" }); }
+    const line: LineSpec = { pts: [[0, 0]], width: 10, color: inkFor(project, t), dash: "solid", arrow: "none", cap: "round" };
+    p.items.push({ id, name: "Line", kind: "line", trackId, lane: pl.lane, start, end, w: 2, h: 2, fill: "transparent", tint: "--green", keys: {}, line,
+      base: { x: Math.round(p.width / 2), y: Math.round(p.height / 2), z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 } });
+  });
+  pendingPick.id = id; pendingPick.node = 0;
+  select(id); useStore.getState().setUI({ lineTool: null });
+  useStore.getState().toast("Line added");
+}
+
 /** The single Shapes button on the toolbar, with every shape in a little picker. */
 export function ShapePicker() {
   const [open, setOpen] = useState(false);
@@ -70,31 +87,10 @@ export function ShapePicker() {
   );
 }
 
-/** Line and Pen tools: drag on the canvas to draw; the result is a line item you can style and draw on over time. */
-/**
- * The line tool, like a new motion path: a straight line appears in the middle of the canvas, selected, with its end
- * node picked — drag its nodes, tap + to add more after one, tap a piece to bend it.
- */
-export function addLine() {
-  const { project, t, edit, select } = useStore.getState();
-  const id = uid("item");
-  const start = Math.max(0, Math.min(t, project.duration)), end = start + 3;
-  edit((p) => {
-    const pl = placeItem(p, "video", start, end, p.items.find((q) => q.id === useStore.getState().selected)?.trackId, () => uid("V"));
-    let trackId: string | undefined = pl.trackId;
-    if (!trackId) { trackId = uid("V"); p.tracks.unshift({ id: trackId, name: `Track ${p.tracks.filter((x) => x.kind === "video").length + 1}`, kind: "video" }); }
-    const line: LineSpec = { pts: [[0, 0]], width: 10, color: inkFor(project, t), dash: "solid", arrow: "none", cap: "round" };
-    p.items.push({ id, name: "Line", kind: "line", trackId, lane: pl.lane, start, end, w: 2, h: 2, fill: "transparent", tint: "--green", keys: {}, line,
-      base: { x: Math.round(p.width / 2), y: Math.round(p.height / 2), z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 } });
-  });
-  pendingPick.id = id; pendingPick.node = 0;
-  select(id); useStore.getState().setUI({ lineTool: null });
-  useStore.getState().toast("Line added");
-}
-
 export function LineDrawLayer({ k, stage }: { k: number; stage: React.RefObject<HTMLDivElement | null> }) {
   const tool = useStore((s) => s.ui.lineTool);
   const [live, setLive] = useState<[number, number][] | null>(null);
+  const [closingStart, setClosingStart] = useState(false);
   const pts = useRef<[number, number][]>([]);
   useEffect(() => {
     if (!tool) return;
@@ -107,9 +103,50 @@ export function LineDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
     const r = stage.current!.getBoundingClientRect();
     return [(e.clientX - r.left) / k, (e.clientY - r.top) / k];
   };
-  const finish = () => {
+  const createClosedShape = (raw: [number, number][]) => {
+    const ring = smoothStroke(raw, 3);
+    if (ring.length > 1 && Math.hypot(ring[0][0] - ring[ring.length - 1][0], ring[0][1] - ring[ring.length - 1][1]) < 1) ring.pop();
+    if (ring.length < 3) return false;
+    const area = ring.reduce((sum, p, i) => {
+      const next = ring[(i + 1) % ring.length];
+      return sum + p[0] * next[1] - next[0] * p[1];
+    }, 0) / 2;
+    if (Math.abs(area) < 25) return false;
+
+    const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const w = Math.max(x1 - x0, 1), h = Math.max(y1 - y0, 1), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const shape: ShapeSpec = {
+      type: "path",
+      rings: [ring.map(([x, y]) => [Math.round(((x - x0) / w) * 1e4) / 1e4, Math.round(((y - y0) / h) * 1e4) / 1e4])],
+    };
+    const { project, t, edit, select, setUI } = useStore.getState();
+    const id = uid("item"), start = Math.max(0, Math.min(t, project.duration)), end = start + 3;
+    edit((p) => {
+      const pl = placeItem(p, "video", start, end, p.items.find((q) => q.id === useStore.getState().selected)?.trackId, () => uid("V"));
+      p.items.push({
+        id, name: "Closed shape", kind: "shape", trackId: pl.trackId, lane: pl.lane,
+        start, end, w: Math.round(w), h: Math.round(h), fill: inkFor(project, t), tint: "--green", keys: {},
+        base: { x: Math.round(cx), y: Math.round(cy), z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 },
+        shape,
+      });
+    });
+    select(id); setUI({ lineTool: null });
+    useStore.getState().toast("Closed mask shape added");
+    return true;
+  };
+  const finish = (e: React.PointerEvent) => {
     let raw = pts.current; pts.current = []; setLive(null);
     if (raw.length < 2) return;
+    const pointerEnd = toWorld(e), startPoint = raw[0];
+    const closes = tool === "pen" && raw.length >= 3 && Math.hypot(pointerEnd[0] - startPoint[0], pointerEnd[1] - startPoint[1]) <= 12 / k;
+    setClosingStart(false);
+    if (closes) {
+      raw.push(pointerEnd);
+      if (createClosedShape(raw)) return;
+      useStore.getState().toast("Draw a larger loop to close the shape");
+      return;
+    }
     if (tool === "pen") raw = smoothStroke(raw, 3);
     const xs = raw.map((p) => p[0]), ys = raw.map((p) => p[1]);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -132,20 +169,34 @@ export function LineDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
   return (
     <>
       <div className="linedraw"
-        onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); pts.current = [toWorld(e)]; setLive([...pts.current]); }}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          pts.current = [toWorld(e)]; setClosingStart(false); setLive([...pts.current]);
+        }}
         onPointerMove={(e) => {
           if (!pts.current.length) return;
           const p = toWorld(e);
-          if (tool === "line") pts.current = [pts.current[0], snapAngle(pts.current[0], p, e)]; else pts.current.push(p);
+          if (tool === "line") pts.current = [pts.current[0], snapAngle(pts.current[0], p, e)];
+          else {
+            const first = pts.current[0], nearStart = pts.current.length >= 3 && Math.hypot(p[0] - first[0], p[1] - first[1]) <= 12 / k;
+            setClosingStart(nearStart);
+            pts.current.push(p);
+          }
           setLive([...pts.current]);
         }}
         onPointerUp={finish} />
-      {live && live.length > 1 && (
+      {live && (
         <svg width="100%" height="100%" style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "visible", zIndex: 61 }}>
-          <path d={live.map(([x, y], i) => `${i ? "L" : "M"}${x * k} ${y * k}`).join("")} fill="none" stroke="var(--sel)" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
+          {live.length > 1 && <path d={`${live.map(([x, y], i) => `${i ? "L" : "M"}${x * k} ${y * k}`).join("")}${closingStart ? `L${live[0][0] * k} ${live[0][1] * k}` : ""}`} fill="none" stroke="var(--sel)" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />}
+          {tool === "pen" && live.length > 0 && (
+            <>
+              <circle cx={live[0][0] * k} cy={live[0][1] * k} r={6} fill={closingStart ? "#e2a100" : "var(--panel)"} stroke={closingStart ? "#fff" : "var(--sel)"} strokeWidth={2} />
+              {live.length > 1 && <circle cx={live[live.length - 1][0] * k} cy={live[live.length - 1][1] * k} r={4} fill="var(--panel)" stroke="var(--sel)" strokeWidth={2} />}
+            </>
+          )}
         </svg>
       )}
-      <div className="pathhint"><b>{tool === "pen" ? "Pen" : "Line"}</b><span>{tool === "pen" ? "drag to draw freehand" : "drag from start to end · it snaps to angles (Shift: always, Alt: never)"}</span><button onClick={() => useStore.getState().setUI({ lineTool: null })}>Esc</button></div>
     </>
   );
 }

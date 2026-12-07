@@ -28,19 +28,20 @@ import { CanvasMenu, duplicate, layer } from "./CanvasMenu";
 import { openProject, saveProject, startAutosave } from "./persist";
 import "./styles.css";
 
-function useLayoutVars(vertical: boolean, aspect: number, media: boolean, f = 1, split: number | null = null) {
+function useLayoutVars(vertical: boolean, aspect: number, f = 1, split: number | null = null) {
   const size = useWindowSize();
   // upright phone: the video takes the full width, up to a bit under half the height
   // (no top bar there, and the tools sit beside the video)
   const auto = Math.min((size.h - 6) * 0.6, (size.w - 6 - 49 - 43) / aspect); // tools on the left, play controls on the right
   const sh = Math.round(Math.max(120, Math.min(size.h - 160, split != null ? (size.h - 6) * split : auto)));
-  const vw = Math.round(Math.min(size.w * 0.75, Math.max(200, Math.min(size.w * 0.4, ((size.h - 6 - 34) * 9) / 16) * f)));
+  const vwCap = Math.max(200, Math.min(size.w * 0.75, size.w - 46 - 320));
+  const vw = Math.round(Math.min(vwCap, Math.max(200, Math.min(vwCap, (size.h - 6 - 34) * aspect) * f)));
   const rows = size.h - 6;
   // horizontal: the video row takes ~58% of the height, the timeline the rest
   // wide videos: the video sits in a column beside the tracks; Media (when open) goes under it
-  let hw = Math.round(Math.min(size.w - 320, Math.max(280, Math.max(360, size.w * 0.5) * f)));
+  let hw = Math.round(Math.min(size.w - 320, Math.max(280, Math.max(360, size.w * 0.6) * f)));
   let vh = Math.round(hw / aspect + 34);
-  const maxVh = Math.round(rows * (media ? 0.62 : 1));
+  const maxVh = rows;
   if (vh > maxVh) { vh = maxVh; hw = Math.round((vh - 34) * aspect); }
   vh = Math.max(vh, 140);
   return { ["--vw" as string]: `${vw}px`, ["--hw" as string]: `${hw}px`, ["--vh" as string]: `${vh}px`, ["--sh" as string]: `${sh}px`, vertical, stacked: isStacked(size.w, size.h) } as const;
@@ -169,7 +170,7 @@ export function Editor() {
   const selectedId = useStore((s) => s.selected);
   const ui = useStore((s) => s.ui);
   const vertical = isVertical(project);
-  const { vertical: _v, stacked, ...vars } = useLayoutVars(vertical, project.width / project.height, true, ui.view === "board" ? ui.viewK ?? 1 : 1, ui.phoneVid ?? null);
+  const { vertical: _v, stacked, ...vars } = useLayoutVars(vertical, project.width / project.height, ui.view === "board" ? ui.viewK ?? 1 : 1, ui.phoneVid ?? null);
   usePlayback();
   useShortcuts();
   useEffect(() => startAutosave(), []);
@@ -221,8 +222,8 @@ export function Editor() {
     <div className={"mo" + (framed ? " framed" : "") + (stacked ? " phone" : "") + (stacked && (ui.panel || ui.ctx) ? " dimmed" : "") + (stacked && (selectedId || ui.selGroup) ? " selbar" : "")} data-theme={ui.theme} style={vars as React.CSSProperties} onContextMenu={(e) => e.preventDefault()}>
       {framed && <TitleBar />}
       {ui.view === "home" ? <Home /> : ui.view === "edit" || ui.view === "board" ? (
-        <div className={"ws " + layout + (media ? " am" : "")}>
-          {!stacked && <Header />}
+        <div className={"ws " + layout + (media ? " am" : "") + (framed && !stacked ? " appbar" : "")}>
+          {!stacked && !framed && <Header />}
           <Viewer />
           <Rail />
           {media && <Assets />}
@@ -241,7 +242,7 @@ export function Editor() {
         </div>
       ) : (
         <>
-          <div className="ws" style={{ gridTemplateRows: "46px 1fr", gridTemplateColumns: "1fr", gridTemplateAreas: '"head" "rest"' }}><Header /></div>
+          {(!framed || stacked) && <div className="ws" style={{ gridTemplateRows: "46px 1fr", gridTemplateColumns: "1fr", gridTemplateAreas: '"head" "rest"' }}><Header /></div>}
           <div className="placeholder">{ui.view === "nodes" ? "Nodes view — transitions between items are built here (next milestone)." : "Board view — every scene on one infinite canvas (next milestone)."}</div>
         </>
       )}
