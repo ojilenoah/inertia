@@ -28,21 +28,23 @@ import { CanvasMenu, duplicate, layer } from "./CanvasMenu";
 import { openProject, saveProject, startAutosave } from "./persist";
 import "./styles.css";
 
-function useLayoutVars(vertical: boolean, aspect: number, f = 1, split: number | null = null, toolsBelowCanvas = false) {
+function useLayoutVars(vertical: boolean, aspect: number, f = 1, split: number | null = null, toolsBelowCanvas = false, framed = false) {
   const size = useWindowSize();
+  const height = size.h - (framed ? 32 : 0);
   // upright phone: the video takes the full width, up to a bit under half the height
   // (no top bar there, and the tools sit beside the video)
-  const auto = Math.min((size.h - 6) * 0.6, (size.w - 6 - 49 - 43) / aspect); // tools on the left, play controls on the right
-  const sh = Math.round(Math.max(120, Math.min(size.h - 160, split != null ? (size.h - 6) * split : auto)));
+  const auto = Math.min((height - 6) * 0.6, (size.w - 6 - 49 - 43) / aspect); // tools on the left, play controls on the right
+  const sh = Math.round(Math.max(120, Math.min(height - 160, split != null ? (height - 6) * split : auto)));
   const vwCap = Math.max(200, Math.min(size.w * 0.75, size.w - 46 - 320));
-  const vw = Math.round(Math.min(vwCap, Math.max(200, Math.min(vwCap, (size.h - 6 - 34) * aspect) * f)));
-  const rows = size.h - 6;
+  const vw = Math.round(Math.min(vwCap, Math.max(200, Math.min(vwCap, (height - 6 - 34) * aspect) * f)));
+  const rows = height - 6;
   // horizontal: the video row takes ~58% of the height, the timeline the rest
   // wide videos: the video sits in a column beside the tracks; Media (when open) goes under it
   let hw = Math.round(Math.min(size.w - 320, Math.max(280, Math.max(360, size.w * 0.6) * f)));
   if (toolsBelowCanvas) hw += 46;
   let vh = Math.round(hw / aspect + 34);
-  const maxVh = Math.max(140, rows - (toolsBelowCanvas ? 187 : 0));
+  const reserved = toolsBelowCanvas ? (framed ? 193 : 196) : 190;
+  const maxVh = Math.max(140, rows - reserved);
   if (vh > maxVh) { vh = maxVh; hw = Math.round((vh - 34) * aspect); }
   vh = Math.max(vh, 140);
   return { ["--vw" as string]: `${vw}px`, ["--hw" as string]: `${hw}px`, ["--vh" as string]: `${vh}px`, ["--sh" as string]: `${sh}px`, vertical, stacked: isStacked(size.w, size.h) } as const;
@@ -174,7 +176,8 @@ export function Editor() {
   const aspect = project.width / project.height;
   const cinema = !vertical && aspect >= 2.2;
   const widescreen = !vertical && aspect >= 1.5;
-  const { vertical: _v, stacked, ...vars } = useLayoutVars(vertical, aspect, ui.view === "board" ? ui.viewK ?? 1 : 1, ui.phoneVid ?? null, widescreen);
+  const framed = hasTitleBar();
+  const { vertical: _v, stacked, ...vars } = useLayoutVars(vertical, aspect, ui.view === "board" ? ui.viewK ?? 1 : 1, ui.phoneVid ?? null, widescreen, framed);
   usePlayback();
   useShortcuts();
   useEffect(() => startAutosave(), []);
@@ -215,7 +218,6 @@ export function Editor() {
   // upright phone: stacked, the video on top; otherwise side by side
   const layout = stacked ? "s-top" : `${vertical ? "v" : "h"}-${ui.side}`;
   const media = stacked ? ui.assets : ui.assets || !vertical;
-  const framed = hasTitleBar();
   // touch screens: long-press, double-tap, two-finger gestures and the sticky modifier keys
   useEffect(() => installTouch(), []);
   // Android: keep clear of the status and navigation bars, with their icons matching the theme

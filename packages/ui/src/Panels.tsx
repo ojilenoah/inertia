@@ -22,35 +22,75 @@ async function goHome() {
   useStore.getState().setUI({ view: "home", panel: null, ctx: null });
 }
 
-export function Header({ inTitleBar = false }: { inTitleBar?: boolean }) {
-  const ui = useStore((s) => s.ui);
+export function AllProjectsButton({ titleBar = false }: { titleBar?: boolean }) {
+  return (
+    <button className={titleBar ? "tbhome" : "ib"} title="All projects" aria-label="All projects" onClick={goHome}>
+      <Icon name="board" />
+    </button>
+  );
+}
+
+export function ProjectNameInput({ titleBar = false }: { titleBar?: boolean }) {
   const project = useStore((s) => s.project);
+  return (
+    <input
+      className={"pname" + (titleBar ? " tbar-pname" : "")} value={project.name || "Untitled"} aria-label="Project name" title="Rename the project"
+      onFocus={() => useStore.getState().checkpoint()}
+      onChange={(e) => useStore.getState().edit((p) => { p.name = e.target.value; }, false)}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur(); }}
+    />
+  );
+}
+
+export function ViewSwitcher() {
+  const ui = useStore((s) => s.ui);
+  const { setUI } = useStore.getState();
+  return (
+    <div className="seg headviews" role="group" aria-label="View">
+      {([["edit", "edit", "Edit"], ["nodes", "nodes", "Nodes"], ["board", "board", "Board"]] as const).map(([v, ic, label]) => (
+        <button key={v} className={ui.view === v ? "on" : ""} title={label} aria-label={label} onClick={() => setUI({ view: v, wheel: null, modal: null })}><Icon name={ic} /></button>
+      ))}
+    </div>
+  );
+}
+
+export function ThemeSwitcher() {
+  const ui = useStore((s) => s.ui);
+  const { setUI } = useStore.getState();
+  return <button className="ib headtheme" title="Toggle theme" aria-label="Toggle theme" onClick={() => setUI({ theme: ui.theme === "dark" ? "light" : "dark" })}><Icon name={ui.theme === "dark" ? "moon" : "sun"} /></button>;
+}
+
+export function PositionSwitcher() {
+  const side = useStore((s) => s.ui.side);
+  const { setUI } = useStore.getState();
+  const title = `Put the video on the ${side === "left" ? "right" : "left"}`;
+  return (
+    <button className="ib headside" title={title} aria-label={title} onClick={() => setUI({ side: side === "left" ? "right" : "left" })}>
+      <span style={{ display: "inline-flex", transform: side === "right" ? "scaleX(-1)" : undefined }}><Icon name="side" /></span>
+    </button>
+  );
+}
+
+export function Header({ inTitleBar = false }: { inTitleBar?: boolean }) {
   const { setUI } = useStore.getState();
   return (
     <header className={"card head" + (inTitleBar ? " titlehead" : "")}>
-      <button className="ib" title="All projects" aria-label="All projects" onClick={goHome}><Icon name="board" /></button>
-      {/* just the name: the size shows under the canvas and the frame rate in the player */}
-      <div className="ptitle">
-        <input
-          className="pname" value={project.name} aria-label="Project name" title="Rename the project"
-          onFocus={() => useStore.getState().checkpoint()}
-          onChange={(e) => useStore.getState().edit((p) => { p.name = e.target.value; }, false)}
-          onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur(); }}
-        />
+      {!inTitleBar && <>
+        <div className="head-project">
+          <AllProjectsButton />
+          <div className="ptitle">
+            <ProjectNameInput />
+          </div>
+        </div>
+        <i className="head-divider" aria-hidden="true" />
+      </>}
+      <ViewSwitcher />
+      <div className="head-actions">
+        <SaveWarning />
+        {!inTitleBar && <PositionSwitcher />}
+        {!inTitleBar && <ThemeSwitcher />}
+        <button className="btn dark" onClick={() => setUI({ exporting: true })}><Icon name="export" />Export</button>
       </div>
-      <div className="seg" role="group" aria-label="View">
-        {([["edit", "edit", "Edit"], ["nodes", "nodes", "Nodes"], ["board", "board", "Board"]] as const).map(([v, ic, label]) => (
-          <button key={v} className={ui.view === v ? "on" : ""} title={label} aria-label={label} onClick={() => setUI({ view: v, wheel: null, modal: null })}><Icon name={ic} /></button>
-        ))}
-      </div>
-      <span className="sp" />
-      <SaveWarning />
-      <button className="ib headside" title={`Put the video on the ${ui.side === "left" ? "right" : "left"}`} aria-label={`Put the video on the ${ui.side === "left" ? "right" : "left"}`}
-        onClick={() => setUI({ side: ui.side === "left" ? "right" : "left" })}>
-        <span style={{ display: "inline-flex", transform: ui.side === "right" ? "scaleX(-1)" : undefined }}><Icon name="side" /></span>
-      </button>
-      <button className="ib headtheme" title="Toggle theme" aria-label="Toggle theme" onClick={() => setUI({ theme: ui.theme === "dark" ? "light" : "dark" })}><Icon name={ui.theme === "dark" ? "moon" : "sun"} /></button>
-      <button className="btn dark" onClick={() => setUI({ exporting: true })}><Icon name="export" />Export</button>
     </header>
   );
 }

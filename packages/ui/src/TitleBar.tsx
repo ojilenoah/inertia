@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useStore } from "./store";
 import { putProject } from "./library";
 import { Mark } from "./Home";
-import { Header } from "./Panels";
+import { AllProjectsButton, Header, PositionSwitcher, ProjectNameInput, ThemeSwitcher } from "./Panels";
 
 /** The installed desktop app draws its own title bar (Windows' own bar is turned off). `?frame` shows it in a browser. */
 export const hasTitleBar = () =>
@@ -32,11 +32,14 @@ export function TitleBar() {
     <div className={"tbar" + (view === "home" ? " onhome" : "")} data-tauri-drag-region>
       <span className="tbrand" data-tauri-drag-region>
         <Mark size={15} />
-        <b data-tauri-drag-region>inertia</b>
+        {view === "home" ? <b data-tauri-drag-region>inertia</b> : <ProjectNameInput titleBar />}
       </span>
       {view !== "home" && <Header inTitleBar />}
       <span className="sp" data-tauri-drag-region />
       <span className="tbctl">
+        {view !== "home" && <AllProjectsButton titleBar />}
+        {view !== "home" && <PositionSwitcher />}
+        {view !== "home" && <ThemeSwitcher />}
         <button title="Minimise" aria-label="Minimise" onClick={() => win()?.minimize()}>
           <svg viewBox="0 0 10 10"><path d="M0 5h10" /></svg>
         </button>
