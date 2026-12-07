@@ -1111,6 +1111,10 @@ export function EditPanel() {
             a[slot] = {
               kind: kind as InOutKind, dur: prev?.dur ?? Math.min(text ? 1 : 0.6, life / 2), at: prev?.at,
               ...((kind === "whiteFlash" || kind === "glowFlash") && prev && (prev.kind === "whiteFlash" || prev.kind === "glowFlash") ? { flashColor: prev.flashColor, flashSpeed: prev.flashSpeed } : {}),
+              ...(kind === "draw" && item.kind === "bento" ? {
+                drawHorizontal: prev?.drawHorizontal ?? "leftToRight",
+                drawVertical: prev?.drawVertical ?? "topToBottom",
+              } : {}),
               ...(text ? { unit: prev?.unit ?? "letter", stagger: prev?.stagger ?? 0.6 } : {}),
             };
           });
@@ -1146,6 +1150,10 @@ export function EditPanel() {
                 {(cur.kind === "whiteFlash" || cur.kind === "glowFlash") && !cur.unit && <>
                   <Row label="Flash color"><Color value={cur.flashColor ?? "#ffffff"} onChange={(color) => setA((a) => { a[slot]!.flashColor = color ?? "#ffffff"; })} /></Row>
                   <Row label="Flickers / sec"><Slider value={cur.flashSpeed ?? 6} min={1} max={20} step={1} fmt={(v) => `${Math.round(v)}`} onChange={(v) => setA((a) => { a[slot]!.flashSpeed = v; }, false)} /></Row>
+                </>}
+                {item.kind === "bento" && slot === "in" && cur.kind === "draw" && !cur.unit && <>
+                  <Row label="Horizontal lines"><Seg value={cur.drawHorizontal ?? "leftToRight"} options={[["leftToRight", "Left to right"], ["rightToLeft", "Right to left"]]} onChange={(v) => setA((a) => { a[slot]!.drawHorizontal = v === "rightToLeft" ? "rightToLeft" : "leftToRight"; })} /></Row>
+                  <Row label="Vertical lines"><Seg value={cur.drawVertical ?? "topToBottom"} options={[["topToBottom", "Top to bottom"], ["bottomToTop", "Bottom to top"]]} onChange={(v) => setA((a) => { a[slot]!.drawVertical = v === "bottomToTop" ? "bottomToTop" : "topToBottom"; })} /></Row>
                 </>}
                 <Row label={slot === "in" ? "Starts after" : "Ends before end"}>
                   <Slider value={cur.at ?? 0} min={0} max={Math.max(0.01, life - cur.dur)} step={0.05}

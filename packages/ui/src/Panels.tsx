@@ -26,7 +26,6 @@ export function Header({ inTitleBar = false }: { inTitleBar?: boolean }) {
   const ui = useStore((s) => s.ui);
   const project = useStore((s) => s.project);
   const { setUI } = useStore.getState();
-  const ratioLabel = project.width === project.height ? "Square" : isVertical(project) ? "Tall" : "Wide";
   return (
     <header className={"card head" + (inTitleBar ? " titlehead" : "")}>
       <button className="ib" title="All projects" aria-label="All projects" onClick={goHome}><Icon name="board" /></button>
@@ -46,7 +45,10 @@ export function Header({ inTitleBar = false }: { inTitleBar?: boolean }) {
       </div>
       <span className="sp" />
       <SaveWarning />
-      <span className="head-ratio" title="Canvas shape">{ratioLabel}</span>
+      <button className="ib headside" title={`Put the video on the ${ui.side === "left" ? "right" : "left"}`} aria-label={`Put the video on the ${ui.side === "left" ? "right" : "left"}`}
+        onClick={() => setUI({ side: ui.side === "left" ? "right" : "left" })}>
+        <span style={{ display: "inline-flex", transform: ui.side === "right" ? "scaleX(-1)" : undefined }}><Icon name="side" /></span>
+      </button>
       <button className="ib headtheme" title="Toggle theme" aria-label="Toggle theme" onClick={() => setUI({ theme: ui.theme === "dark" ? "light" : "dark" })}><Icon name={ui.theme === "dark" ? "moon" : "sun"} /></button>
       <button className="btn dark" onClick={() => setUI({ exporting: true })}><Icon name="export" />Export</button>
     </header>
@@ -128,12 +130,8 @@ function SaveWarning() {
 /** Play controls and timecode (sits on top of the timeline). */
 /** The fixed bar under the tracks: player, then layout and theme. */
 export function PlayerBar() {
-  const ui = useStore((s) => s.ui);
   const stacked = useStacked();
   const touch = useTouch();
-  const { setUI } = useStore.getState();
-  const sideTip = `Put the video on the ${ui.side === "left" ? "right" : "left"}`;
-  const sideTurn = ui.side === "right" ? "scaleX(-1)" : undefined;
   const loopBtn = <LoopButton />;
   // phones: a sidebar beside the video: menu and History on top; held keys, then undo / redo at the bottom
   if (stacked) return (
@@ -152,10 +150,6 @@ export function PlayerBar() {
       <UndoButton />
       <RedoButton />
       <HistoryButton />
-      <span className="sp" />
-      <button className="ib" title={sideTip} aria-label={sideTip} onClick={() => setUI({ side: ui.side === "left" ? "right" : "left" })}>
-        <span style={{ display: "inline-flex", transform: sideTurn }}><Icon name="side" /></span>
-      </button>
     </div>
   );
 }

@@ -660,6 +660,22 @@ button.chip:hover { color: var(--ink); }
 .ws.h-left.appbar.am { grid-template-areas: "rail viewer assets" "timeline timeline timeline"; }
 .ws.h-right.appbar.am { grid-template-areas: "assets viewer rail" "timeline timeline timeline"; }
 
+/* Widescreen keeps Media under the canvas and the tracks beside it; Cinema keeps the full-width track row. */
+.ws.h-left.am:not(.cinema) { grid-template-areas: "rail viewer head" "rail viewer timeline" "rail assets timeline"; }
+.ws.h-right.am:not(.cinema) { grid-template-areas: "head viewer rail" "timeline viewer rail" "timeline assets rail"; }
+.ws.h-left.appbar.am:not(.cinema) { grid-template-areas: "rail viewer timeline" "rail assets timeline"; }
+.ws.h-right.appbar.am:not(.cinema) { grid-template-areas: "timeline viewer rail" "timeline assets rail"; }
+
+/* Widescreen moves the tools below the canvas so the canvas column can use their former width. */
+.ws.h-left.am.widescreen { grid-template-columns: minmax(0, var(--hw)) minmax(0, 1fr); grid-template-rows: 46px calc(var(--vh) - 49px) 40px minmax(150px, 1fr); grid-template-areas: "viewer head" "viewer timeline" "rail timeline" "assets timeline"; }
+.ws.h-right.am.widescreen { grid-template-columns: minmax(0, 1fr) minmax(0, var(--hw)); grid-template-rows: 46px calc(var(--vh) - 49px) 40px minmax(150px, 1fr); grid-template-areas: "head viewer" "timeline viewer" "timeline rail" "timeline assets"; }
+.ws.h-left.appbar.am.widescreen { grid-template-rows: calc(var(--vh) - 3px) 40px minmax(150px, 1fr); grid-template-areas: "viewer timeline" "rail timeline" "assets timeline"; }
+.ws.h-right.appbar.am.widescreen { grid-template-rows: calc(var(--vh) - 3px) 40px minmax(150px, 1fr); grid-template-areas: "timeline viewer" "timeline rail" "timeline assets"; }
+.ws.widescreen .rail { flex-direction: row; justify-content: safe center; padding: 2px 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.ws.widescreen .rail > * { flex: none; }
+.ws.widescreen .rail hr { width: 0; height: 20px; border-top: 0; border-left: 1px solid var(--line); margin: 0 6px; }
+.ws.widescreen .rail::-webkit-scrollbar { display: none; }
+
 /* ---------- bottom bar: player + canvas side ---------- */
 .pbar { height: 42px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-top: 1px solid var(--line); }
 .pbar .transport { margin: 0; }
@@ -671,6 +687,12 @@ button.chip:hover { color: var(--ink); }
   justify-content: flex-end; background: var(--panel); z-index: 4; overflow-x: auto; scrollbar-width: none;
 }
 .ws.h-left .timeline > .pbar::-webkit-scrollbar, .ws.h-right .timeline > .pbar::-webkit-scrollbar { display: none; }
+.ws.widescreen .timeline > .tlbar { width: auto; height: auto; min-height: 40px; flex-wrap: wrap; justify-content: center; align-content: center; overflow: visible; }
+.ws.widescreen .timeline > .tlbar > .sp { display: none; }
+.ws.widescreen .timeline > .tlbar > :not(.zoomer):not(.sp) { flex: none; }
+.ws.widescreen .timeline > .tlbar .zoomer { flex: 0 1 210px; min-width: 170px; }
+.ws.widescreen .timeline > .tlbar .zoomer input.fader { min-width: 35px; flex: 1 1 60px; }
+.ws.widescreen .timeline > .pbar { position: relative; top: auto; right: auto; width: auto; height: auto; min-height: 42px; border-left: 0; border-top: 1px solid var(--line); flex-wrap: wrap; justify-content: safe center; align-content: center; overflow-x: auto; }
 /* Media filters share the title row and scroll rather than pushing the import actions away. */
 .ahead .atabs { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 0; }
 .ahead .atabs::-webkit-scrollbar { display: none; }

@@ -28,6 +28,10 @@ export interface BentoSpec {
   lineWidth: number;
   lineOpacity?: number;
 }
+export interface BentoDrawDirections {
+  horizontal: "leftToRight" | "rightToLeft";
+  vertical: "topToBottom" | "bottomToTop";
+}
 export interface BentoRegionLayout extends BentoRegion {
   x: number;
   y: number;
@@ -178,14 +182,16 @@ function seeded(id: string, edge: number, sample: number, pass: number) {
   const value = Math.sin(seed * 0.0001) * 43758.5453;
   return value - Math.floor(value);
 }
-function pencilStrokes(id: string, points: BentoPoint[], offsetX: number, offsetY: number, lineWidth: number) {
+function pencilStrokes(id: string, points: BentoPoint[], offsetX: number, offsetY: number, lineWidth: number, progress = 1, reverse: boolean | boolean[] = false) {
   const strokes: { d: string }[] = [];
-  if (lineWidth <= 0) return strokes;
-  points.forEach((point, edge) => {
+  if (lineWidth <= 0 || progress <= 0) return strokes;
+  const edgeCount = points.length > 2 ? points.length : Math.max(0, points.length - 1);
+  for (let edge = 0; edge < edgeCount; edge++) {
+    const point = points[edge];
     const next = points[(edge + 1) % points.length];
     const x0 = point[0] - offsetX, y0 = point[1] - offsetY, x1 = next[0] - offsetX, y1 = next[1] - offsetY;
     const dx = x1 - x0, dy = y1 - y0, length = Math.hypot(dx, dy);
-    if (length < 2) return;
+    if (length < 2) continue;
     const ux = dx / length, uy = dy / length, nx = -uy, ny = ux;
     for (let pass = 0; pass < 2; pass++) {
       const startOverrun = 5 + seeded(id, edge, 0, pass) * 17;
@@ -205,25 +211,62 @@ function pencilStrokes(id: string, points: BentoPoint[], offsetX: number, offset
         upper.push([x + nx * width / 2, y + ny * width / 2]);
         lower.push([x - nx * width / 2, y - ny * width / 2]);
       }
-      const outline = [...upper, ...lower.reverse()];
+      const last = progress < 1 ? Math.max(1, Math.min(count, Math.ceil(count * progress))) : count;
+      const backwards = Array.isArray(reverse) ? reverse[edge] ?? false : reverse;
+      const first = progress < 1 && backwards ? count - last : 0;
+      const end = progress < 1 && backwards ? count : last;
+      const visibleUpper = upper.slice(first, end + 1), visibleLower = lower.slice(first, end + 1);
+      if (progress < 1) {
+        const tipIndex = backwards ? 0 : visibleUpper.length - 1;
+        const tip: BentoPoint = [
+          (visibleUpper[tipIndex][0] + visibleLower[tipIndex][0]) / 2,
+          (visibleUpper[tipIndex][1] + visibleLower[tipIndex][1]) / 2,
+        ];
+        visibleUpper[tipIndex] = tip;
+        visibleLower[tipIndex] = tip;
+      }
+      const outline = [...visibleUpper, ...visibleLower.reverse()];
       strokes.push({ d: outline.map((p, i) => `${i ? "L" : "M"}${(p[0] - offsetX).toFixed(1)} ${(p[1] - offsetY).toFixed(1)}`).join("") + "Z" });
     }
+  }
+  return strokes;
+}
+
+/** Spread line starts across just 4% of the animation, then let every line draw at once. */
+export function bentoLineProgress(progress: number, index: number, count: number) {
+  const totalDelay = count > 1 ? 0.04 : 0;
+  const delay = totalDelay * clamp(index, 0, count - 1) / Math.max(1, count - 1);
+  return clamp((progress - delay) / (1 - totalDelay), 0, 1);
+}
+
+function reverseForDirection(a: BentoPoint, b: BentoPoint, directions: BentoDrawDirections) {
+  const horizontal = Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]);
+  return horizontal ? (directions.horizontal === "leftToRight" ? a[0] > b[0] : a[0] < b[0])
+    : (directions.vertical === "topToBottom" ? a[1] > b[1] : a[1] < b[1]);
+}
+
+const DEFAULT_DRAW_DIRECTIONS: BentoDrawDirections = { horizontal: "leftToRight", vertical: "topToBottom" };
+
+export function bentoPencilStrokes(
+  spec: BentoSpec, w: number, h: number, drawProgress?: number, directions: BentoDrawDirections = DEFAULT_DRAW_DIRECTIONS,
+): { id: string; d: string }[] {
+  if (spec.style !== "technical" || spec.lineWidth <= 0) return [];
+  const strokes: { id: string; d: string }[] = [];
+  const progressFor = (index: number) => drawProgress == null ? 1 : bentoLineProgress(drawProgress, index, spec.dividers.length + 1);
+  const frame: BentoPoint[] = [[0, 0], [w, 0], [w, h], [0, h]];
+  const frameReverse = frame.map((point, index) => reverseForDirection(point, frame[(index + 1) % frame.length], directions));
+  const add = (id: string, points: BentoPoint[], progress: number, reverse: boolean | boolean[]) => {
+    for (const [index, stroke] of pencilStrokes(id, points, 0, 0, spec.lineWidth, progress, reverse).entries()) strokes.push({ id: `${id}-${index}`, ...stroke });
+  };
+  add("frame", frame, progressFor(0), frameReverse);
+  spec.dividers.forEach((divider, index) => {
+    const a: BentoPoint = [divider.a[0] * w, divider.a[1] * h], b: BentoPoint = [divider.b[0] * w, divider.b[1] * h];
+    add(divider.id, [a, b], progressFor(index + 1), reverseForDirection(a, b, directions));
   });
   return strokes;
 }
 
-export function bentoPencilStrokes(spec: BentoSpec, w: number, h: number): { id: string; d: string }[] {
-  if (spec.style !== "technical" || spec.lineWidth <= 0) return [];
-  const strokes: { id: string; d: string }[] = [];
-  const add = (id: string, points: BentoPoint[]) => {
-    for (const [index, stroke] of pencilStrokes(id, points, 0, 0, spec.lineWidth).entries()) strokes.push({ id: `${id}-${index}`, ...stroke });
-  };
-  add("frame", [[0, 0], [w, 0], [w, h], [0, h]]);
-  for (const divider of spec.dividers) add(divider.id, [[divider.a[0] * w, divider.a[1] * h], [divider.b[0] * w, divider.b[1] * h]]);
-  return strokes;
-}
-
-export function bentoStrokePaths(spec: BentoSpec, w: number, h: number): BentoPoint[][] {
+export function bentoStrokePaths(spec: BentoSpec, w: number, h: number, directions: BentoDrawDirections = DEFAULT_DRAW_DIRECTIONS): BentoPoint[][] {
   const radius = spec.style === "rounded" ? Math.min(w, h) / 2 * clamp(spec.roundness, 0, 1) : 0;
   const frame: BentoPoint[] = [];
   const arc = (cx: number, cy: number, from: number, to: number) => {
@@ -245,10 +288,10 @@ export function bentoStrokePaths(spec: BentoSpec, w: number, h: number): BentoPo
   } else frame.push([0, 0], [w, 0], [w, h], [0, h], [0, 0]);
   return [
     frame,
-    ...spec.dividers.map((divider) => [
-      [divider.a[0] * w, divider.a[1] * h],
-      [divider.b[0] * w, divider.b[1] * h],
-    ] as BentoPoint[]),
+    ...spec.dividers.map((divider) => {
+      const a: BentoPoint = [divider.a[0] * w, divider.a[1] * h], b: BentoPoint = [divider.b[0] * w, divider.b[1] * h];
+      return reverseForDirection(a, b, directions) ? [b, a] : [a, b];
+    }),
   ];
 }
 
