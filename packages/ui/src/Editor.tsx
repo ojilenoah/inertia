@@ -28,7 +28,7 @@ import { CanvasMenu, duplicate, layer } from "./CanvasMenu";
 import { openProject, saveProject, startAutosave } from "./persist";
 import "./styles.css";
 
-function useLayoutVars(vertical: boolean, aspect: number, f = 1, split: number | null = null) {
+function useLayoutVars(vertical: boolean, aspect: number, f = 1, split: number | null = null, toolsBelowCanvas = false) {
   const size = useWindowSize();
   // upright phone: the video takes the full width, up to a bit under half the height
   // (no top bar there, and the tools sit beside the video)
@@ -40,8 +40,9 @@ function useLayoutVars(vertical: boolean, aspect: number, f = 1, split: number |
   // horizontal: the video row takes ~58% of the height, the timeline the rest
   // wide videos: the video sits in a column beside the tracks; Media (when open) goes under it
   let hw = Math.round(Math.min(size.w - 320, Math.max(280, Math.max(360, size.w * 0.6) * f)));
+  if (toolsBelowCanvas) hw += 46;
   let vh = Math.round(hw / aspect + 34);
-  const maxVh = rows;
+  const maxVh = Math.max(140, rows - (toolsBelowCanvas ? 187 : 0));
   if (vh > maxVh) { vh = maxVh; hw = Math.round((vh - 34) * aspect); }
   vh = Math.max(vh, 140);
   return { ["--vw" as string]: `${vw}px`, ["--hw" as string]: `${hw}px`, ["--vh" as string]: `${vh}px`, ["--sh" as string]: `${sh}px`, vertical, stacked: isStacked(size.w, size.h) } as const;
@@ -170,7 +171,10 @@ export function Editor() {
   const selectedId = useStore((s) => s.selected);
   const ui = useStore((s) => s.ui);
   const vertical = isVertical(project);
-  const { vertical: _v, stacked, ...vars } = useLayoutVars(vertical, project.width / project.height, ui.view === "board" ? ui.viewK ?? 1 : 1, ui.phoneVid ?? null);
+  const aspect = project.width / project.height;
+  const cinema = !vertical && aspect >= 2.2;
+  const widescreen = !vertical && aspect >= 1.5;
+  const { vertical: _v, stacked, ...vars } = useLayoutVars(vertical, aspect, ui.view === "board" ? ui.viewK ?? 1 : 1, ui.phoneVid ?? null, widescreen);
   usePlayback();
   useShortcuts();
   useEffect(() => startAutosave(), []);
@@ -222,7 +226,7 @@ export function Editor() {
     <div className={"mo" + (framed ? " framed" : "") + (stacked ? " phone" : "") + (stacked && (ui.panel || ui.ctx) ? " dimmed" : "") + (stacked && (selectedId || ui.selGroup) ? " selbar" : "")} data-theme={ui.theme} style={vars as React.CSSProperties} onContextMenu={(e) => e.preventDefault()}>
       {framed && <TitleBar />}
       {ui.view === "home" ? <Home /> : ui.view === "edit" || ui.view === "board" ? (
-        <div className={"ws " + layout + (media ? " am" : "") + (framed && !stacked ? " appbar" : "")}>
+        <div className={"ws " + layout + (media ? " am" : "") + (cinema ? " cinema" : "") + (widescreen ? " widescreen" : "") + (framed && !stacked ? " appbar" : "")}>
           {!stacked && !framed && <Header />}
           <Viewer />
           <Rail />

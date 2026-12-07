@@ -1,5 +1,5 @@
 import type { Item, ItemState, Project } from "@moshion/engine";
-import { arrowHeads, bentoAt, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, hexA, shapeD, subLine, taperedEnds } from "@moshion/engine";
+import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, hexA, shapeD, subLine, taperedEnds } from "@moshion/engine";
 import type { MorphChar } from "@moshion/engine";
 import { pinHAt, pinMap, pinMatrix } from "@moshion/engine";
 import { morphLayout } from "./textmorph";
@@ -796,6 +796,10 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
   if (it.kind === "line" && it.line) { drawLine(ctx, it, t, s.draw); return; }
   if (it.kind === "bento" && it.bento) {
     const spec = bentoAt(it, t - it.start);
+    const directions = {
+      horizontal: it.anim?.in?.drawHorizontal ?? "leftToRight",
+      vertical: it.anim?.in?.drawVertical ?? "topToBottom",
+    };
     const regions = bentoRegionLayouts(spec, it.w, it.h, t - it.start);
     ctx.save(); ctx.translate(-it.w / 2, -it.h / 2);
     const lineOpacity = Math.max(0, Math.min(1, spec.lineOpacity ?? 1));
@@ -833,16 +837,25 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
         ctx.fill(new Path2D(stroke.d)); ctx.restore();
       }
     }
-    if (drawing) {
-      ctx.save(); ctx.globalAlpha *= lineOpacity; ctx.strokeStyle = spec.lineColor; ctx.lineWidth = spec.lineWidth; ctx.lineJoin = "round"; ctx.lineCap = "round";
-      for (const [index, points] of bentoStrokePaths(spec, it.w, it.h).entries()) {
-        const progress = Math.max(0, Math.min(1, s.draw! * (spec.dividers.length + 1) - index));
-        const visible = subLine(points, 0, progress);
-        if (visible.length < 2) continue;
-        ctx.beginPath(); visible.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-        ctx.stroke();
+    if (spec.style === "technical" && drawing) {
+      for (const stroke of bentoPencilStrokes(spec, it.w, it.h, s.draw, directions)) {
+        ctx.save(); ctx.globalAlpha *= lineOpacity;
+        ctx.fillStyle = spec.lineColor;
+        ctx.fill(new Path2D(stroke.d)); ctx.restore();
       }
-      ctx.restore();
+    }
+    if (drawing) {
+      if (spec.style !== "technical") {
+        ctx.save(); ctx.globalAlpha *= lineOpacity; ctx.strokeStyle = spec.lineColor; ctx.lineWidth = spec.lineWidth; ctx.lineJoin = "round"; ctx.lineCap = "butt";
+        for (const [index, points] of bentoStrokePaths(spec, it.w, it.h, directions).entries()) {
+          const progress = bentoLineProgress(s.draw!, index, spec.dividers.length + 1);
+          const visible = subLine(points, 0, progress);
+          if (visible.length < 2) continue;
+          ctx.beginPath(); visible.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     } else if (spec.style !== "technical") {
       ctx.save(); ctx.globalAlpha *= lineOpacity; ctx.strokeStyle = spec.lineColor; ctx.lineWidth = spec.lineWidth; ctx.lineJoin = "round"; ctx.lineCap = "round";
       ctx.setLineDash([]);

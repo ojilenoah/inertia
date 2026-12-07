@@ -548,7 +548,10 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, flash
   }
   if (item.kind === "chart") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ChartView item={item} local={local} /></div>;
   if (item.kind === "particles") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ParticlesView item={item} local={local} /></div>;
-  if (item.kind === "bento") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><BentoView item={item} local={local} draw={s.draw} /></div>;
+  if (item.kind === "bento") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><BentoView item={item} local={local} draw={s.draw} directions={{
+    horizontal: item.anim?.in?.drawHorizontal ?? "leftToRight",
+    vertical: item.anim?.in?.drawVertical ?? "topToBottom",
+  }} /></div>;
   if (item.kind === "camera") return <div className="obj camframe" data-id={item.id} style={{ ...style, borderRadius: 0 }}><span>Camera</span></div>;
   if (item.kind === "line" && item.line) {
     return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><LineSvg item={item} draw={s.draw} /></div>;
@@ -1711,7 +1714,8 @@ export function Viewer() {
             {sel && PINNABLE(sel) && selState?.visible && ui.multi.length < 2 && (ui.pinning === sel.id || isPinned(sel)) && (
               <PinEditor item={sel} s={selState} k={k} edit={ui.pinning === sel.id} />
             )}
-            {sel && sel.kind !== "motion" && !(sel.kind === "line" && (sel.line?.pts.length ?? 0) < 2) && selState?.visible && ui.cropping !== sel.id && (
+            {sel && sel.kind !== "motion" && !(sel.kind === "line" && (sel.line?.pts.length ?? 0) < 2) &&
+              !(sel.kind === "bento" && (ui.pinning === sel.id || isPinned(sel))) && selState?.visible && ui.cropping !== sel.id && (
               <div
                 className={"selbox" + (ui.pinning === sel.id ? " pinning" : "")}
                 style={{

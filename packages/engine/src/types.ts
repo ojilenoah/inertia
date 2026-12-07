@@ -232,6 +232,8 @@ export interface AnimStep {
   stagger?: number;
   flashColor?: string;
   flashSpeed?: number;
+  drawHorizontal?: "leftToRight" | "rightToLeft";
+  drawVertical?: "topToBottom" | "bottomToTop";
 }
 export interface ItemAnim {
   in?: AnimStep;
