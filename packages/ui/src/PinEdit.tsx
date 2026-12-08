@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { Item, ItemState } from "@moshion/engine";
-import { pinAt, pinQuad, setPinCorner, clearPin } from "@moshion/engine";
+import { pinAt, pinQuad, setPinCorner, clearPin, ITEM_PERSPECTIVE } from "@moshion/engine";
 import { useStore } from "./store";
 
 type P2 = [number, number];
@@ -61,7 +61,7 @@ export function PinEditor({ item, s, k, edit }: { item: Item; s: ItemState; k: n
 
   return (
     <div className="pinframe" style={{ left: s.x - item.w / 2, top: s.y - item.h / 2, width: item.w, height: item.h,
-      transform: `perspective(1400px) translateZ(${s.z}px) rotateX(${s.rx}deg) rotateY(${s.ry}deg) rotateZ(${s.rz}deg) scale(${s.scale})` }}>
+      transform: `perspective(${ITEM_PERSPECTIVE}px) translateZ(${s.z}px) rotateX(${s.rx}deg) rotateY(${s.ry}deg) rotateZ(${s.rz}deg) scale(${s.scale})` }}>
       <svg width={item.w} height={item.h} style={{ overflow: "visible" }}>
         <path d={d} className={"pinquad" + (edit ? " on" : "")} strokeWidth={1.5 * u} />
         {edit && quad.map(([x, y], i) => (

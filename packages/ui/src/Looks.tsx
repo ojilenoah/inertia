@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import type { Background, Project, SceneEffect } from "@moshion/engine";
-import { activeBackground, backgroundCSS, bgVideoTime } from "@moshion/engine";
+import type { Background, Item, ItemSceneLook, Project, SceneEffect } from "@moshion/engine";
+import { activeBackground, backgroundCSS, bgVideoTime, fxOpt, hexA } from "@moshion/engine";
 import { useMediaURL } from "./media";
 import { ExactFrame, useVideoSource } from "./videoview";
 import { useStore } from "./store";
@@ -73,6 +73,93 @@ export function looksTransform(project: Project, t: number): { filter?: string; 
   }
   if (L.camcorder) f.push(`saturate(${1 - 0.15 * L.camcorder.amount}) contrast(1.05)`);
   return { filter: f.length ? f.join(" ") : undefined, transform: tr };
+}
+
+/** CSS filters for canvas-style looks applied to one image or video, in item-local time. */
+export function mediaLooksFilter(looks: ItemSceneLook[] | undefined, local: number): string | undefined {
+  const f: string[] = [];
+  for (const look of looks ?? []) {
+    const a = Math.max(0, Math.min(1, look.amount));
+    if (!a) continue;
+    if (look.kind === "film") {
+      const flick = (rnd(Math.floor(local * 24)) - 0.5) * 0.08 * a;
+      f.push(`sepia(${0.45 * a}) contrast(${1 + 0.12 * a}) brightness(${1 + flick})`);
+    } else if (look.kind === "chroma") {
+      const o = Math.max(1, a * 10);
+      f.push(`drop-shadow(${o}px 0 0 rgba(255,0,60,.55)) drop-shadow(${-o}px 0 0 rgba(0,200,255,.55))`);
+    } else if (look.kind === "glitch") {
+      const fr = Math.floor(local * 15);
+      if (rnd(fr) < 0.35 + 0.4 * a) f.push(`hue-rotate(${(rnd(fr + 11) - 0.5) * 90 * a}deg)`);
+    } else if (look.kind === "camcorder") {
+      f.push(`saturate(${1 - 0.15 * a}) contrast(1.05)`);
+    } else if (look.kind === "lensBlur") {
+      f.push(`blur(${fxOpt<number>(look, "blur") * a}px)`);
+    }
+  }
+  return f.length ? f.join(" ") : undefined;
+}
+
+/** Canvas look overlays clipped to an image/video face. */
+export function MediaLookOverlays({ item, local }: { item: Item; local: number }) {
+  const looks = item.mediaLooks ?? [];
+  return <>{looks.map((look) => {
+    const a = Math.max(0, Math.min(1, look.amount));
+    if (!a || look.kind === "lensBlur" || look.kind === "chroma") return null;
+    if (look.kind === "grain") {
+      const speed = fxOpt<number>(look, "speed");
+      return <div key={look.id} className="fx grain" style={{ opacity: a, backgroundSize: `${870 * fxOpt<number>(look, "size")}px`, animation: speed > 0 ? `mo-grain ${6 / speed}s steps(1) infinite` : "none" }} />;
+    }
+    if (look.kind === "vhs") {
+      const spacing = fxOpt<number>(look, "spacing"), thickness = Math.min(fxOpt<number>(look, "thickness"), spacing);
+      const color = hexA(fxOpt<string>(look, "color"), fxOpt<number>(look, "darkness"));
+      return <div key={look.id} className="fx" style={{
+        opacity: Math.min(1, a * 1.5),
+        backgroundImage: `repeating-linear-gradient(${fxOpt<number>(look, "angle")}deg, ${color} 0 ${thickness}px, transparent ${thickness}px ${spacing}px)`,
+        backgroundPosition: `0 ${(local * fxOpt<number>(look, "scroll")) % spacing}px`,
+      }} />;
+    }
+    if (look.kind === "vignette") {
+      return <div key={look.id} className="fx" style={{
+        opacity: Math.min(1, a * 1.5),
+        backgroundImage: `radial-gradient(ellipse at center, transparent ${fxOpt<number>(look, "size")}%, ${hexA(fxOpt<string>(look, "color"), fxOpt<number>(look, "darkness"))} 100%)`,
+      }} />;
+    }
+    if (look.kind === "camcorder") {
+      const u = Math.min(item.w, item.h), pad = "5%", len = "10%", line = `${Math.max(1, u * 0.005)}px solid #fff`;
+      const corner = (key: string, left?: string, right?: string, top?: string, bottom?: string) =>
+        <i key={key} style={{ position: "absolute", left, right, top, bottom, width: len, height: len, borderLeft: left ? line : undefined, borderRight: right ? line : undefined, borderTop: top ? line : undefined, borderBottom: bottom ? line : undefined }} />;
+      const fs = `${Math.max(8, u * 0.035)}px`;
+      return <div key={look.id} className="lookov" style={{ opacity: Math.min(1, a * 1.4), color: "#fff", font: `600 ${fs} var(--mono)`, textShadow: "0 0 6px rgba(0,0,0,.6)" }}>
+        {corner("tl", pad, undefined, pad, undefined)}{corner("tr", undefined, pad, pad, undefined)}
+        {corner("bl", pad, undefined, undefined, pad)}{corner("br", undefined, pad, undefined, pad)}
+        <span style={{ position: "absolute", left: pad, top: pad, display: "flex", alignItems: "center", gap: 5 }}>
+          <i style={{ width: "0.55em", height: "0.55em", borderRadius: "50%", background: Math.floor(local * 2) % 2 ? "#ff7777" : "#ff2d2d" }} />REC
+        </span>
+        <span style={{ position: "absolute", right: pad, bottom: pad }}>{`00:${String(Math.floor(local / 60)).padStart(2, "0")}:${String(Math.floor(local) % 60).padStart(2, "0")}`}</span>
+      </div>;
+    }
+    if (look.kind === "glitch") {
+      const fr = Math.floor(local * 15);
+      if (rnd(fr + 5) >= 0.3 + 0.5 * a) return null;
+      const bars = Array.from({ length: 2 + Math.floor(rnd(fr + 9) * 4 * a) }, (_, i) =>
+        <i key={i} style={{
+          position: "absolute", left: 0, right: 0, top: `${rnd(fr * 3 + i) * 100}%`, height: `${1 + rnd(fr * 5 + i) * 6 * a}%`,
+          background: ["rgba(255,0,80,.55)", "rgba(0,220,255,.55)", "rgba(255,255,255,.5)"][i % 3], mixBlendMode: "difference",
+          transform: `translateX(${(rnd(fr + i * 13) - 0.5) * 30}%)`,
+        }} />);
+      return <div key={look.id} className="lookov">{bars}</div>;
+    }
+    if (look.kind === "film") {
+      const fr = Math.floor(local * 24), u = Math.min(item.w, item.h) / 1080;
+      const specks = Array.from({ length: Math.round(6 * a) + 2 }, (_, i) =>
+        <i key={i} style={{ position: "absolute", left: `${rnd(fr * 7 + i) * 100}%`, top: `${rnd(fr * 11 + i) * 100}%`, width: (1 + rnd(fr + i) * 3) * u, height: (1 + rnd(fr * 2 + i) * 3) * u, borderRadius: "50%", background: "rgba(20,15,10,.6)" }} />);
+      return <div key={look.id} className="lookov" style={{ background: `radial-gradient(ellipse at center, transparent 55%, rgba(40,25,10,${0.45 * a}) 100%)` }}>
+        {specks}
+        {rnd(fr + 1) < 0.4 * a && <i style={{ position: "absolute", top: 0, bottom: 0, left: `${rnd(fr + 4) * 100}%`, width: 2, background: "rgba(255,255,255,.35)" }} />}
+      </div>;
+    }
+    return null;
+  })}</>;
 }
 
 /** Overlays drawn on top of the canvas in project pixels: camcorder HUD, glitch bars, film dust. */
