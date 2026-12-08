@@ -144,6 +144,8 @@ export interface Item {
   blend?: BlendMode;
   /** Per-item look effects. */
   look?: Look;
+  /** Canvas-style looks applied only to an image or video item. */
+  mediaLooks?: ItemSceneLook[];
   /** Which lane of its track the item sits in (0 = top). */
   lane?: number;
   /** Only show this item inside another item's shape (or outside it, inverted). */
@@ -217,7 +219,7 @@ export interface Item {
   anim?: ItemAnim;
 }
 
-export type InOutKind = "fade" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "wipeRight" | "wipeLeft" | "wipeUp" | "wipeDown" | "scale" | "pop" | "blur" | "rotate" | "flip" | "zoom" | "typewriter" | "draw" | "neon" | "whiteFlash" | "glowFlash";
+export type InOutKind = "fade" | "slideUp" | "slideDown" | "slideLeft" | "slideRight" | "wipeRight" | "wipeLeft" | "wipeUp" | "wipeDown" | "scale" | "pop" | "blur" | "rotate" | "flip" | "zoom" | "typewriter" | "draw" | "neon" | "whiteFlash";
 export type LoopKind = "float" | "pulse" | "spin" | "sway" | "wiggle" | "breathe" | "drift" | "kenburns";
 /**
  * An In or Out. `at`: for In, seconds after the item starts before it begins; for Out, seconds
@@ -228,10 +230,12 @@ export interface AnimStep {
   kind: InOutKind | import("./textanim").TextAnimKind;
   dur: number;
   at?: number;
+  ease?: Ease;
   unit?: import("./textanim").TextUnit;
   stagger?: number;
   flashColor?: string;
   flashSpeed?: number;
+  flashGlow?: number;
   drawHorizontal?: "leftToRight" | "rightToLeft";
   drawVertical?: "topToBottom" | "bottomToTop";
 }
@@ -245,7 +249,7 @@ export const IN_OUT_LABEL: Record<InOutKind, string> = {
   fade: "Fade", slideUp: "Slide up", slideDown: "Slide down", slideLeft: "Slide left", slideRight: "Slide right",
   wipeRight: "Wipe right", wipeLeft: "Wipe left", wipeUp: "Wipe up", wipeDown: "Wipe down",
   scale: "Scale", pop: "Pop", blur: "Blur", rotate: "Rotate", flip: "Flip 3D", zoom: "Zoom", typewriter: "Typewriter", draw: "Draw by stroke",
-  neon: "Neon", whiteFlash: "White flash", glowFlash: "Glow flash",
+  neon: "Neon", whiteFlash: "White flash",
 };
 export const LOOP_LABEL: Record<LoopKind, string> = {
   float: "Float", pulse: "Pulse", spin: "Spin", sway: "Sway", wiggle: "Wiggle", breathe: "Breathe", drift: "Drift", kenburns: "Ken Burns",
@@ -349,6 +353,14 @@ export interface SceneEffect {
   opts?: Record<string, number | string>;
 }
 
+/** A canvas-style look scoped to one image or video item. */
+export interface ItemSceneLook {
+  id: string;
+  kind: SceneEffectKind;
+  amount: number;
+  opts?: Record<string, number | string>;
+}
+
 export interface FxOpt { key: string; label: string; min?: number; max?: number; step?: number; def: number | string; unit?: string; color?: boolean }
 /** The settings each screen look offers. */
 export const FX_OPTS: Partial<Record<SceneEffectKind, FxOpt[]>> = {
@@ -419,13 +431,13 @@ export type ItemState = Record<Prop, number> & {
   visible: boolean;
   /** Extra blur in px from an animation preset. */
   blur?: number;
-  /** White overlay on the item's visible alpha, 0..1. */
+  /** Hides the item while the white flash animation is active. */
+  whiteFlashActive?: boolean;
+  /** Share of the item's visible alpha occupied by the white flash, 0..1. */
   whiteFlash?: number;
   whiteFlashColor?: string;
-  /** Outward halo generated from the item's visible alpha, 0..1. */
-  glowFlash?: number;
-  glowFlashColor?: string;
-  glowFlashRadius?: number;
+  /** Glow intensity for the white flash, 0..1. */
+  whiteFlashGlow?: number;
   /** Share of text characters shown (typewriter), 0..1. */
   reveal?: number;
   /** Share of a line revealed by its Draw by stroke In animation, 0..1. */

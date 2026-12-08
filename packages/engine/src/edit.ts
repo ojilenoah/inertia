@@ -386,7 +386,15 @@ export function dropEmptyTracks(project: Project): boolean {
 export function normalizeProject(project: Project) {
   // liquid glass items were taken out of the app: older projects lose theirs
   project.items = project.items.filter((it) => (it.kind as string) !== "glass");
-  for (const it of project.items) migrateTextAnim(it);
+  for (const it of project.items) {
+    migrateTextAnim(it);
+    for (const step of [it.anim?.in, it.anim?.out]) {
+      if (step && (step.kind as string) === "glowFlash") {
+        step.kind = "whiteFlash";
+        step.flashGlow ??= 1;
+      }
+    }
+  }
   dropEmptyTracks(project);
   unifyTracks(project);
   if (hasLanes(project)) flattenLanes(project);

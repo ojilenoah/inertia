@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import type { Background, BentoRegion, BentoSpec, InOutKind, Item, ItemAnim, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
+import type { Background, BentoRegion, BentoSpec, Bezier, Ease, EaseName, InOutKind, Item, ItemAnim, ItemSceneLook, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
 import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
 import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, setColor, setNum, setRangeColor, setRangeFont } from "@moshion/engine";
@@ -11,7 +11,7 @@ import type { LineSpec, ShapeSpec } from "@moshion/engine";
 import { ShapeIcon } from "./Shapes";
 import { ScreenColorPickerButton } from "./screenColorPicker";
 import { savePreset } from "./presets";
-import { FX_OPTS, fxOpt, lookAt, setLook, setText, textAt, keyLookAndText } from "@moshion/engine";
+import { EASE_PRESETS, FX_OPTS, easeFn, fxOpt, lookAt, setLook, setText, textAt, keyLookAndText, toBezier } from "@moshion/engine";
 import { TEXT_MORPHS, clearPin, isPinned, morphChars, parentState, pinAt, setPinCorner } from "@moshion/engine";
 import type { TextMorphKind } from "@moshion/engine";
 import { PINNABLE } from "./Viewer";
@@ -279,6 +279,52 @@ export function TrackBar() {
       )}
     </motion.div>
   );
+}
+
+/** Canvas-style looks, scoped to one image or video item. */
+function ItemSceneLooksSection({ item }: { item: Item }) {
+  const { edit } = st();
+  const list = item.mediaLooks ?? [];
+  const setLooks = (fn: (looks: ItemSceneLook[]) => void, commit = true) => edit((d) => {
+    const it = d.items.find((q) => q.id === item.id);
+    if (!it) return;
+    const looks = JSON.parse(JSON.stringify(it.mediaLooks ?? [])) as ItemSceneLook[];
+    fn(looks);
+    if (looks.length) it.mediaLooks = looks;
+    else delete it.mediaLooks;
+  }, commit);
+  return <>
+    <div className="psub" style={{ marginTop: 0 }}>Looks on this media</div>
+    <div className="fxgrid">
+      {(Object.keys(SCENE_EFFECTS) as SceneEffectKind[]).map((kind) => {
+        const on = list.some((f) => f.kind === kind);
+        return <button key={kind} className={on ? "on" : ""} title={`Apply ${SCENE_EFFECTS[kind]} only to this media`}
+          onClick={() => setLooks((looks) => {
+            const i = looks.findIndex((f) => f.kind === kind);
+            if (i >= 0) looks.splice(i, 1);
+            else looks.push({ id: uid("look"), kind, amount: kind === "grain" ? 0.22 : 0.6 });
+          })}>{SCENE_EFFECTS[kind]}</button>;
+      })}
+    </div>
+    {list.map((look) => {
+      const opts = FX_OPTS[look.kind] ?? [];
+      const update = (fn: (f: ItemSceneLook) => void, commit = false) => setLooks((looks) => {
+        const f = looks.find((q) => q.id === look.id);
+        if (f) fn(f);
+      }, commit);
+      return <div key={look.id} className="fxcard">
+        <div className="fxhead"><b>{SCENE_EFFECTS[look.kind]}</b><span className="sp" />
+          <button title="Remove this look" onClick={() => setLooks((looks) => { const i = looks.findIndex((q) => q.id === look.id); if (i >= 0) looks.splice(i, 1); })}>×</button>
+        </div>
+        <Row label="Amount"><Slider value={look.amount} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => update((f) => { f.amount = v; }, false)} /></Row>
+        {opts.map((o) => <Row key={o.key} label={o.label}>
+          {o.color
+            ? <Color value={fxOpt<string>(look, o.key)} onChange={(c) => c && update((f) => { f.opts = { ...f.opts, [o.key]: c }; })} />
+            : <Slider value={fxOpt<number>(look, o.key)} min={o.min ?? 0} max={o.max ?? 1} step={o.step} fmt={(v) => o.unit === "×" ? `${v.toFixed(2)}×` : o.unit ? `${Math.round(v * 100) / 100}${o.unit}` : `${Math.round(v * 100)}%`} onChange={(v) => update((f) => { f.opts = { ...f.opts, [o.key]: v }; }, false)} />}
+        </Row>)}
+      </div>;
+    })}
+  </>;
 }
 
 /** Item effects: tap to add, then tune each one; they stack top to bottom. */
@@ -747,6 +793,54 @@ const GLYPH: Record<string, string> = {
   scramble: "M4 8h4M10 8h2M14 8h6M4 16h6M12 16h2M16 16h4", tracking: "M4 12h4M16 12h4M8 9l-3 3 3 3M16 9l3 3-3 3",
   bounce: "M4 18h16M7 14c1-8 4-8 5 0M13 14c1-5 3-5 4 0", flicker: "M12 3l-4 9h5l-2 9 7-12h-5l2-6z", whiteFlash: "M12 2v5M12 17v5M4.93 4.93l3.54 3.54m7.06 7.06 3.54 3.54M2 12h5m10 0h5M4.93 19.07l3.54-3.54m7.06-7.06 3.54-3.54", glowFlash: "M12 2v4M12 18v4M2 12h4M18 12h4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8z", rainbow: "M3 17a9 9 0 0 1 18 0M6 17a6 6 0 0 1 12 0M9 17a3 3 0 0 1 6 0", wiggle: "M3 12l3-4 3 8 3-8 3 8 3-8 3 4", breathe: "M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10zM12 3a9 9 0 1 0 0 18", drift: "M4 16c4-8 8 4 16-6", kenburns: "M4 6h12v9H4zM8 9h12v9H8z",
 };
+function AnimCurve({ value, linearDefault, onChange }: { value?: Ease; linearDefault?: boolean; onChange: (ease?: Ease, commit?: boolean) => void }) {
+  const selected = typeof value === "string" ? value : Array.isArray(value) ? "custom" : "default";
+  const fn = value ? easeFn(value) : linearDefault ? easeFn("linear") : (p: number) => 1 - Math.pow(1 - p, 3);
+  const path = Array.from({ length: 25 }, (_, i) => {
+    const p = i / 24, x = 3 + p * 36, y = 21 - fn(p) * 18;
+    return `${i ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`;
+  }).join(" ");
+  const base = (Array.isArray(value) ? value : value ? toBezier(value) : linearDefault ? EASE_PRESETS.linear : EASE_PRESETS.easeOut) ?? EASE_PRESETS.ease;
+  const start = (handle: 0 | 1, e: React.PointerEvent<SVGCircleElement>) => {
+    e.preventDefault(); e.stopPropagation(); st().checkpoint();
+    const svg = e.currentTarget.ownerSVGElement;
+    if (!svg) return;
+    let curve = [...base] as Bezier;
+    const move = (ev: PointerEvent) => {
+      const rect = svg.getBoundingClientRect();
+      const x = Math.min(1, Math.max(0, ((ev.clientX - rect.left) / rect.width * 42 - 3) / 36));
+      const y = Math.min(1.5, Math.max(-0.5, (21 - (ev.clientY - rect.top) / rect.height * 24) / 18));
+      curve = [...curve] as Bezier;
+      curve[handle * 2] = x; curve[handle * 2 + 1] = y;
+      onChange(curve, false);
+    };
+    const end = () => {
+      removeEventListener("pointermove", move); removeEventListener("pointerup", end); removeEventListener("pointercancel", end);
+      onChange(curve, true);
+    };
+    addEventListener("pointermove", move); addEventListener("pointerup", end); addEventListener("pointercancel", end);
+  };
+  const c1: [number, number] = [3 + base[0] * 36, 21 - base[1] * 18], c2: [number, number] = [3 + base[2] * 36, 21 - base[3] * 18];
+  const options: [string, string][] = [
+    ["default", linearDefault ? "Default · linear" : "Default · ease out"],
+    ["linear", "Linear"], ["ease", "Ease"], ["easeIn", "Ease in"], ["easeOut", "Ease out"],
+    ["expo", "Expo"], ["back", "Overshoot"], ["smooth", "Smooth"], ["wiggle", "Wiggle"],
+  ];
+  return <div className="animcurve">
+    <select className="psel" value={selected} onChange={(e) => onChange(e.target.value === "default" || e.target.value === "custom" ? undefined : e.target.value as EaseName)}>
+      {selected === "custom" && <option value="custom">Custom curve</option>}
+      {options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+    <svg viewBox="0 0 42 24" aria-label="Easing curve; drag the round handles to customize">
+      <path d="M3 21H39M3 21V3" className="animcurve-axis" /><path d={path} className="animcurve-line" />
+      <line x1="3" y1="21" x2={c1[0]} y2={c1[1]} className="animcurve-handle" />
+      <line x1="39" y1="3" x2={c2[0]} y2={c2[1]} className="animcurve-handle" />
+      <circle cx={c1[0]} cy={c1[1]} r="2" className="animcurve-point" onPointerDown={(e) => start(0, e)} />
+      <circle cx={c2[0]} cy={c2[1]} r="2" className="animcurve-point" onPointerDown={(e) => start(1, e)} />
+    </svg>
+  </div>;
+}
+
 function AnimGlyph({ k, out }: { k: string; out?: boolean }) {
   return <svg className="aglyph" viewBox="0 0 24 24" width={20} height={20} aria-hidden="true" style={out ? { transform: "scaleX(-1)" } : undefined}><path d={GLYPH[k] ?? GLYPH.none} /></svg>;
 }
@@ -1109,8 +1203,8 @@ export function EditPanel() {
           setA((a) => {
             const prev = a[slot];
             a[slot] = {
-              kind: kind as InOutKind, dur: prev?.dur ?? Math.min(text ? 1 : 0.6, life / 2), at: prev?.at,
-              ...((kind === "whiteFlash" || kind === "glowFlash") && prev && (prev.kind === "whiteFlash" || prev.kind === "glowFlash") ? { flashColor: prev.flashColor, flashSpeed: prev.flashSpeed } : {}),
+              kind: kind as InOutKind, dur: prev?.dur ?? Math.min(text ? 1 : 0.6, life / 2), at: prev?.at, ease: prev?.ease,
+              ...(kind === "whiteFlash" && prev?.kind === "whiteFlash" ? { flashColor: prev.flashColor, flashSpeed: prev.flashSpeed, flashGlow: prev.flashGlow } : {}),
               ...(kind === "draw" && item.kind === "bento" ? {
                 drawHorizontal: prev?.drawHorizontal ?? "leftToRight",
                 drawVertical: prev?.drawVertical ?? "topToBottom",
@@ -1143,13 +1237,15 @@ export function EditPanel() {
                 </div>
               </>}
               {cur && <>
+                {cur.kind !== "whiteFlash" && <Row label="Easing graph"><AnimCurve value={cur.ease} linearDefault={cur.kind === "draw"} onChange={(ease, commit) => setA((a) => { if (ease) a[slot]!.ease = ease; else delete a[slot]!.ease; }, commit)} /></Row>}
                 {cur.unit && <>
                   <Row label="Animate by"><Seg value={cur.unit} options={[["letter", "Letters"], ["word", "Words"], ["line", "Lines"]]} onChange={(v) => setA((a) => { a[slot]!.unit = v as TextUnit; })} /></Row>
                   <Row label="Stagger"><Slider value={cur.stagger ?? 0.6} min={0} max={0.95} step={0.05} fmt={(v) => (v < 0.05 ? "together" : `${Math.round(v * 100)}%`)} onChange={(v) => setA((a) => { a[slot]!.stagger = v; }, false)} /></Row>
                 </>}
-                {(cur.kind === "whiteFlash" || cur.kind === "glowFlash") && !cur.unit && <>
+                {cur.kind === "whiteFlash" && !cur.unit && <>
                   <Row label="Flash color"><Color value={cur.flashColor ?? "#ffffff"} onChange={(color) => setA((a) => { a[slot]!.flashColor = color ?? "#ffffff"; })} /></Row>
-                  <Row label="Flickers / sec"><Slider value={cur.flashSpeed ?? 6} min={1} max={20} step={1} fmt={(v) => `${Math.round(v)}`} onChange={(v) => setA((a) => { a[slot]!.flashSpeed = v; }, false)} /></Row>
+                  <Row label="Flickers / sec"><Slider value={cur.flashSpeed ?? 4} min={1} max={20} step={1} fmt={(v) => `${Math.round(v)}`} onChange={(v) => setA((a) => { a[slot]!.flashSpeed = v; }, false)} /></Row>
+                  <Row label="Glow intensity"><Slider value={cur.flashGlow ?? 0} min={0} max={1} step={0.05} fmt={(v) => v < 0.01 ? "Off" : `${Math.round(v * 100)}%`} onChange={(v) => setA((a) => { a[slot]!.flashGlow = v; }, false)} /></Row>
                 </>}
                 {item.kind === "bento" && slot === "in" && cur.kind === "draw" && !cur.unit && <>
                   <Row label="Horizontal lines"><Seg value={cur.drawHorizontal ?? "leftToRight"} options={[["leftToRight", "Left to right"], ["rightToLeft", "Right to left"]]} onChange={(v) => setA((a) => { a[slot]!.drawHorizontal = v === "rightToLeft" ? "rightToLeft" : "leftToRight"; })} /></Row>
@@ -1463,9 +1559,9 @@ export function EditPanel() {
             <Row label="Colour"><Color value={colorAt(item, "fill", t - item.start)} onChange={(c) => setF((it) => { const v = c ?? "#888888"; if (/^#[0-9a-f]{6}$/i.test(v) && /^#[0-9a-f]{6}$/i.test(it.fill)) setColor(it, "fill", st().t, v); else { it.fill = v; delete it.colorKeys?.fill; } }, false)} /></Row>
             {!item.fill.startsWith("url(") && <GradientFill item={item} />}
             {CONTAINER_KINDS.includes(item.kind) && <PlaceInside item={item} />}
-            {item.fill.startsWith("url(") && <>
+            {(item.kind === "video" || item.fill.startsWith("url(")) && <>
               <Row label="Fit"><Seg value={item.fit ?? "cover"} options={[["cover", "Fill"], ["contain", "Fit"]]} onChange={(v) => setF((it) => { it.fit = v; })} /></Row>
-              <div className="psub">Image inside the shape</div>
+              <div className="psub">{item.kind === "video" ? "Video inside the frame" : "Image inside the shape"}</div>
               <Row label="Zoom"><Slider value={item.imgZoom ?? 1} min={0.2} max={6} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setF((it) => { it.imgZoom = v; }, false)} /></Row>
               <Row label="Left/right"><Slider value={item.imgX ?? 0} min={-100} max={100} step={0.5} fmt={(v) => `${Math.round(v)}%`} onChange={(v) => setF((it) => { it.imgX = v; }, false)} /></Row>
               <Row label="Up/down"><Slider value={item.imgY ?? 0} min={-100} max={100} step={0.5} fmt={(v) => `${Math.round(v)}%`} onChange={(v) => setF((it) => { it.imgY = v; }, false)} /></Row>
@@ -1545,6 +1641,7 @@ export function EditPanel() {
                 <button key={k} role="tab" className={fxTab === k ? "on" : ""} title={tip} onClick={() => setFxTab(k)}>{l}</button>)}
             </div>
             {fxTab === "fx" && <>
+            {["image", "video"].includes(item.kind) && <ItemSceneLooksSection item={item} />}
             <LookOptions item={item} L={L} />
             {item.kind === "text" && <TextShadowOpts item={item} />}
             <ItemFxSection item={item} />

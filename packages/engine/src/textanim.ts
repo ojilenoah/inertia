@@ -1,4 +1,4 @@
-import type { Item } from "./types";
+import type { Ease, Item } from "./types";
 import { easeFn } from "./easing";
 
 /*
@@ -13,7 +13,7 @@ export type TextLoopKind = "wave" | "bounce" | "jitter" | "flicker" | "rainbow" 
   | "float" | "shake" | "breathe" | "spin" | "orbit" | "zigzag" | "rubber" | "glitch" | "pulse" | "drunk" | "typing" | "sparkle";
 export type TextUnit = "letter" | "word" | "line";
 
-export interface TextAnimStep { kind: TextAnimKind; dur: number; unit: TextUnit; stagger: number; at?: number }
+export interface TextAnimStep { kind: TextAnimKind; dur: number; unit: TextUnit; stagger: number; at?: number; ease?: Ease }
 export interface TextAnim {
   in?: TextAnimStep;
   out?: TextAnimStep;
@@ -88,51 +88,51 @@ function progress(step: TextAnimStep, local: number, t0: number, i: number, n: n
   return Math.min(1, Math.max(0, (local - t0 - i * each) / pd));
 }
 
-function applyStep(fx: PieceFx, kind: TextAnimKind, p: number, i: number, n: number, size: number, piece: string, local: number) {
-  const e = easeOut(p), off = 1 - e;
+function applyStep(fx: PieceFx, kind: TextAnimKind, p: number, i: number, n: number, size: number, piece: string, local: number, ease?: Ease) {
+  const q = ease ? easeFn(ease)(p) : p, e = ease ? q : easeOut(p), off = 1 - e;
   switch (kind) {
     case "fade": fx.o *= e; break;
     case "rise": fx.dy += off * size * 0.6; fx.o *= e; break;
     case "drop": fx.dy -= off * size * 0.8; fx.o *= e; break;
-    case "pop": fx.s *= Math.max(0, back(p)); fx.o *= Math.min(1, p * 3); break;
+    case "pop": fx.s *= Math.max(0, back(q)); fx.o *= Math.min(1, q * 3); break;
     case "blur": fx.blur += off * size * 0.18; fx.o *= e; break;
     case "spin": fx.r += off * -120; fx.dy += off * size * 0.3; fx.o *= e; break;
     case "slide": fx.dx += off * size * 1.2; fx.o *= e; break;
     case "flip": fx.ry += off * 90; fx.o *= Math.min(1, e * 1.4); break;
     case "zoom": fx.s *= 1 + off * 1.6; fx.blur += off * size * 0.08; fx.o *= e; break;
-    case "typewriter": fx.o *= p > 0 ? 1 : 0; break;
+    case "typewriter": fx.o *= q > 0 ? 1 : 0; break;
     case "tracking": fx.dx += (i - (n - 1) / 2) * off * size * 0.5; fx.o *= e; break;
-    case "elastic": { const el = p >= 1 ? 1 : 1 - Math.pow(2, -10 * p) * Math.cos(p * Math.PI * 4.5); fx.s *= Math.max(0, el); fx.o *= Math.min(1, p * 4); break; }
-    case "bouncein": { const b = bounceOut(p); fx.dy -= (1 - b) * size * 1.4; fx.o *= Math.min(1, p * 5); break; }
+    case "elastic": { const el = q >= 1 ? 1 : 1 - Math.pow(2, -10 * q) * Math.cos(q * Math.PI * 4.5); fx.s *= Math.max(0, el); fx.o *= Math.min(1, q * 4); break; }
+    case "bouncein": { const b = bounceOut(q); fx.dy -= (1 - b) * size * 1.4; fx.o *= Math.min(1, q * 5); break; }
     case "swirl": fx.r += off * -360; fx.s *= e; fx.o *= e; break;
     case "stretch": fx.sx *= 1 + off * 2.5; fx.sy *= 1 - off * 0.4; fx.o *= e; break;
-    case "squash": fx.sy *= Math.max(0, back(p)); fx.sx *= 1 + off * 0.5; fx.o *= Math.min(1, p * 3); break;
+    case "squash": fx.sy *= Math.max(0, back(q)); fx.sx *= 1 + off * 0.5; fx.o *= Math.min(1, q * 3); break;
     case "unfold": fx.rx += off * -90; fx.o *= Math.min(1, e * 1.4); break;
     case "skew": fx.sk += off * -35; fx.dx += off * size * 0.7; fx.o *= e; break;
     case "rain": fx.dy -= off * size * 3; fx.o *= e; break;
     case "random": fx.o *= e; fx.s *= 0.85 + 0.15 * e; break;
     case "shuffle": fx.dx += (rnd(i * 5 + 1) - 0.5) * size * 6 * off; fx.dy += (rnd(i * 5 + 2) - 0.5) * size * 4 * off; fx.r += (rnd(i * 5 + 3) - 0.5) * 220 * off; fx.o *= e; break;
-    case "neon": fx.o *= neonFlicker(local, p, i); break;
+    case "neon": fx.o *= neonFlicker(local, q, i); break;
     case "crash": {
-      const fall = Math.min(1, p / 0.7), land = Math.max(0, (p - 0.7) / 0.3);
+      const fall = Math.min(1, q / 0.7), land = Math.max(0, (q - 0.7) / 0.3);
       fx.dy -= (1 - fall * fall) * size * 1.6; fx.r += (1 - fall) * (rnd(i * 9) - 0.5) * 120;
       if (land > 0 && land < 1) { const k = Math.sin(land * Math.PI); fx.sy *= 1 - 0.3 * k; fx.sx *= 1 + 0.25 * k; }
-      fx.o *= Math.min(1, p * 5); break;
+      fx.o *= Math.min(1, q * 5); break;
     }
     case "spiral": { const a = off * Math.PI * 3 + i, rad = off * size * 2.2; fx.dx += Math.cos(a) * rad; fx.dy += Math.sin(a) * rad; fx.r += off * 180; fx.o *= e; break; }
     case "slot":
-      fx.dy += off * size * 0.9; fx.o *= Math.min(1, p * 3);
-      if (p < 1) fx.text = [...piece].map((c, k) => (/\s/.test(c) ? c : GLYPHS[Math.floor(rnd(Math.floor(local * 30) + i * 11 + k) * GLYPHS.length)])).join("");
+      fx.dy += off * size * 0.9; fx.o *= Math.min(1, q * 3);
+      if (q < 1) fx.text = [...piece].map((c, k) => (/\s/.test(c) ? c : GLYPHS[Math.floor(rnd(Math.floor(local * 30) + i * 11 + k) * GLYPHS.length)])).join("");
       break;
     case "focus": fx.blur += off * size * 0.3; fx.dx += (i - (n - 1) / 2) * off * size * 0.25; fx.o *= e; break;
     case "glitch":
-      if (p < 1) { const f = Math.floor(local * 24); fx.dx += (rnd(f + i * 3) - 0.5) * size * 0.7 * off; fx.dy += (rnd(f * 5 + i) - 0.5) * size * 0.2 * off; fx.o *= rnd(f * 3 + i) < 0.25 + 0.75 * p ? 1 : 0; if (rnd(f * 7 + i) < 0.3 * off) fx.color = rnd(f + i) < 0.5 ? "#ff2e88" : "#2ef0ff"; }
+      if (q < 1) { const f = Math.floor(local * 24); fx.dx += (rnd(f + i * 3) - 0.5) * size * 0.7 * off; fx.dy += (rnd(f * 5 + i) - 0.5) * size * 0.2 * off; fx.o *= rnd(f * 3 + i) < 0.25 + 0.75 * q ? 1 : 0; if (rnd(f * 7 + i) < 0.3 * off) fx.color = rnd(f + i) < 0.5 ? "#ff2e88" : "#2ef0ff"; }
       break;
     case "grow": fx.sy *= e; fx.dy += off * size * 0.35; fx.o *= Math.min(1, e * 2); break;
     case "whip": fx.dx += off * size * 3.2; fx.sk += off * -25; fx.blur += off * size * 0.06; fx.o *= e; break;
     case "scramble":
-      if (p <= 0) fx.o = 0;
-      else if (p < 1) fx.text = [...piece].map((c, k) => (/\s/.test(c) ? c : GLYPHS[Math.floor(rnd(Math.floor(local * 24) + i * 7 + k) * GLYPHS.length)])).join("");
+      if (q <= 0) fx.o = 0;
+      else if (q < 1) fx.text = [...piece].map((c, k) => (/\s/.test(c) ? c : GLYPHS[Math.floor(rnd(Math.floor(local * 24) + i * 7 + k) * GLYPHS.length)])).join("");
       break;
   }
 }
@@ -142,7 +142,7 @@ export function textAnimOf(item: Item): TextAnim | null {
   if (item.kind !== "text") return null;
   const a = item.anim, old = item.textAnim;
   const step = (s: NonNullable<Item["anim"]>["in"]): TextAnimStep | undefined =>
-    s?.unit ? { kind: s.kind as TextAnimKind, dur: s.dur, unit: s.unit, stagger: s.stagger ?? 0.6, at: s.at } : undefined;
+    s?.unit ? { kind: s.kind as TextAnimKind, dur: s.dur, unit: s.unit, stagger: s.stagger ?? 0.6, at: s.at, ease: s.ease } : undefined;
   const out: TextAnim = {
     in: step(a?.in) ?? old?.in,
     out: step(a?.out) ?? old?.out,
@@ -156,8 +156,8 @@ export function migrateTextAnim(item: Item) {
   const ta = item.textAnim;
   if (!ta) return;
   const a = (item.anim ??= {});
-  if (ta.in && !a.in) a.in = { kind: ta.in.kind, dur: ta.in.dur, unit: ta.in.unit, stagger: ta.in.stagger };
-  if (ta.out && !a.out) a.out = { kind: ta.out.kind, dur: ta.out.dur, unit: ta.out.unit, stagger: ta.out.stagger };
+  if (ta.in && !a.in) a.in = { kind: ta.in.kind, dur: ta.in.dur, unit: ta.in.unit, stagger: ta.in.stagger, ease: ta.in.ease };
+  if (ta.out && !a.out) a.out = { kind: ta.out.kind, dur: ta.out.dur, unit: ta.out.unit, stagger: ta.out.stagger, ease: ta.out.ease };
   if (ta.loop && !a.loop) a.loop = { kind: ta.loop.kind, speed: ta.loop.speed, amount: ta.loop.amount, unit: ta.loop.unit };
   delete item.textAnim;
 }
@@ -168,11 +168,11 @@ export function pieceFx(item: Item, local: number, i: number, n: number, piece: 
   if (!ta) return NONE;
   const size = item.fontSize ?? 100, life = item.end - item.start;
   const fx: PieceFx = { ...NONE };
-  if (ta.in) applyStep(fx, ta.in.kind, progress(ta.in, local, ta.in.at ?? 0, SHUFFLED.has(ta.in.kind) ? rankOf(i, n) : i, n), i, n, size, piece, local);
+  if (ta.in) applyStep(fx, ta.in.kind, progress(ta.in, local, ta.in.at ?? 0, SHUFFLED.has(ta.in.kind) ? rankOf(i, n) : i, n), i, n, size, piece, local, ta.in.ease);
   if (ta.out) {
     // leaving: same order, finishing exactly at the item's end
     const q = progress(ta.out, local, life - (ta.out.at ?? 0) - ta.out.dur, SHUFFLED.has(ta.out.kind) ? rankOf(i, n) : i, n);
-    applyStep(fx, ta.out.kind, 1 - q, i, n, size, piece, local);
+    applyStep(fx, ta.out.kind, 1 - q, i, n, size, piece, local, ta.out.ease);
   }
   if (ta.loop) {
     const { kind, speed: sp, amount: A } = ta.loop, ph = local * sp;
@@ -210,7 +210,7 @@ export function textUnit(item: Item): TextUnit {
 export function stepLabel(step: { kind: string; unit?: TextUnit }): string {
   const IN_OUT: Record<string, string> = {
     fade: "Fade", slideUp: "Slide up", slideDown: "Slide down", slideLeft: "Slide left", slideRight: "Slide right",
-    scale: "Scale", pop: "Pop", blur: "Blur", rotate: "Rotate", flip: "Flip 3D", zoom: "Zoom", typewriter: "Typewriter", whiteFlash: "White flash", glowFlash: "Glow flash",
+    scale: "Scale", pop: "Pop", blur: "Blur", rotate: "Rotate", flip: "Flip 3D", zoom: "Zoom", typewriter: "Typewriter", whiteFlash: "White flash",
   };
   if (step.unit) return `${TEXT_ANIM_LABEL[step.kind as TextAnimKind] ?? step.kind} · ${step.unit === "letter" ? "letters" : step.unit === "word" ? "words" : "lines"}`;
   return IN_OUT[step.kind] ?? step.kind;

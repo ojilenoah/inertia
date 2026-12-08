@@ -1,7 +1,7 @@
 import { followOffset } from "./motion";
 import { easeFn, smoothValue } from "./easing";
 import { neonFlicker } from "./textanim";
-import type { Item, ItemState, Keyframe, Project, Prop, Seconds, Track } from "./types";
+import type { Ease, Item, ItemState, Keyframe, Project, Prop, Seconds, Track } from "./types";
 import { PROPS } from "./types";
 
 export function sampleKeys(keys: Keyframe[] | undefined, t: Seconds, fallback: number): number {
@@ -84,6 +84,7 @@ export function groupPivot(project: Project, group: Track, t: Seconds): { x: num
 /* ---- 3D turns: an item faces the way rotateX(rx) rotateY(ry) rotateZ(rz) points it (as the editor and export draw it) ---- */
 type Rot = { rx: number; ry: number; rz: number };
 type M3 = number[][];
+export const ITEM_PERSPECTIVE = 1400;
 const R2D = Math.PI / 180;
 const mul = (a: M3, b: M3): M3 => a.map((row) => [0, 1, 2].map((j) => row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j]));
 function matOf({ rx, ry, rz }: Rot): M3 {
@@ -171,7 +172,10 @@ export function itemState(project: Project, item: Item, t: Seconds, skip?: Reado
     [dx, dz] = [dx * c + dz * s, -dx * s + dz * c];
     c = Math.cos(G.rx * rad); s = Math.sin(G.rx * rad);
     [dy, dz] = [dy * c - dz * s, dy * s + dz * c];
-    out.x = pv.x + dx + G.x; out.y = pv.y + dy + G.y; out.z = dz + G.z;
+    const groupZ = dz + G.z;
+    // Items render on separate layers, so project each center as if it shared the group's perspective plane.
+    const projection = ITEM_PERSPECTIVE / Math.max(1, ITEM_PERSPECTIVE - groupZ);
+    out.x = pv.x + G.x + dx * projection; out.y = pv.y + G.y + dy * projection; out.z = groupZ;
     // the group's turn wraps around the item's own (3D-tilted items turn the right way, not just spin in place)
     const R = composeRotation(G, out);
     out.rx = R.rx; out.ry = R.ry; out.rz = R.rz;
@@ -209,8 +213,8 @@ export function wipeArea(wipe: NonNullable<ItemState["wipe"]>): [number, number,
 }
 
 /** Apply an in/out preset at progress p (0 = fully off, 1 = in place). `dir` is +1 entering, -1 leaving. */
-function inOut(kind: string, p: number, dir: 1 | -1, s: ItemState, local: Seconds, neonSeed: number, flashColor?: string, flashSpeed = 6) {
-  const e = easeOut(p), off = 1 - e;
+function inOut(kind: string, p: number, dir: 1 | -1, s: ItemState, local: Seconds, neonSeed: number, flashColor?: string, flashSpeed = 4, flashGlow = 0, ease?: Ease) {
+  const q = ease ? easeFn(ease)(p) : p, e = ease ? q : easeOut(p), off = 1 - e;
   const flashPhase = ((local * flashSpeed) % 1 + 1) % 1;
   switch (kind) {
     case "fade": s.opacity *= e; break;
@@ -219,36 +223,24 @@ function inOut(kind: string, p: number, dir: 1 | -1, s: ItemState, local: Second
     case "slideLeft": s.x += dir * off * 320; s.opacity *= e; break;
     case "slideRight": s.x -= dir * off * 320; s.opacity *= e; break;
     case "scale": s.scale *= 0.6 + 0.4 * e; s.opacity *= e; break;
-    case "pop": s.scale *= Math.max(0, back(p)); break;
+    case "pop": s.scale *= Math.max(0, back(q)); break;
     case "blur": s.blur = (s.blur ?? 0) + off * 30; s.opacity *= e; break;
     case "rotate": s.rz += dir * off * -90; s.opacity *= e; break;
     case "flip": s.ry += dir * off * 90; s.opacity *= Math.min(1, e * 1.5); break;
     case "zoom": s.scale *= 1 + off * 0.5; s.blur = (s.blur ?? 0) + off * 12; s.opacity *= e; break;
-    case "neon": s.opacity *= e * neonFlicker(local, p, neonSeed); break;
+    case "neon": s.opacity *= e * neonFlicker(local, q, neonSeed); break;
     case "whiteFlash": {
-      if (flashPhase < 0.3) {
-        s.whiteFlash = 1;
-        s.whiteFlashColor = flashColor ?? "#ffffff";
-      }
+      s.whiteFlashActive = true;
+      s.whiteFlashColor = flashColor ?? "#ffffff";
+      s.whiteFlash = flashPhase < 0.5 ? 1 : 0;
+      s.whiteFlashGlow = s.whiteFlash ? Math.max(0, Math.min(1, flashGlow)) : 0;
       break;
     }
-    case "glowFlash": {
-      const pulseLength = 0.42;
-      if (flashPhase < pulseLength) {
-        const amount = 1 - flashPhase / pulseLength;
-        if (amount > (s.glowFlash ?? 0)) {
-          s.glowFlash = amount;
-          s.glowFlashColor = flashColor ?? "#ffffff";
-          s.glowFlashRadius = 4 + 28 * (flashPhase / pulseLength);
-        }
-      }
-      break;
-    }
-    case "wipeRight": s.wipe = { direction: "right", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
-    case "wipeLeft": s.wipe = { direction: "left", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
-    case "wipeUp": s.wipe = { direction: "up", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
-    case "wipeDown": s.wipe = { direction: "down", progress: dir === 1 ? p : 1 - p, out: dir === -1 }; break;
-    case "typewriter": s.reveal = Math.min(s.reveal ?? 1, p); break;
+    case "wipeRight": s.wipe = { direction: "right", progress: dir === 1 ? q : 1 - q, out: dir === -1 }; break;
+    case "wipeLeft": s.wipe = { direction: "left", progress: dir === 1 ? q : 1 - q, out: dir === -1 }; break;
+    case "wipeUp": s.wipe = { direction: "up", progress: dir === 1 ? q : 1 - q, out: dir === -1 }; break;
+    case "wipeDown": s.wipe = { direction: "down", progress: dir === 1 ? q : 1 - q, out: dir === -1 }; break;
+    case "typewriter": s.reveal = Math.min(s.reveal ?? 1, q); break;
   }
 }
 
@@ -260,14 +252,17 @@ function applyAnim(item: Item, local: Seconds, s: ItemState) {
   // whole-item In/Out (text-by-letter ones are applied per piece in textanim.ts)
   if (a.in && !a.in.unit && a.in.dur > 0) {
     const t0 = a.in.at ?? 0;
-    if (local < t0 + a.in.dur && (a.in.kind !== "draw") && (!["whiteFlash", "glowFlash"].includes(a.in.kind) || local >= t0)) inOut(a.in.kind, Math.min(1, Math.max(0, (local - t0) / a.in.dur)), 1, s, local, neonSeed, a.in.flashColor, a.in.flashSpeed);
+    if (local < t0 + a.in.dur && a.in.kind !== "draw" && (a.in.kind !== "whiteFlash" || local >= t0)) {
+      inOut(a.in.kind, Math.min(1, Math.max(0, (local - t0) / a.in.dur)), 1, s, local, neonSeed, a.in.flashColor, a.in.flashSpeed, a.in.flashGlow, a.in.ease);
+    }
   }
   if ((item.kind === "line" || item.kind === "bento") && a.in?.kind === "draw" && !a.in.unit && a.in.dur > 0) {
-    s.draw = Math.min(1, Math.max(0, (local - (a.in.at ?? 0)) / a.in.dur));
+    const p = Math.min(1, Math.max(0, (local - (a.in.at ?? 0)) / a.in.dur));
+    s.draw = a.in.ease ? easeFn(a.in.ease)(p) : p;
   }
   if (a.out && !a.out.unit && a.out.dur > 0) {
     const t1 = life - (a.out.at ?? 0);
-    if (local > t1 - a.out.dur) inOut(a.out.kind, Math.min(1, Math.max(0, (t1 - local) / a.out.dur)), -1, s, local, neonSeed, a.out.flashColor, a.out.flashSpeed);
+    if (local > t1 - a.out.dur) inOut(a.out.kind, Math.min(1, Math.max(0, (t1 - local) / a.out.dur)), -1, s, local, neonSeed, a.out.flashColor, a.out.flashSpeed, a.out.flashGlow, a.out.ease);
   }
   if (a.loop && !a.loop.unit) {
     const { kind, speed, amount: k } = a.loop, w = 2 * Math.PI * speed * local;

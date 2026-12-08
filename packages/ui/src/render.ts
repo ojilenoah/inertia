@@ -1,11 +1,11 @@
 import type { Item, ItemState, Project } from "@moshion/engine";
-import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, hexA, shapeD, subLine, taperedEnds } from "@moshion/engine";
+import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, hexA, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE } from "@moshion/engine";
 import type { MorphChar } from "@moshion/engine";
 import { pinHAt, pinMap, pinMatrix } from "@moshion/engine";
 import { morphLayout } from "./textmorph";
 import { reshapeOutline } from "./extras";
 import { activeBackground, backgroundCSS, bgVideoTime, itemState, pieceFx, splitPieces, textAnimOf, textUnit } from "@moshion/engine";
-import { activeLooks, looksTransform } from "./Looks";
+import { activeLooks, looksTransform, mediaLooksFilter } from "./Looks";
 import { mediaBlob } from "./media";
 import { loadBrandFonts } from "./fontfiles";
 import { Reader, videoSource, type VideoSource } from "./videoengine";
@@ -455,11 +455,13 @@ async function drawPathTextItem(ctx: Ctx, it: Item, s: ItemState, g: { glyphs: G
     l.drawImage(tmp, 0, 0, layer.width, layer.height);
   }
 
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.globalCompositeOperation = BLEND[it.blend ?? "normal"] ?? (it.blend as GlobalCompositeOperation);
-  ctx.drawImage(layer, 0, 0);
-  ctx.restore();
+  if (!s.whiteFlashActive) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = BLEND[it.blend ?? "normal"] ?? (it.blend as GlobalCompositeOperation);
+    ctx.drawImage(layer, 0, 0);
+    ctx.restore();
+  }
   if (s.whiteFlash) {
     const flash = rs.flash, fc = flash.getContext("2d")!;
     if (flash.width !== layer.width || flash.height !== layer.height) { flash.width = layer.width; flash.height = layer.height; }
@@ -477,11 +479,11 @@ async function drawPathTextItem(ctx: Ctx, it: Item, s: ItemState, g: { glyphs: G
     ctx.drawImage(flash, 0, 0);
     ctx.restore();
   }
-  if (s.glowFlash) {
-    const glow = makeGlow(layer, layer.width, layer.height, s.glowFlashColor ?? "#ffffff", (s.glowFlashRadius ?? 16) * devScale(ctx), rs);
+  if (s.whiteFlashGlow) {
+    const glow = makeGlow(layer, layer.width, layer.height, s.whiteFlashColor ?? "#ffffff", 16 * devScale(ctx), rs);
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalAlpha = Math.max(0, Math.min(1, s.glowFlash));
+    ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity * s.whiteFlashGlow));
     ctx.globalCompositeOperation = "source-over";
     ctx.drawImage(glow, 0, 0);
     ctx.restore();
@@ -894,12 +896,14 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
   clipShape(ctx, it);
   const vf = it.kind === "video" && it.src ? await videoAt(rs, it.src, it.id, (dur) => mediaTime(it, t - it.start, dur || undefined)) : null;
   if (it.kind === "video" && vf) {
-    ctx.fillStyle = "#000"; ctx.fillRect(-it.w / 2, -it.h / 2, it.w, it.h);
+    const keyed = resolveItemFx(it, t - it.start)?.some((f) => f.amount > 0 && (f.kind === "chroma" || f.kind === "lumakey"));
+    if (!keyed) { ctx.fillStyle = "#000"; ctx.fillRect(-it.w / 2, -it.h / 2, it.w, it.h); }
     drawImageFit(ctx, vf.img, vf.w || it.w, vf.h || it.h, it);
   } else {
     const u = urlOf(it.fill);
     if (u) {
-      ctx.fillStyle = "#d9d7d2"; ctx.fillRect(-it.w / 2, -it.h / 2, it.w, it.h);
+      const keyed = resolveItemFx(it, t - it.start)?.some((f) => f.amount > 0 && (f.kind === "chroma" || f.kind === "lumakey"));
+      if (!keyed) { ctx.fillStyle = "#d9d7d2"; ctx.fillRect(-it.w / 2, -it.h / 2, it.w, it.h); }
       const img = images.get(u);
       if (img) drawImageFit(ctx, img, img.naturalWidth, img.naturalHeight, it);
     } else if (it.fill !== "transparent") {
@@ -932,7 +936,7 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
 
 /**
  * Where a point of the item (u, v from its centre, in px) lands on the canvas: the same
- * transform the editor uses — perspective(1400px) translateZ rotateX rotateY rotateZ scale.
+ * transform the editor uses — perspective(ITEM_PERSPECTIVE) translateZ rotateX rotateY rotateZ scale.
  */
 function project3D(s: ItemState, u: number, v: number): [number, number, number] {
   const r = Math.PI / 180;
@@ -944,7 +948,7 @@ function project3D(s: ItemState, u: number, v: number): [number, number, number]
   c = Math.cos(s.rx * r); n = Math.sin(s.rx * r);
   [y, z] = [y * c - z * n, y * n + z * c];
   z += s.z;
-  const f = 1400 / Math.max(1, 1400 - z);
+  const f = ITEM_PERSPECTIVE / Math.max(1, ITEM_PERSPECTIVE - z);
   return [s.x + x * f, s.y + y * f, f];
 }
 
@@ -1069,6 +1073,81 @@ function drawPlacedItem(ctx: Ctx, flat: HTMLCanvasElement, pw: number, ph: numbe
   }
 }
 
+function paintMediaLooks(ctx: Ctx, flat: HTMLCanvasElement, item: Item, local: number, rs: RenderSession, pw: number, ph: number, q: number) {
+  const looks = item.mediaLooks;
+  if (!looks?.length) return;
+  const filter = mediaLooksFilter(looks, local);
+  if (filter) {
+    const tmp = rs.fxTmp, g = tmp.getContext("2d")!;
+    if (tmp.width < pw || tmp.height < ph) { tmp.width = Math.max(tmp.width, pw); tmp.height = Math.max(tmp.height, ph); }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, pw, ph);
+    g.filter = scalePx(filter, q); g.drawImage(flat, 0, 0, pw, ph); g.filter = "none";
+    ctx.clearRect(0, 0, pw, ph); ctx.drawImage(tmp, 0, 0, pw, ph);
+  }
+  const tmp = rs.fxTmp, g = tmp.getContext("2d")!;
+  if (tmp.width < pw || tmp.height < ph) { tmp.width = Math.max(tmp.width, pw); tmp.height = Math.max(tmp.height, ph); }
+  for (const look of looks) {
+    const amount = Math.max(0, Math.min(1, look.amount));
+    if (!amount || look.kind === "lensBlur" || look.kind === "chroma") continue;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, pw, ph); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.filter = "none";
+    if (look.kind === "grain") {
+      g.globalCompositeOperation = "overlay";
+      const size = fxOpt<number>(look, "size"), speed = fxOpt<number>(look, "speed");
+      const pat = g.createPattern(rs.grain ?? rs.noise[Math.floor(local * 4) % 4], "repeat");
+      if (pat) {
+        const u = (870 * size * q) / 256, jumps = [[0, 0], [-70, 40], [38, -88], [-22, -46], [82, 26], [-52, 76]];
+        const [jx, jy] = jumps[speed > 0 ? Math.floor(local * speed) % jumps.length : 0];
+        pat.setTransform(new DOMMatrix().translate(jx * u, jy * u).scale(u, u)); g.fillStyle = pat;
+      } else g.fillStyle = "#888";
+      g.fillRect(0, 0, pw, ph);
+    } else if (look.kind === "vhs") {
+      const spacing = Math.max(1, fxOpt<number>(look, "spacing") * q), thickness = Math.min(fxOpt<number>(look, "thickness"), fxOpt<number>(look, "spacing")) * q;
+      const radius = Math.hypot(pw, ph), angle = (fxOpt<number>(look, "angle") * Math.PI) / 180;
+      g.fillStyle = hexA(fxOpt<string>(look, "color"), fxOpt<number>(look, "darkness"));
+      g.translate(pw / 2, ph / 2); g.rotate(angle);
+      const offset = (((local * fxOpt<number>(look, "scroll") * q) % spacing) + spacing) % spacing;
+      for (let y = -radius / 2 - spacing + offset; y < radius / 2 + spacing; y += spacing) g.fillRect(-radius / 2, y, radius, thickness);
+    } else if (look.kind === "vignette") {
+      const radius = Math.hypot(pw, ph) / 2, grad = g.createRadialGradient(pw / 2, ph / 2, radius * fxOpt<number>(look, "size") / 100, pw / 2, ph / 2, radius);
+      grad.addColorStop(0, "transparent"); grad.addColorStop(1, hexA(fxOpt<string>(look, "color"), fxOpt<number>(look, "darkness")));
+      g.fillStyle = grad; g.fillRect(0, 0, pw, ph);
+    } else if (look.kind === "camcorder") {
+      const w = item.w * q, h = item.h * q, x = (pw - w) / 2, y = (ph - h) / 2;
+      const pad = 0.05 * Math.min(w, h), length = 0.1 * Math.min(w, h), line = Math.max(1, q * 2);
+      g.strokeStyle = "#fff"; g.lineWidth = line;
+      for (const [cx, cy, dx, dy] of [[x + pad, y + pad, 1, 1], [x + w - pad, y + pad, -1, 1], [x + pad, y + h - pad, 1, -1], [x + w - pad, y + h - pad, -1, -1]]) {
+        g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + dx * length, cy); g.moveTo(cx, cy); g.lineTo(cx, cy + dy * length); g.stroke();
+      }
+      g.fillStyle = "#fff"; g.font = `600 ${Math.max(8, Math.min(w, h) * 0.035)}px monospace`; g.textBaseline = "top";
+      g.fillText("REC", x + pad + length * 0.35, y + pad + length * 0.3);
+      g.textAlign = "right"; g.textBaseline = "bottom";
+      g.fillText(`00:${String(Math.floor(local / 60)).padStart(2, "0")}:${String(Math.floor(local) % 60).padStart(2, "0")}`, x + w - pad, y + h - pad);
+      g.textAlign = "left";
+    } else if (look.kind === "glitch") {
+      const fr = Math.floor(local * 15), a = amount;
+      if (rnd(fr + 5) >= 0.3 + 0.5 * a) continue;
+      for (let i = 0, n = 2 + Math.floor(rnd(fr + 9) * 4 * a); i < n; i++) {
+        g.fillStyle = ["rgba(255,0,80,.55)", "rgba(0,220,255,.55)", "rgba(255,255,255,.5)"][i % 3];
+        g.fillRect((rnd(fr + i * 13) - 0.5) * 0.3 * pw, rnd(fr * 3 + i) * ph, pw, ((1 + rnd(fr * 5 + i) * 6 * a) / 100) * ph);
+      }
+    } else if (look.kind === "film") {
+      const fr = Math.floor(local * 24), a = amount, radius = Math.hypot(pw, ph) / 2;
+      const grad = g.createRadialGradient(pw / 2, ph / 2, radius * 0.55, pw / 2, ph / 2, radius);
+      grad.addColorStop(0, "transparent"); grad.addColorStop(1, `rgba(40,25,10,${0.45 * a})`);
+      g.fillStyle = grad; g.fillRect(0, 0, pw, ph); g.fillStyle = "rgba(20,15,10,.6)";
+      for (let i = 0; i < Math.round(6 * a) + 2; i++) {
+        g.beginPath(); g.ellipse(rnd(fr * 7 + i) * pw, rnd(fr * 11 + i) * ph, (1 + rnd(fr + i) * 3) * q, (1 + rnd(fr * 2 + i) * 3) * q, 0, 0, Math.PI * 2); g.fill();
+      }
+      if (rnd(fr + 1) < 0.4 * a) { g.fillStyle = "rgba(255,255,255,.35)"; g.fillRect(rnd(fr + 4) * pw, 0, 2 * q, ph); }
+    }
+    g.globalCompositeOperation = "destination-in"; g.drawImage(flat, 0, 0, pw, ph); g.globalCompositeOperation = "source-over";
+    const opacity = look.kind === "grain" ? amount : look.kind === "film" || look.kind === "glitch" ? 1 : look.kind === "camcorder" ? Math.min(1, amount * 1.4) : Math.min(1, amount * 1.5);
+    ctx.save(); ctx.globalAlpha = opacity;
+    ctx.globalCompositeOperation = look.kind === "grain" ? "overlay" : "source-over";
+    ctx.drawImage(tmp, 0, 0, pw, ph); ctx.restore();
+  }
+}
+
 async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: RenderSession, placed?: ItemPlace | null) {
   // look and text as they are at this moment (they can have keyframes)
   const tx = textShown(raw, t - raw.start);
@@ -1112,6 +1191,7 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
     f.drawImage(tmp, 0, 0, pw, ph, 0, 0, pw, ph);
     defs.innerHTML = "";
   }
+  if (it.kind === "image" || it.kind === "video") paintMediaLooks(f, flat, it, t - raw.start, rs, pw, ph, q);
   if (s.wipe) {
     const [x, y, w, h] = wipeArea(s.wipe);
     f.save();
@@ -1123,11 +1203,13 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
     f.restore();
   }
   // 2) place it: plain 2D when it isn't tilted, otherwise a perspective warp
-  ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity));
-  ctx.globalCompositeOperation = BLEND[it.blend ?? "normal"] ?? (it.blend as GlobalCompositeOperation);
-  drawPlacedItem(ctx, flat, pw, ph, fw, fh, q, it, s, tilted, pinH, placed, rs, k);
-  ctx.restore();
+  if (!s.whiteFlashActive) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity));
+    ctx.globalCompositeOperation = BLEND[it.blend ?? "normal"] ?? (it.blend as GlobalCompositeOperation);
+    drawPlacedItem(ctx, flat, pw, ph, fw, fh, q, it, s, tilted, pinH, placed, rs, k);
+    ctx.restore();
+  }
   if (s.whiteFlash) {
     const flash = rs.flash, fc = flash.getContext("2d")!;
     if (flash.width < pw || flash.height < ph) { flash.width = Math.max(flash.width, pw); flash.height = Math.max(flash.height, ph); }
@@ -1142,10 +1224,10 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
     drawPlacedItem(ctx, flash, pw, ph, fw, fh, q, it, s, tilted, pinH, placed, rs, k);
     ctx.restore();
   }
-  if (s.glowFlash) {
-    const glow = makeGlow(flat, pw, ph, s.glowFlashColor ?? "#ffffff", (s.glowFlashRadius ?? 16) * q, rs);
+  if (s.whiteFlashGlow) {
+    const glow = makeGlow(flat, pw, ph, s.whiteFlashColor ?? "#ffffff", 16 * q, rs);
     ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity * s.glowFlash));
+    ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity * s.whiteFlashGlow));
     ctx.globalCompositeOperation = "source-over";
     drawPlacedItem(ctx, glow, pw, ph, fw, fh, q, it, s, tilted, pinH, placed, rs, k);
     ctx.restore();

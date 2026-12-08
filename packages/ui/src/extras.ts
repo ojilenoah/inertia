@@ -1,5 +1,5 @@
 import type { Item, ItemState, Project, ShapeSpec } from "@moshion/engine";
-import { lineShape, pinAt, pinQuad } from "@moshion/engine";
+import { lineShape, pinAt, pinQuad, ITEM_PERSPECTIVE } from "@moshion/engine";
 import { followOffset, groupChain, itemState, itemsInGroup, letterFonts, motionAt, numAt, pathPivot, pathTransform, pathTransformZ, sampleKeys, pieceFx, resolveItem, shapeAt, splitPieces, textAnimOf, textShown, textUnit } from "@moshion/engine";
 import { outlinePoints } from "./shapeMorph";
 
@@ -65,7 +65,7 @@ function toWorld(s: ItemState, it: Item, [px, py]: Pt, pz = 0): Pt {
   c = Math.cos(s.rx * rad); n = Math.sin(s.rx * rad);
   [y, z] = [y * c - z * n, y * n + z * c];
   z += s.z;
-  const f = 1400 / Math.max(1, 1400 - z);
+  const f = ITEM_PERSPECTIVE / Math.max(1, ITEM_PERSPECTIVE - z);
   return [s.x + x * f, s.y + y * f];
 }
 /** The 3×3 projective map taking the four corners src → dst (used to undo a 3D tilt). */
@@ -692,7 +692,7 @@ export function pathGlyphs(project: Project, item: Item, t: number, sans: string
     [px, py] = [px * cz - py * sz, px * sz + py * cz];
     [px, z] = [px * cy + z * sy, -px * sy + z * cy];
     [py, z] = [py * cx - z * sx, py * sx + z * cx];
-    const perspective = 1400 / Math.max(1, 1400 - z);
+    const perspective = ITEM_PERSPECTIVE / Math.max(1, ITEM_PERSPECTIVE - z);
     return [c.O[0] + px * perspective, c.O[1] + py * perspective];
   };
   if (dx || dy || dr || drx || dry) {

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "r
 import { useStacked } from "./layout";
 import type { PinchDetail } from "./touch";
 import type { Item, ItemState, Project, Prop } from "@moshion/engine";
-import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain, magicFrame, blurTrail, cameraAt, lookAt, shapeAt, bentoAt, textShown, stackAt as stackAtTime, stackCompare, boardPos, canvases, itemHidden, itemLocked, resolveFx, resolveScene, transLayers, transitionAt, wipeArea } from "@moshion/engine";
+import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain, magicFrame, blurTrail, cameraAt, lookAt, shapeAt, bentoAt, textShown, stackAt as stackAtTime, stackCompare, boardPos, canvases, itemHidden, itemLocked, resolveFx, resolveScene, transLayers, transitionAt, wipeArea, ITEM_PERSPECTIVE } from "@moshion/engine";
 import type { Layer } from "@moshion/engine";
 import { BentoView, ChartView, ParticlesView } from "./newitems";
 import { BoardPlane, fitCam, useStills, type Cam } from "./Board";
@@ -21,7 +21,7 @@ import { useStore } from "./store";
 import { Icon } from "./Icon";
 import { RotationGimbal } from "./Gizmo";
 import { Fader } from "./Fader";
-import { BackgroundLayer, LookOverlays, looksTransform } from "./Looks";
+import { BackgroundLayer, LookOverlays, MediaLookOverlays, looksTransform, mediaLooksFilter } from "./Looks";
 import { placeAsset, useMediaSync, useMediaURL } from "./media";
 import { ExactFrame, useVideoSource } from "./videoview";
 import { videoSource } from "./videoengine";
@@ -72,7 +72,7 @@ function drawOrder(p: Project, t: number, selected: string | null): Item[] {
  * through each other in 3D: stacking follows layer order only, like a compositor.
  */
 const xf = (s: ItemState) =>
-  `perspective(1400px) translateZ(${s.z}px) rotateX(${s.rx}deg) rotateY(${s.ry}deg) rotateZ(${s.rz}deg) scale(${s.scale})`;
+  `perspective(${ITEM_PERSPECTIVE}px) translateZ(${s.z}px) rotateX(${s.rx}deg) rotateY(${s.ry}deg) rotateZ(${s.rz}deg) scale(${s.scale})`;
 /**
  * A shape's outline as a soft-edged mask (an SVG picture of the outline) instead of a hard clip:
  * the browser smooths a mask's edges properly, also when the shape is tilted in 3D or scaled up,
@@ -115,7 +115,7 @@ function screenPoint(s: ItemState, u: number, v: number): [number, number] {
   [x, z] = [x * c + z * n, -x * n + z * c];
   c = Math.cos(s.rx * r); n = Math.sin(s.rx * r);
   [y, z] = [y * c - z * n, y * n + z * c];
-  const f = 1400 / Math.max(1, 1400 - (z + s.z));
+  const f = ITEM_PERSPECTIVE / Math.max(1, ITEM_PERSPECTIVE - (z + s.z));
   return [s.x + x * f, s.y + y * f];
 }
 
@@ -173,15 +173,15 @@ function TextOnPath({ item, s, g, clip, fonts, local = 0, bounds, flashOverlay =
   const gradLength = Math.abs(boxW * Math.sin(angle)) + Math.abs(boxH * Math.cos(angle));
   const gradDX = Math.sin(angle) * gradLength / 2, gradDY = -Math.cos(angle) * gradLength / 2;
   const filters = [fx, lookFilter(item), s.blur ? `blur(${s.blur}px)` : "", flashOverlay ? `url(#white-flash-path-${item.id})` : glowOverlay ? `url(#glow-flash-path-${item.id})` : ""].filter((value) => value && value !== "none").join(" ");
-  const glowRadius = s.glowFlashRadius ?? 16, filterMargin = glowRadius * 4;
+  const glowRadius = 16, filterMargin = glowRadius * 4;
   return (
-    <svg className="tpath" width="100%" height="100%" style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none", opacity: s.opacity * (flashOverlay ? s.whiteFlash ?? 0 : glowOverlay ? s.glowFlash ?? 0 : 1), mixBlendMode: flashOverlay || glowOverlay ? "normal" : item.blend && item.blend !== "normal" ? item.blend : undefined, filter: filters || undefined, clipPath: clip }}>
+    <svg className="tpath" width="100%" height="100%" style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none", opacity: s.opacity * (flashOverlay ? s.whiteFlash ?? 0 : glowOverlay ? s.whiteFlashGlow ?? 0 : s.whiteFlashActive ? 0 : 1), mixBlendMode: flashOverlay || glowOverlay ? "normal" : item.blend && item.blend !== "normal" ? item.blend : undefined, filter: filters || undefined, clipPath: clip }}>
       <defs>
         {flashOverlay && <filter id={`white-flash-path-${item.id}`} colorInterpolationFilters="sRGB"><feFlood floodColor={s.whiteFlashColor ?? "#ffffff"} result="flash" /><feComposite in="flash" in2="SourceAlpha" operator="in" /></filter>}
         {glowOverlay && <filter id={`glow-flash-path-${item.id}`} filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x={-filterMargin} y={-filterMargin} width={(bounds?.width ?? 1920) + filterMargin * 2} height={(bounds?.height ?? 1080) + filterMargin * 2} colorInterpolationFilters="sRGB">
           <feMorphology in="SourceAlpha" operator="dilate" radius={Math.max(1, glowRadius * 0.3)} result="expanded" />
           <feGaussianBlur in="expanded" stdDeviation={Math.max(1, glowRadius * 0.55)} result="soft" />
-          <feFlood floodColor={s.glowFlashColor ?? "#ffffff"} result="color" />
+          <feFlood floodColor={s.whiteFlashColor ?? "#ffffff"} result="color" />
           <feComposite in="color" in2="soft" operator="in" result="coloredGlow" />
           <feComposite in="coloredGlow" in2="SourceAlpha" operator="out" />
         </filter>}
@@ -417,10 +417,10 @@ function ItemView(props: ItemViewProps) {
   const { s } = props;
   return <>
     {!!s.whiteFlash && <WhiteFlashFilter id={props.item.id} color={s.whiteFlashColor ?? "#ffffff"} />}
-    {!!s.glowFlash && <GlowFlashFilter id={props.item.id} width={props.item.w} height={props.item.h} radius={s.glowFlashRadius ?? 16} color={s.glowFlashColor ?? "#ffffff"} />}
-    <ItemContents {...props} />
+    {!!s.whiteFlashGlow && <FlashGlowFilter id={props.item.id} width={props.item.w} height={props.item.h} radius={16} color={s.whiteFlashColor ?? "#ffffff"} />}
+    {!s.whiteFlashActive && <ItemContents {...props} />}
     {!!s.whiteFlash && <ItemContents {...props} editing={false} flashOverlay />}
-    {!!s.glowFlash && <ItemContents {...props} editing={false} glowOverlay />}
+    {!!s.whiteFlashGlow && <ItemContents {...props} editing={false} glowOverlay />}
   </>;
 }
 
@@ -430,7 +430,7 @@ function WhiteFlashFilter({ id, color }: { id: string; color: string }) {
   </svg>;
 }
 
-function GlowFlashFilter({ id, width, height, radius, color }: { id: string; width: number; height: number; radius: number; color: string }) {
+function FlashGlowFilter({ id, width, height, radius, color }: { id: string; width: number; height: number; radius: number; color: string }) {
   const margin = radius * 4;
   return <svg aria-hidden="true" style={{ position: "absolute", width: 0, height: 0, overflow: "hidden" }}>
     <defs><filter id={`glow-flash-${id}`} filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x={-margin} y={-margin} width={width + margin * 2} height={height + margin * 2} colorInterpolationFilters="sRGB">
@@ -449,6 +449,8 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, flash
   // look and text as they are at this moment (they can have keyframes)
   const tx = textShown(raw, local);
   const item: Item = resolveItem(raw, local);
+  const keyedMedia = resolveItemFx(item, local)?.some((f) => f.amount > 0 && (f.kind === "chroma" || f.kind === "lumakey")) ?? false;
+  const mediaFilter = ["image", "video"].includes(item.kind) ? mediaLooksFilter(item.mediaLooks, local) : undefined;
   const letters = letterColors(raw, local);
   const fonts = letterFonts(raw, local);
   const { edit, setUI } = useStore.getState();
@@ -472,10 +474,10 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, flash
     // flat items get a 2D transform (and no 3D layer), so their edges stay crisp however big they get
     transform: (isFlat(s) ? `rotate(${s.rz}deg) scale(${s.scale})` : xf(s)) + (pinH ? ` ${pinCSS(pinH)}` : ""), opacity: s.opacity, borderRadius: item.kind === "ellipse" ? "50%" : item.radius ?? 0,
     ...(isFlat(s) ? { transformStyle: "flat", ["--bf" as string]: "visible", ["--backd" as string]: "none" } : {}),
-    filter: [item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "", lookFilter(item), s.blur ? `blur(${s.blur}px)` : "", flashOverlay ? `url(#white-flash-${item.id})` : glowOverlay ? `url(#glow-flash-${item.id})` : ""].filter(Boolean).join(" ") || undefined, mixBlendMode: item.blend && item.blend !== "normal" ? item.blend : undefined,
+    filter: [item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "", lookFilter(item), mediaFilter, s.blur ? `blur(${s.blur}px)` : "", flashOverlay ? `url(#white-flash-${item.id})` : glowOverlay ? `url(#glow-flash-${item.id})` : ""].filter(Boolean).join(" ") || undefined, mixBlendMode: item.blend && item.blend !== "normal" ? item.blend : undefined,
     ...extra,
     ...(flashOverlay ? { opacity: (typeof extra?.opacity === "number" ? extra.opacity : s.opacity) * (s.whiteFlash ?? 0), mixBlendMode: "normal" as const, pointerEvents: "none" as const } : {}),
-    ...(glowOverlay ? { opacity: (typeof extra?.opacity === "number" ? extra.opacity : s.opacity) * (s.glowFlash ?? 0), mixBlendMode: "normal" as const, pointerEvents: "none" as const } : {}),
+    ...(glowOverlay ? { opacity: (typeof extra?.opacity === "number" ? extra.opacity : s.opacity) * (s.whiteFlashGlow ?? 0), mixBlendMode: "normal" as const, pointerEvents: "none" as const } : {}),
     ...(wipeMask ? {
       maskImage: combinedMask,
       WebkitMaskImage: combinedMask,
@@ -541,7 +543,10 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, flash
   if (item.kind === "video") {
     return (
       <div className="obj" data-id={item.id} style={style}>
-        <div className="face" style={{ background: "#000", overflow: "hidden" }}><VideoFace item={item} /></div>
+        <div className="face" style={{ background: keyedMedia ? "transparent" : "#000", overflow: "hidden" }}>
+          <VideoFace item={item} />
+          {!keyedMedia && !flashOverlay && !glowOverlay && <MediaLookOverlays item={item} local={local} />}
+        </div>
         <div className="face back" />
       </div>
     );
@@ -566,6 +571,7 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, flash
     return (
       <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}>
         <div className="face" style={{ left: bx, top: by, width: bw, height: bh, right: "auto", bottom: "auto", borderRadius: 0, background: item.fill, backgroundSize: img ? item.fit ?? "cover" : undefined, backgroundRepeat: "no-repeat", backgroundPosition: "center", ...shapeMaskCss(dl, bw, bh) }}>
+          {img && !keyedMedia && !flashOverlay && !glowOverlay && <MediaLookOverlays item={item} local={local} />}
           {item.stroke?.width ? (
             <svg className="sstroke" viewBox={`0 0 ${bw} ${bh}`} preserveAspectRatio="none"><path d={dl} fill="none" stroke={item.stroke.color} strokeWidth={item.stroke.width * 2} strokeLinejoin="round" /></svg>
           ) : null}
@@ -587,8 +593,9 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, flash
   return (
     <div className="obj" data-id={item.id} style={style}>
       {cropping && isImg && <div className="imgghost" style={imgLayer} />}
-      <div className="face" style={{ background: isImg ? "#d9d7d2" : item.fill, backgroundSize: item.fit ?? "cover", backgroundRepeat: "no-repeat", backgroundPosition: "center", ...cut, outline: item.stroke?.width && !sd && !hol && borderDraw >= 0.999 && borderFrom <= 0.001 ? `${item.stroke.width}px solid ${item.stroke.color}` : undefined, outlineOffset: item.stroke?.width && !sd && !hol ? -item.stroke.width : undefined, boxShadow: extrusion(item, item.look?.extrude ?? 0, /^#/.test(item.fill) ? item.fill : "#555"), overflow: item.look?.extrude ? "visible" : undefined }}>
+      <div className="face" style={{ background: isImg ? keyedMedia ? "transparent" : "#d9d7d2" : item.fill, backgroundSize: item.fit ?? "cover", backgroundRepeat: "no-repeat", backgroundPosition: "center", ...cut, outline: item.stroke?.width && !sd && !hol && borderDraw >= 0.999 && borderFrom <= 0.001 ? `${item.stroke.width}px solid ${item.stroke.color}` : undefined, outlineOffset: item.stroke?.width && !sd && !hol ? -item.stroke.width : undefined, boxShadow: extrusion(item, item.look?.extrude ?? 0, /^#/.test(item.fill) ? item.fill : "#555"), overflow: item.look?.extrude ? "visible" : undefined }}>
         {isImg && <div style={imgLayer} />}
+        {item.kind === "image" && !keyedMedia && !flashOverlay && !glowOverlay && <MediaLookOverlays item={item} local={local} />}
         {item.stroke?.width && (sd || hol || borderDraw < 0.999 || borderFrom > 0.001) ? (
           <svg className="sstroke" viewBox={`0 0 ${item.w} ${item.h}`} preserveAspectRatio="none">
             <path d={hol ? hol.outer.d : sd ? sd.d : borderD(item)} fill="none" stroke={item.stroke.color} strokeWidth={item.stroke.width * 2} pathLength={1}
@@ -1524,7 +1531,7 @@ export function Viewer() {
             }
             const g = it && groupOf(project, it);
             if (it && g && ui.inGroup !== g.id) { select(it.id); toast(`Editing inside ${g.name} · click outside to leave`); return; }
-            if (it && it.kind !== "text" && it.fill.startsWith("url(")) { checkpoint(); select(it.id); setUI({ cropping: it.id, mode3d: false }); }
+            if (it && it.kind !== "text" && (it.kind === "video" || it.fill.startsWith("url("))) { checkpoint(); select(it.id); setUI({ cropping: it.id, mode3d: false }); }
           }}
           onWheel={(e) => { if (cropItem) zoomImg((cropItem.imgZoom ?? 1) * Math.exp(-e.deltaY * 0.0015)); }}
           onContextMenu={(e) => {
@@ -1579,7 +1586,7 @@ export function Viewer() {
                   {path && <>
                     <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} />
                     {!!s.whiteFlash && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} flashOverlay />}
-                    {!!s.glowFlash && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} glowOverlay />}
+                    {!!s.whiteFlashGlow && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} glowOverlay />}
                   </>}
                 </Wrap>
               );
@@ -1770,7 +1777,7 @@ export function Viewer() {
       {rotChip && <div className="rotchip" aria-live="polite">{rotChip}</div>}
       {cropItem && (
         <div className="cropbar" onPointerDown={(e) => e.stopPropagation()}>
-          <span>Drag to move the image · scroll to zoom</span>
+          <span>Drag to move the {cropItem.kind === "video" ? "video" : "image"} · scroll to zoom</span>
           <div className="cropzoom"><Fader value={cropItem.imgZoom ?? 1} min={0.2} max={6} onChange={zoomImg} def={1} label="Image zoom" title="Image zoom · double-click resets" /></div>
           <button className="chip" onClick={() => edit((p) => { const it = p.items.find((i) => i.id === cropItem.id)!; it.imgX = 0; it.imgY = 0; it.imgZoom = 1; })}>Reset</button>
           <button className="chip on" onClick={() => setUI({ cropping: null })}>Done</button>
