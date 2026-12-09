@@ -83,19 +83,18 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
   );
 }
 
-function VideoFace({ item }: { item: Item }) {
+function VideoFace({ item, time }: { item: Item; time: number }) {
   const url = useMediaURL(item.src);
   const ref = useRef<HTMLVideoElement>(null);
   const src = useVideoSource(item.src);
   const playing = useStore((s) => s.playing);
-  const t = useStore((s) => s.t);
   const exact = !!src && (!playing || !!item.reverse);
-  useMediaSync(ref, item, url, !!src);
+  useMediaSync(ref, item, url, !!src, time);
   const look: React.CSSProperties = { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: item.fit === "contain" ? "contain" : "cover", transform: `translate(${item.imgX ?? 0}%, ${item.imgY ?? 0}%) scale(${item.imgZoom ?? 1})` };
   if (!url) return <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#888", font: "500 28px var(--mono)" }}>Loading video…</div>;
   return <>
     <video ref={ref} src={url} playsInline preload="auto" style={look} />
-    {src && <ExactFrame src={src} time={mediaTime(item, t - item.start, src.dur)} active={exact} style={look} />}
+    {src && <ExactFrame src={src} time={mediaTime(item, time - item.start, src.dur)} active={exact} style={look} />}
   </>;
 }
 function AudioPlayer({ item }: { item: Item }) {
@@ -201,7 +200,7 @@ function TextOnPath({ item, s, g, clip, fonts, local = 0, bounds, flashOverlay =
   const fx = item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "";
   const shadow = item.textShadow ? `drop-shadow(${item.textShadow.x}px ${item.textShadow.y}px ${item.textShadow.blur}px ${item.textShadow.color})` : undefined;
   const colors = letterColors(item, local);
-  const videoFrame = useVideoFrame(item.textFill?.kind === "video" ? item.textFill.src : undefined, item);
+  const videoFrame = useVideoFrame(item.textFill?.kind === "video" ? item.textFill.src : undefined, item, item.start + local);
   const imageURL = item.textFill?.kind === "image" ? item.textFill.url : undefined;
   const imageSize = useImageSize(imageURL);
   const uid = useId().replace(/:/g, "");
@@ -404,9 +403,8 @@ function caseOfText(t: string, c?: string) {
 }
 
 /** The current frame of a video, as an image (for video showing through text). */
-function useVideoFrame(src: string | undefined, item: Item): { url: string; w: number; h: number } | undefined {
+function useVideoFrame(src: string | undefined, item: Item, time: number): { url: string; w: number; h: number } | undefined {
   const url = useMediaURL(src);
-  const t = useStore((x) => x.t);
   const [frame, setFrame] = useState<{ url: string; w: number; h: number }>();
   const v = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
@@ -417,7 +415,7 @@ function useVideoFrame(src: string | undefined, item: Item): { url: string; w: n
   useEffect(() => {
     // the video engine: the exact frame, no seeking
     let live = true;
-    const want0 = Math.max(0, t - item.start);
+    const want0 = Math.max(0, time - item.start);
     const viaEngine = videoSource(src).then(async (s) => {
       if (!s) return false;
       const f = await s.frameAt(want0 % (s.dur || 1e9), 640);
@@ -429,7 +427,7 @@ function useVideoFrame(src: string | undefined, item: Item): { url: string; w: n
     });
     const el = v.current;
     if (!el || !url) return () => { live = false; };
-    const want = Math.max(0, t - item.start) % (el.duration || 1e9);
+    const want = Math.max(0, time - item.start) % (el.duration || 1e9);
     const grab = () => {
       const w = Math.min(640, el.videoWidth || 640), h = Math.round((w * (el.videoHeight || 360)) / (el.videoWidth || 640));
       const c = document.createElement("canvas"); c.width = w; c.height = h;
@@ -444,7 +442,7 @@ function useVideoFrame(src: string | undefined, item: Item): { url: string; w: n
     };
     viaEngine.then((ok) => { if (!ok) viaElement(); });
     return () => { live = false; el.removeEventListener("seeked", grab); };
-  }, [t, url, item.start]);
+  }, [time, url, item.start]);
   return frame;
 }
 
@@ -490,13 +488,14 @@ function FlashGlowFilter({ id, width, height, radius, color }: { id: string; wid
 }
 
 function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selected, flashOverlay = false, glowOverlay = false }: ItemViewProps & { flashOverlay?: boolean; glowOverlay?: boolean }) {
-  const videoFrame = useVideoFrame(raw.kind === "text" && raw.textFill?.kind === "video" ? raw.textFill.src : undefined, raw);
+  const videoFrame = useVideoFrame(raw.kind === "text" && raw.textFill?.kind === "video" ? raw.textFill.src : undefined, raw, raw.start + local);
   const imgSize = useImageSize(raw.kind === "text" && raw.textFill?.kind === "image" ? raw.textFill.url : undefined);
   // look and text as they are at this moment (they can have keyframes)
   const tx = textShown(raw, local);
   const item: Item = resolveItem(raw, local);
   const keyedMedia = resolveItemFx(item, local)?.some((f) => f.amount > 0 && (f.kind === "chroma" || f.kind === "lumakey")) ?? false;
-  const mediaFilter = ["image", "video"].includes(item.kind) ? mediaLooksFilter(item.mediaLooks, local) : undefined;
+  const mediaTarget = { itemId: item.id, w: item.w, h: item.h, mode: "editor" as const };
+  const mediaFilter = ["image", "video"].includes(item.kind) ? mediaLooksFilter(item.mediaLooks, local, mediaTarget) : undefined;
   const letters = letterColors(raw, local);
   const fonts = letterFonts(raw, local);
   const { edit, setUI } = useStore.getState();
@@ -591,8 +590,8 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
     return (
       <div className="obj" data-id={item.id} style={style}>
         <div className="face" style={{ background: keyedMedia ? "transparent" : "#000", overflow: "hidden" }}>
-          <VideoFace item={item} />
-          {!keyedMedia && !flashOverlay && !glowOverlay && <MediaLookOverlays item={item} local={local} />}
+          <VideoFace item={item} time={item.start + local} />
+          <MediaLookOverlays item={item} local={local} showOverlays={!keyedMedia && !flashOverlay && !glowOverlay} />
         </div>
         <div className="face back" />
       </div>
@@ -618,7 +617,7 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
     return (
       <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}>
         <div className="face" style={{ left: bx, top: by, width: bw, height: bh, right: "auto", bottom: "auto", borderRadius: 0, background: item.fill, backgroundSize: img ? item.fit ?? "cover" : undefined, backgroundRepeat: "no-repeat", backgroundPosition: "center", ...shapeMaskCss(dl, bw, bh) }}>
-          {img && !keyedMedia && !flashOverlay && !glowOverlay && <MediaLookOverlays item={item} local={local} />}
+          {img && <MediaLookOverlays item={item} local={local} showOverlays={!keyedMedia && !flashOverlay && !glowOverlay} />}
           {item.stroke?.width ? (
             <svg className="sstroke" viewBox={`0 0 ${bw} ${bh}`} preserveAspectRatio="none"><path d={dl} fill="none" stroke={item.stroke.color} strokeWidth={item.stroke.width * 2} strokeLinejoin="round" /></svg>
           ) : null}
@@ -642,7 +641,7 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
       {cropping && isImg && <div className="imgghost" style={imgLayer} />}
       <div className="face" style={{ background: isImg ? keyedMedia ? "transparent" : "#d9d7d2" : item.fill, backgroundSize: item.fit ?? "cover", backgroundRepeat: "no-repeat", backgroundPosition: "center", ...cut, outline: item.stroke?.width && !sd && !hol && borderDraw >= 0.999 && borderFrom <= 0.001 ? `${item.stroke.width}px solid ${item.stroke.color}` : undefined, outlineOffset: item.stroke?.width && !sd && !hol ? -item.stroke.width : undefined, boxShadow: extrusion(item, item.look?.extrude ?? 0, /^#/.test(item.fill) ? item.fill : "#555"), overflow: item.look?.extrude ? "visible" : undefined }}>
         {isImg && <div style={imgLayer} />}
-        {item.kind === "image" && !keyedMedia && !flashOverlay && !glowOverlay && <MediaLookOverlays item={item} local={local} />}
+        {item.kind === "image" && <MediaLookOverlays item={item} local={local} showOverlays={!keyedMedia && !flashOverlay && !glowOverlay} />}
         {item.stroke?.width && (sd || hol || borderDraw < 0.999 || borderFrom > 0.001) ? (
           <svg className="sstroke" viewBox={`0 0 ${item.w} ${item.h}`} preserveAspectRatio="none">
             <path d={hol ? hol.outer.d : sd ? sd.d : borderD(item)} fill="none" stroke={item.stroke.color} strokeWidth={item.stroke.width * 2} pathLength={1}
@@ -810,13 +809,12 @@ function Mountains({ sun }: { sun?: boolean }) {
 
 export function Viewer() {
   const rawProject = useStore((s) => s.project);
-  const tNow = useStore((s) => s.t);
-  const viewNow = useStore((s) => s.ui.view);
-  const magic = viewNow !== "board" ? transitionAt(rawProject, tNow) : null;
-  const project = magic?.kind === "magic" ? magicFrame(resolveScene(rawProject, tNow), magic, tNow, itemState) : resolveScene(rawProject, tNow);
   const t = useStore((s) => s.t);
   const selected = useStore((s) => s.selected);
   const ui = useStore((s) => s.ui);
+  const frameT = ui.trimPreview ?? t;
+  const magic = ui.view !== "board" ? transitionAt(rawProject, frameT) : null;
+  const project = magic?.kind === "magic" ? magicFrame(resolveScene(rawProject, frameT), magic, frameT, itemState) : resolveScene(rawProject, frameT);
   const { select, edit, checkpoint, setUI, toast } = useStore.getState();
   const viewerRef = useRef<HTMLElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -888,19 +886,19 @@ export function Viewer() {
     addEventListener("pointermove", mv); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   };
   const cvs = canvases(rawProject);
-  const live = cvs.find((c) => t >= c.start && t < c.end) ?? cvs[cvs.length - 1];
+  const live = cvs.find((c) => frameT >= c.start && frameT < c.end) ?? cvs[cvs.length - 1];
   const lpos = boardPos(rawProject, live);
   useEffect(() => {
     if (!board) { if (cam) setCam(null); return; }
     if (!cam && wsize.w > 0) setCam(fitCam(rawProject, wsize.w, wsize.h));
   }, [board, wsize.w, wsize.h]);
   // transitions between canvases (not on the board): the other side is a still frame
-  const ts0 = !board ? transitionAt(rawProject, t) : null;
+  const ts0 = !board ? transitionAt(rawProject, frameT) : null;
   const ts = ts0?.kind === "magic" ? null : ts0;
   const joins = !board ? cvs.slice(1).filter((c) => (c.trans?.dur ?? 0) > 0).flatMap((c) => [c.start - 1e-3, c.start]) : [];
   const stills = useStills(rawProject, joins);
   const tl = ts ? transLayers(rawProject, ts) : null;
-  const liveIsA = !!ts && t < ts.to.start;
+  const liveIsA = !!ts && frameT < ts.to.start;
   const layerCss = (L: Layer, base: number): React.CSSProperties => ({
     transform: `translate(${L.x * base + ((1 - L.scale) * rawProject.width * base) / 2}px, ${L.y * base + ((1 - L.scale) * rawProject.height * base) / 2}px) scale(${base * L.scale})`,
     opacity: L.opacity, filter: L.blur > 0.1 ? `blur(${(L.blur * base).toFixed(1)}px)` : undefined,
@@ -943,14 +941,14 @@ export function Viewer() {
     return () => ro.disconnect();
   }, [project.width, project.height]);
 
-  const items = drawOrder(project, t, selected);
+  const items = drawOrder(project, frameT, selected);
   // the camera: the view follows it (while you're adjusting the camera itself, you see its frame instead)
-  const camNow = cameraAt(project, t);
+  const camNow = cameraAt(project, frameT);
   const vcam = camNow && camNow.id !== selected ? camNow : null;
   const camZoom = vcam ? 1 / vcam.scale : 1;
   const camCSS = vcam ? `rotate(${-vcam.rz}deg) scale(${camZoom}) translate(${project.width / 2 - vcam.x}px, ${project.height / 2 - vcam.y}px)` : "";
   // the canvas's own movement (camera, 3D view, looks like shake): items and their selection boxes both follow it
-  const innerTransform = [camCSS, orbit ? "perspective(2400px) rotateY(-22deg) rotateX(10deg) scale(.82)" : "", looksTransform(project, t).transform ?? ""].join(" ").trim() || "none";
+  const innerTransform = [camCSS, orbit ? "perspective(2400px) rotateY(-22deg) rotateX(10deg) scale(.82)" : "", looksTransform(project, frameT).transform ?? ""].join(" ").trim() || "none";
   const masks = maskItems(project);
 
   // text items size themselves to their content, so the selection box always fits the text
@@ -966,10 +964,10 @@ export function Viewer() {
     if (fixes.length) edit((p) => { for (const [id, w, h] of fixes) { const it = p.items.find((x) => x.id === id); if (it) { it.w = w; it.h = h; } } }, false);
   });
   const sel = project.items.find((i) => i.id === selected);
-  const selState = sel ? (sel.onPath && sel.kind !== "text" ? onPathBox(project, sel, itemState(project, sel, t), pathPlace(project, sel, t))
-    : sel.kind === "text" && sel.onPath ? onPathBox(project, sel, itemState(project, sel, t), pathGlyphs(project, resolveItem(sel, t - sel.start), t, appSans()))
-    : sel.kind === "motion" ? (() => { const s0 = itemState(project, sel, t), lt = Math.min(Math.max(t - sel.start, 0), sel.end - sel.start), f = pathTransform(sel, lt), c = pathPivot(sel), q = f ? f(c) : c; return { ...s0, x: q[0], y: q[1] }; })()
-    : itemState(project, sel, t)) : null;
+  const selState = sel ? (sel.onPath && sel.kind !== "text" ? onPathBox(project, sel, itemState(project, sel, frameT), pathPlace(project, sel, frameT))
+    : sel.kind === "text" && sel.onPath ? onPathBox(project, sel, itemState(project, sel, frameT), pathGlyphs(project, resolveItem(sel, frameT - sel.start), frameT, appSans()))
+    : sel.kind === "motion" ? (() => { const s0 = itemState(project, sel, frameT), lt = Math.min(Math.max(frameT - sel.start, 0), sel.end - sel.start), f = pathTransform(sel, lt), c = pathPivot(sel), q = f ? f(c) : c; return { ...s0, x: q[0], y: q[1] }; })()
+    : itemState(project, sel, frameT)) : null;
   const preview = useAnimPreview(project);
   const blobPreview = useBlobPreview(project);
   // the box around a selected group, measured from its items on screen
@@ -1465,8 +1463,8 @@ export function Viewer() {
   return (
     <section ref={viewerRef} className="card viewer" aria-label="Canvas" style={{ position: "relative" }}>
       {/* item effects: one SVG filter per item, rebuilt for the current moment (they can animate) */}
-      <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", resolveFx(project.canvasFx, t), t) ?? ""}${items.filter((it) => it.fx?.length).map((it) => {
-        const local = (preview?.itemId === it.id ? preview.t : t) - it.start;
+      <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", resolveFx(project.canvasFx, frameT), frameT) ?? ""}${items.filter((it) => it.fx?.length).map((it) => {
+        const local = (ui.trimPreview != null ? frameT : preview?.itemId === it.id ? preview.t : frameT) - it.start;
         return itemFxFilter(`fxi-${it.id}`, resolveItemFx(it, local), local);
       }).join("")}</defs>` }} />
       {project.items.filter((i) => i.kind === "audio" && i.src).map((i) => <AudioPlayer key={i.id} item={i} />)}
@@ -1483,7 +1481,7 @@ export function Viewer() {
         {ui.hand && <div className="handpad" onPointerDown={handDrag} onContextMenu={(e) => e.preventDefault()} onDoubleClick={() => (board ? setCam(fitCam(rawProject, wsize.w, wsize.h)) : setVz({ z: 1, x: 0, y: 0 }))} />}
         {ui.hand && (
           <div className="handctl" onPointerDown={(e) => e.stopPropagation()}>
-            {!board && <CanvasPeek project={project} t={t} k={k} vz={vz} size={wsize} kFit={kFit} setVz={setVz} />}
+            {!board && <CanvasPeek project={project} t={frameT} k={k} vz={vz} size={wsize} kFit={kFit} setVz={setVz} />}
             <div className="hzoom">
               <button title="Zoom out" aria-label="Zoom out" onClick={() => (board && cam ? setCam({ ...cam, z: Math.max(0.02, cam.z / 1.25) }) : zoomStep(1 / 1.25))}><svg viewBox="0 0 24 24" width={14} height={14}><path d="M5 12h14" stroke="currentColor" strokeWidth={2} strokeLinecap="round" /></svg></button>
               <button className="hpct" title="Back to fit" onClick={() => (board ? setCam(fitCam(rawProject, wsize.w, wsize.h)) : setVz({ z: 1, x: 0, y: 0 }))}>{Math.round(k * 100)}%</button>
@@ -1600,10 +1598,10 @@ export function Viewer() {
               ...(tl ? { ...layerCss(liveIsA ? tl.a : tl.b, k), zIndex: 1 } : {}),
             }}
           >
-           <BackgroundLayer project={project} t={t} />
-           <div style={{ position: "absolute", inset: 0, transformStyle: "flat", transform: innerTransform, filter: [project.canvasFx?.some((f) => !f.off && f.amount > 0) ? "url(#fxi-canvas)" : "", looksTransform(project, t).filter ?? ""].join(" ").trim() || undefined, transition: orbit ? "transform .5s cubic-bezier(.2,.8,.2,1)" : undefined }}>
-            {stackAtTime(project, t, items).map(({ it, alpha, ghost }) => {
-              const tt = preview?.itemId === it.id ? preview.t : blobPreview?.itemId === it.id ? blobPreview.t : t;
+           <BackgroundLayer project={project} t={frameT} />
+           <div style={{ position: "absolute", inset: 0, transformStyle: "flat", transform: innerTransform, filter: [project.canvasFx?.some((f) => !f.off && f.amount > 0) ? "url(#fxi-canvas)" : "", looksTransform(project, frameT).filter ?? ""].join(" ").trim() || undefined, transition: orbit ? "transform .5s cubic-bezier(.2,.8,.2,1)" : undefined }}>
+            {stackAtTime(project, frameT, items).map(({ it, alpha, ghost }) => {
+              const tt = ui.trimPreview != null ? frameT : preview?.itemId === it.id ? preview.t : blobPreview?.itemId === it.id ? blobPreview.t : frameT;
               const s0 = itemState(project, it, tt);
               if (!s0.visible) return null;
               // a hidden mask: invisible, but there to be picked (Ctrl-click) — faint with onion skin on
@@ -1641,7 +1639,7 @@ export function Viewer() {
             {/* onion skin: the selected item at its previous and next keyframes */}
             {ui.onion && sel && (() => {
               const ks = keyTimes(sel).map((k) => sel.start + k);
-              const prev = [...ks].reverse().find((k) => k < t - 1e-3), next = ks.find((k) => k > t + 1e-3);
+              const prev = [...ks].reverse().find((k) => k < frameT - 1e-3), next = ks.find((k) => k > frameT + 1e-3);
               return [prev, next].map((kt, i) => kt == null ? null : (
                 <ItemView key={"onion" + i} item={{ ...sel, id: `${sel.id}~onion${i}` }} s={itemState(project, sel, kt)} local={kt - sel.start} editing={false} cropping={false}
                   extra={{ opacity: 0.22, pointerEvents: "none", outline: `2px dashed ${i ? "#2f6bff" : "#ff2e88"}`, outlineOffset: 4 }} />
@@ -1650,10 +1648,10 @@ export function Viewer() {
             {/* onion skin: where masked items really are (their whole outline) and the hidden masks cutting them */}
             {ui.onion && (() => {
               const lines: { id: string; d: string; kind: "masked" | "mask" }[] = [];
-              const onNow = (it: Item) => t >= it.start && t < it.end && itemState(project, it, t).visible;
+              const onNow = (it: Item) => frameT >= it.start && frameT < it.end && itemState(project, it, frameT).visible;
               const add = (it: Item, kind: "masked" | "mask") => {
                 if (lines.some((l) => l.id === it.id) || !onNow(it)) return;
-                const pts = itemOutline(project, it, t);
+                const pts = itemOutline(project, it, frameT);
                 if (pts?.length) lines.push({ id: it.id, kind, d: pts.map((p, n) => `${n ? "L" : "M"}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join("") + "Z" });
               };
               for (const it of project.items) {
@@ -1679,7 +1677,7 @@ export function Viewer() {
                 </svg>
               );
             })()}
-            <LookOverlays project={project} t={t} />
+            <LookOverlays project={project} t={frameT} />
            </div>
           </div>
           {mbox && !selGroupTrack && (
@@ -1731,8 +1729,8 @@ export function Viewer() {
           {(() => {
             // every motion path on screen now (so its nodes can be picked like objects); the selected one in full
             const act = shownMotion(project, selected) ?? (ui.pathDraw ? project.items.find((i) => i.id === ui.pathDraw!.motionId) : undefined);
-            const all = project.items.filter((i) => i.kind === "motion" && (i.id === act?.id || (t >= i.start && t <= i.end && !itemHidden(project, i))));
-            return all.length ? <div className="pathlayer" style={{ width: project.width, height: project.height, transform: `scale(${k})` }}>{all.map((mm) => <MotionOverlay key={mm.id} m={mm} k={k} t={t} active={mm.id === act?.id} />)}</div> : null;
+            const all = project.items.filter((i) => i.kind === "motion" && (i.id === act?.id || (frameT >= i.start && frameT <= i.end && !itemHidden(project, i))));
+            return all.length ? <div className="pathlayer" style={{ width: project.width, height: project.height, transform: `scale(${k})` }}>{all.map((mm) => <MotionOverlay key={mm.id} m={mm} k={k} t={frameT} active={mm.id === act?.id} />)}</div> : null;
           })()}
           {/* selection boxes: above the canvas's looks and screen effects (blur, tint, grain, lens blur never touch them),
               moving with the canvas exactly like the items do */}
@@ -1740,7 +1738,7 @@ export function Viewer() {
            <div style={{ position: "absolute", inset: 0, transformStyle: "flat", transform: innerTransform }}>
             {ui.multi.filter((id) => id !== selected).map((id) => {
               const it = project.items.find((i) => i.id === id);
-              const ms = it && itemState(project, it, t);
+              const ms = it && itemState(project, it, frameT);
               if (!it || !ms?.visible) return null;
               return <div key={id} className="selbox multi" style={{ left: ms.x - it.w / 2, top: ms.y - it.h / 2, width: it.w, height: it.h, transform: xf(ms), borderRadius: it.kind === "ellipse" ? "50%" : it.radius ?? 0 }} />;
             })}
@@ -1796,7 +1794,7 @@ export function Viewer() {
           {/* a selected line: its points, to drag, add and delete */}
           {sel?.line && !ui.lineTool && ui.multi.length < 2 && (
             <div className="pathlayer linelayer" style={{ width: project.width, height: project.height, transform: `scale(${k})` }}>
-              <LineEditor project={project} item={sel} t={t} k={k} />
+              <LineEditor project={project} item={sel} t={frameT} k={k} />
             </div>
           )}
           <div className="aidlayer" style={{ width: project.width, height: project.height, transform: `scale(${k})`, ["--k" as string]: k }}>
@@ -1806,8 +1804,8 @@ export function Viewer() {
           </div>
           {/* screen looks stay inside the canvas (on the board nothing else trims them) */}
           <div className="fxbox">
-          {project.effects.filter((f) => t >= f.start && t < f.end && ["grain", "vhs", "vignette", "lensBlur"].includes(f.kind)).map((f) => (
-            <div key={f.id} className={"fx " + ({ grain: "grain", vhs: "vhs", vignette: "vig", lensBlur: "blur" } as Record<string, string>)[f.kind]} style={fxStyle(f, k, t)} />
+          {project.effects.filter((f) => frameT >= f.start && frameT < f.end && ["grain", "vhs", "vignette", "lensBlur"].includes(f.kind)).map((f) => (
+            <div key={f.id} className={"fx " + ({ grain: "grain", vhs: "vhs", vignette: "vig", lensBlur: "blur" } as Record<string, string>)[f.kind]} style={fxStyle(f, k, frameT)} />
           ))}
           </div>
         </div>
@@ -1834,7 +1832,7 @@ export function Viewer() {
         </div>
       )}
       {ui.mode3d && sel && selState?.visible && <RotationGimbal itemId={sel.id} s={selState} onExit={() => setUI({ mode3d: false })} />}
-      {ui.mode3d && !sel && selGroupTrack && <RotationGimbal itemId={null} trackId={selGroupTrack.id} s={groupValues(selGroupTrack, t)} onExit={() => setUI({ mode3d: false })} />}
+      {ui.mode3d && !sel && selGroupTrack && <RotationGimbal itemId={null} trackId={selGroupTrack.id} s={groupValues(selGroupTrack, frameT)} onExit={() => setUI({ mode3d: false })} />}
       {(() => {
         const bar = (
           <>

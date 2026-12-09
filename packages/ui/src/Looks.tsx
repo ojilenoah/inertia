@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { Background, Item, ItemSceneLook, Project, SceneEffect } from "@moshion/engine";
 import { activeBackground, backgroundCSS, bgVideoTime, fxOpt, hexA } from "@moshion/engine";
 import { useMediaURL } from "./media";
@@ -75,8 +75,126 @@ export function looksTransform(project: Project, t: number): { filter?: string; 
   return { filter: f.length ? f.join(" ") : undefined, transform: tr };
 }
 
+export interface MediaLookTarget {
+  itemId: string;
+  w: number;
+  h: number;
+  mode: "editor" | "render";
+  scale?: number;
+  canvasW?: number;
+  canvasH?: number;
+}
+
+const FISHEYE_DEFS_ID = "moshion-media-fisheye-defs";
+const fisheyeMaps = new Map<string, string>();
+const svgNS = "http://www.w3.org/2000/svg";
+const FISHEYE_ANGLE = 1.1;
+
+function fisheyeFilterId(target: MediaLookTarget, look: ItemSceneLook) {
+  const clean = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, "-");
+  return `media-fisheye-${target.mode}-${clean(target.itemId)}-${clean(look.id)}`;
+}
+
+function fisheyeMapDataUrl(canvasW: number, canvasH: number, x: number, y: number, itemW: number, itemH: number) {
+  const size = 128;
+  const ratios = [x / canvasW, y / canvasH, itemW / canvasW, itemH / canvasH, itemW / Math.max(itemW, itemH), itemH / Math.max(itemW, itemH)];
+  const key = ratios.map((value) => value.toFixed(4)).join(":");
+  const cached = fisheyeMaps.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Could not create the fisheye displacement map.");
+  const image = ctx.createImageData(size, size);
+  const maxDim = Math.max(itemW, itemH);
+  const tanAngle = Math.tan(FISHEYE_ANGLE);
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      const outputX = ((px + 0.5) / size) * canvasW;
+      const outputY = ((py + 0.5) / size) * canvasH;
+      const offset = (py * size + px) * 4;
+      let red = 128, green = 128;
+      if (outputX >= x && outputX <= x + itemW && outputY >= y && outputY <= y + itemH) {
+        const nx = ((outputX - x) / itemW) * 2 - 1;
+        const ny = ((outputY - y) / itemH) * 2 - 1;
+        const radius = Math.hypot(nx, ny) / Math.SQRT2;
+        const warpedRadius = Math.tan(radius * FISHEYE_ANGLE) / tanAngle;
+        const ratio = radius > 1e-6 ? warpedRadius / radius : 1;
+        red = 128 + (nx * ratio - nx) * (itemW / 2 / maxDim) * 255;
+        green = 128 + (ny * ratio - ny) * (itemH / 2 / maxDim) * 255;
+      }
+      image.data[offset] = Math.max(0, Math.min(255, red));
+      image.data[offset + 1] = Math.max(0, Math.min(255, green));
+      image.data[offset + 2] = 128;
+      image.data[offset + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  const url = canvas.toDataURL("image/png");
+  if (fisheyeMaps.size >= 64) fisheyeMaps.delete(fisheyeMaps.keys().next().value!);
+  fisheyeMaps.set(key, url);
+  return url;
+}
+
+/** Create the displacement filter once per item/look and update its intensity as the slider changes. */
+export function ensureMediaFisheyeFilters(looks: ItemSceneLook[] | undefined, target: MediaLookTarget) {
+  const scale = target.scale ?? 1;
+  const canvasW = target.canvasW ?? target.w * scale;
+  const canvasH = target.canvasH ?? target.h * scale;
+  const itemW = target.w * scale;
+  const itemH = target.h * scale;
+  const x = (canvasW - itemW) / 2;
+  const y = (canvasH - itemH) / 2;
+  let root = document.getElementById(FISHEYE_DEFS_ID) as SVGSVGElement | null;
+  if (!root) {
+    root = document.createElementNS(svgNS, "svg");
+    root.id = FISHEYE_DEFS_ID;
+    root.setAttribute("aria-hidden", "true");
+    root.setAttribute("width", "0");
+    root.setAttribute("height", "0");
+    root.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;pointer-events:none";
+    document.body.appendChild(root);
+  }
+  for (const look of looks ?? []) {
+    if (look.kind !== "fisheye" || look.amount <= 0) continue;
+    const id = fisheyeFilterId(target, look);
+    let filter = document.getElementById(id) as SVGFilterElement | null;
+    if (!filter) {
+      filter = document.createElementNS(svgNS, "filter");
+      filter.id = id;
+      root.appendChild(filter);
+    }
+    filter.setAttribute("filterUnits", "userSpaceOnUse");
+    filter.setAttribute("primitiveUnits", "userSpaceOnUse");
+    filter.setAttribute("x", "0");
+    filter.setAttribute("y", "0");
+    filter.setAttribute("width", String(canvasW));
+    filter.setAttribute("height", String(canvasH));
+    filter.setAttribute("color-interpolation-filters", "sRGB");
+
+    const map = document.createElementNS(svgNS, "feImage");
+    map.setAttribute("href", fisheyeMapDataUrl(canvasW, canvasH, x, y, itemW, itemH));
+    map.setAttribute("x", "0");
+    map.setAttribute("y", "0");
+    map.setAttribute("width", String(canvasW));
+    map.setAttribute("height", String(canvasH));
+    map.setAttribute("preserveAspectRatio", "none");
+    map.setAttribute("result", "displacement");
+
+    const displacement = document.createElementNS(svgNS, "feDisplacementMap");
+    displacement.setAttribute("in", "SourceGraphic");
+    displacement.setAttribute("in2", "displacement");
+    displacement.setAttribute("scale", String(Math.max(itemW, itemH) * Math.max(0, Math.min(1, look.amount))));
+    displacement.setAttribute("xChannelSelector", "R");
+    displacement.setAttribute("yChannelSelector", "G");
+    filter.replaceChildren(map, displacement);
+  }
+}
+
 /** CSS filters for canvas-style looks applied to one image or video, in item-local time. */
-export function mediaLooksFilter(looks: ItemSceneLook[] | undefined, local: number): string | undefined {
+export function mediaLooksFilter(looks: ItemSceneLook[] | undefined, local: number, target: MediaLookTarget): string | undefined {
   const f: string[] = [];
   for (const look of looks ?? []) {
     const a = Math.max(0, Math.min(1, look.amount));
@@ -92,6 +210,10 @@ export function mediaLooksFilter(looks: ItemSceneLook[] | undefined, local: numb
       if (rnd(fr) < 0.35 + 0.4 * a) f.push(`hue-rotate(${(rnd(fr + 11) - 0.5) * 90 * a}deg)`);
     } else if (look.kind === "camcorder") {
       f.push(`saturate(${1 - 0.15 * a}) contrast(1.05)`);
+    } else if (look.kind === "grayscale") {
+      f.push(`saturate(${1 - a})`);
+    } else if (look.kind === "fisheye") {
+      f.push(`url(#${fisheyeFilterId(target, look)})`);
     } else if (look.kind === "lensBlur") {
       f.push(`blur(${fxOpt<number>(look, "blur") * a}px)`);
     }
@@ -100,11 +222,13 @@ export function mediaLooksFilter(looks: ItemSceneLook[] | undefined, local: numb
 }
 
 /** Canvas look overlays clipped to an image/video face. */
-export function MediaLookOverlays({ item, local }: { item: Item; local: number }) {
+export function MediaLookOverlays({ item, local, showOverlays = true }: { item: Item; local: number; showOverlays?: boolean }) {
   const looks = item.mediaLooks ?? [];
-  return <>{looks.map((look) => {
+  const target: MediaLookTarget = { itemId: item.id, w: item.w, h: item.h, mode: "editor" };
+  useLayoutEffect(() => { ensureMediaFisheyeFilters(looks, target); }, [item.id, item.w, item.h, looks]);
+  return <>{showOverlays && looks.map((look) => {
     const a = Math.max(0, Math.min(1, look.amount));
-    if (!a || look.kind === "lensBlur" || look.kind === "chroma") return null;
+    if (!a || look.kind === "lensBlur" || look.kind === "chroma" || look.kind === "fisheye" || look.kind === "grayscale") return null;
     if (look.kind === "grain") {
       const speed = fxOpt<number>(look, "speed");
       return <div key={look.id} className="fx grain" style={{ opacity: a, backgroundSize: `${870 * fxOpt<number>(look, "size")}px`, animation: speed > 0 ? `mo-grain ${6 / speed}s steps(1) infinite` : "none" }} />;

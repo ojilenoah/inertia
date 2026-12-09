@@ -5,7 +5,7 @@ import { pinHAt, pinMap, pinMatrix } from "@moshion/engine";
 import { morphLayout } from "./textmorph";
 import { reshapeOutline } from "./extras";
 import { activeBackground, backgroundCSS, bgVideoTime, itemState, pieceFx, splitPieces, textAnimOf, textUnit } from "@moshion/engine";
-import { activeLooks, looksTransform, mediaLooksFilter } from "./Looks";
+import { activeLooks, ensureMediaFisheyeFilters, looksTransform, mediaLooksFilter } from "./Looks";
 import { mediaBlob } from "./media";
 import { decodeAudioBlob } from "./audiodecode";
 import { loadBrandFonts } from "./fontfiles";
@@ -180,7 +180,6 @@ export interface RenderSession {
   flat: HTMLCanvasElement;
   /** Full-frame layer for path text, which doesn't fit the regular item-box paint path. */
   pathText: HTMLCanvasElement;
-  crop: HTMLCanvasElement;
   fxTmp: HTMLCanvasElement;
   flash: HTMLCanvasElement;
   glow: HTMLCanvasElement;
@@ -228,7 +227,7 @@ export async function prepare(project: Project, width: number, height: number): 
   const grain = await new Promise<HTMLImageElement | null>((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = GRAIN; });
   const stage = document.querySelector(".stage");
   const kEditor = stage ? stage.getBoundingClientRect().width / project.width : 0.3;
-  return { videos, engine, readers: new Map(), modelViewports: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), crop: mk(), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), sans, grain, screenPx: 1 / Math.max(0.05, kEditor) };
+  return { videos, engine, readers: new Map(), modelViewports: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), sans, grain, screenPx: 1 / Math.max(0.05, kEditor) };
 }
 
 /**
@@ -799,7 +798,6 @@ function drawMountains(ctx: Ctx, w: number, h: number, sun: boolean) {
 
 /** Paint an item flat (no position/rotation/scale), centred on the origin. */
 async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: RenderSession, back: boolean) {
-  { const fl = filterOf(it, s); ctx.filter = fl === "none" ? fl : scalePx(fl, devScale(ctx)); }
   if (it.kind === "text") { drawText(ctx, it, s, rs.sans, t - it.start, await textMedia(it, t - it.start, rs)); return; }
   if (it.kind === "line" && it.line) { drawLine(ctx, it, t, s.draw); return; }
   if (it.kind === "bento" && it.bento) {
@@ -958,41 +956,11 @@ function project3D(s: ItemState, u: number, v: number): [number, number, number]
   return [s.x + x * f, s.y + y * f, f];
 }
 
-/** Draw `img` with its corner grid mapped to `dst` (perspective by many small affine triangles). */
-function drawWarped(ctx: Ctx, img: HTMLCanvasElement, sw: number, sh: number, N: number, dst: (i: number, j: number) => [number, number], pad: number) {
-  const tri = (s0: number[], s1: number[], s2: number[], d0: number[], d1: number[], d2: number[]) => {
-    if (![d0[0], d0[1], d1[0], d1[1], d2[0], d2[1]].every(Number.isFinite)) return; // past a corner pin's horizon
-    const den = (s1[0] - s0[0]) * (s2[1] - s0[1]) - (s2[0] - s0[0]) * (s1[1] - s0[1]);
-    if (Math.abs(den) < 1e-9) return;
-    const a = ((d1[0] - d0[0]) * (s2[1] - s0[1]) - (d2[0] - d0[0]) * (s1[1] - s0[1])) / den;
-    const c = ((d2[0] - d0[0]) * (s1[0] - s0[0]) - (d1[0] - d0[0]) * (s2[0] - s0[0])) / den;
-    const b = ((d1[1] - d0[1]) * (s2[1] - s0[1]) - (d2[1] - d0[1]) * (s1[1] - s0[1])) / den;
-    const d = ((d2[1] - d0[1]) * (s1[0] - s0[0]) - (d1[1] - d0[1]) * (s2[0] - s0[0])) / den;
-    const e = d0[0] - a * s0[0] - c * s0[1], f = d0[1] - b * s0[0] - d * s0[1];
-    // grow the clip a hair so neighbouring triangles don't show seams
-    const cx = (d0[0] + d1[0] + d2[0]) / 3, cy = (d0[1] + d1[1] + d2[1]) / 3;
-    const g = (q: number[]) => { const dx = q[0] - cx, dy = q[1] - cy, l = Math.hypot(dx, dy) || 1; return [q[0] + (dx / l) * pad, q[1] + (dy / l) * pad]; };
-    const [p0, p1, p2] = [g(d0), g(d1), g(d2)];
-    ctx.save();
-    ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.closePath(); ctx.clip();
-    ctx.transform(a, b, c, d, e, f);
-    ctx.drawImage(img, 0, 0);
-    ctx.restore();
-  };
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const s00 = [(i / N) * sw, (j / N) * sh], s10 = [((i + 1) / N) * sw, (j / N) * sh], s01 = [(i / N) * sw, ((j + 1) / N) * sh], s11 = [((i + 1) / N) * sw, ((j + 1) / N) * sh];
-    const d00 = dst(i, j), d10 = dst(i + 1, j), d01 = dst(i, j + 1), d11 = dst(i + 1, j + 1);
-    tri(s00, s10, s11, d00, d10, d11);
-    tri(s00, s11, s01, d00, d11, d01);
-  }
-}
-
 /**
- * A corner-pinned item: the flat picture of it mapped pixel by pixel onto the canvas. The pin and the item's own
- * 3D turn are both perspective maps of a flat card, so together they're one exact map (no seams, no triangles):
- * worked out from where the item's four corners land, then each canvas pixel looks up where it comes from.
+ * Map a flat item to the canvas with one exact perspective transform. Each canvas pixel looks up
+ * its source position, avoiding seams between approximate triangles during 3D motion.
  */
-function drawPinned(ctx: Ctx, f: CanvasRenderingContext2D, pw: number, ph: number, q: number, it: Item, s: ItemState, H: number[], rs: RenderSession) {
+function drawPerspective(ctx: Ctx, f: CanvasRenderingContext2D, pw: number, ph: number, q: number, it: Item, s: ItemState, H: number[], rs: RenderSession) {
   const M = ctx.getTransform(), W = ctx.canvas.width, Hh = ctx.canvas.height;
   // flat-canvas pixel (from its centre) → canvas pixel
   const toOut = (u: number, v: number): [number, number] | null => {
@@ -1053,7 +1021,7 @@ function drawPinned(ctx: Ctx, f: CanvasRenderingContext2D, pw: number, ph: numbe
   ctx.restore();
 }
 
-function drawPlacedItem(ctx: Ctx, flat: HTMLCanvasElement, pw: number, ph: number, fw: number, fh: number, q: number, it: Item, s: ItemState, tilted: boolean, pinH: number[] | null, placed: ItemPlace | null | undefined, rs: RenderSession, k: number) {
+function drawPlacedItem(ctx: Ctx, flat: HTMLCanvasElement, pw: number, ph: number, q: number, it: Item, s: ItemState, tilted: boolean, pinH: number[] | null, placed: ItemPlace | null | undefined, rs: RenderSession) {
   const f = flat.getContext("2d")!;
   if (placed) {
     const p = placed;
@@ -1062,27 +1030,20 @@ function drawPlacedItem(ctx: Ctx, flat: HTMLCanvasElement, pw: number, ph: numbe
     ctx.rotate((p.rz * Math.PI) / 180); ctx.scale(1 / q, 1 / q);
     ctx.drawImage(flat, 0, 0, pw, ph, -pw / 2, -ph / 2, pw, ph);
   } else if (!tilted) {
-    ctx.translate(s.x, s.y); ctx.rotate((s.rz * Math.PI) / 180); ctx.scale(s.scale / q, s.scale / q);
+    const depthScale = ITEM_PERSPECTIVE / Math.max(1, ITEM_PERSPECTIVE - s.z);
+    ctx.translate(s.x, s.y); ctx.rotate((s.rz * Math.PI) / 180); ctx.scale((s.scale * depthScale) / q, (s.scale * depthScale) / q);
     ctx.drawImage(flat, 0, 0, pw, ph, -pw / 2, -ph / 2, pw, ph);
-  } else if (pinH) {
-    drawPinned(ctx, f, pw, ph, q, it, s, pinH, rs);
   } else {
-    const N = 14;
-    const dst = (i: number, j: number) => {
-      const u = -fw / 2 + (i / N) * fw, v = -fh / 2 + (j / N) * fh;
-      const [x, y] = project3D(s, u, v); return [x, y] as [number, number];
-    };
-    const crop = rs.crop, cc = crop.getContext("2d")!;
-    if (crop.width !== pw || crop.height !== ph) { crop.width = pw; crop.height = ph; } else cc.clearRect(0, 0, pw, ph);
-    cc.drawImage(flat, 0, 0, pw, ph, 0, 0, pw, ph);
-    drawWarped(ctx, crop, pw, ph, N, dst, 1.4 / k);
+    drawPerspective(ctx, f, pw, ph, q, it, s, pinH ?? [1, 0, 0, 0, 1, 0, 0, 0, 1], rs);
   }
 }
 
 function paintMediaLooks(ctx: Ctx, flat: HTMLCanvasElement, item: Item, local: number, rs: RenderSession, pw: number, ph: number, q: number) {
   const looks = item.mediaLooks;
   if (!looks?.length) return;
-  const filter = mediaLooksFilter(looks, local);
+  const target = { itemId: item.id, w: item.w, h: item.h, mode: "render" as const, scale: q, canvasW: pw, canvasH: ph };
+  ensureMediaFisheyeFilters(looks, target);
+  const filter = mediaLooksFilter(looks, local, target);
   if (filter) {
     const tmp = rs.fxTmp, g = tmp.getContext("2d")!;
     if (tmp.width < pw || tmp.height < ph) { tmp.width = Math.max(tmp.width, pw); tmp.height = Math.max(tmp.height, ph); }
@@ -1094,7 +1055,7 @@ function paintMediaLooks(ctx: Ctx, flat: HTMLCanvasElement, item: Item, local: n
   if (tmp.width < pw || tmp.height < ph) { tmp.width = Math.max(tmp.width, pw); tmp.height = Math.max(tmp.height, ph); }
   for (const look of looks) {
     const amount = Math.max(0, Math.min(1, look.amount));
-    if (!amount || look.kind === "lensBlur" || look.kind === "chroma") continue;
+    if (!amount || look.kind === "lensBlur" || look.kind === "chroma" || look.kind === "fisheye" || look.kind === "grayscale") continue;
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, pw, ph); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.filter = "none";
     if (look.kind === "grain") {
       g.globalCompositeOperation = "overlay";
@@ -1190,13 +1151,14 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
   const k = ctx.getTransform().a; // world px → output px
   // corner pin: warped in perspective onto its four corners (in its own frame, before it turns)
   const pinH = it.kind === "line" || it.kind === "motion" || it.__reshape ? null : pinHAt(raw, t - raw.start);
-  const tilted = !!pinH || Math.abs(s.rx % 360) > 0.05 || Math.abs(s.ry % 360) > 0.05 || Math.abs(s.z) > 0.05;
+  const tilted = !!pinH || Math.abs(s.rx % 360) > 0.05 || Math.abs(s.ry % 360) > 0.05;
   // which side faces us: the corners' winding flips when the back is showing
   const [ax, ay] = project3D(s, -1, -1), [bx, by] = project3D(s, 1, -1), [cx2, cy2] = project3D(s, 1, 1);
   const back = (bx - ax) * (cy2 - ay) - (by - ay) * (cx2 - ax) < 0 && it.kind !== "text";
   // 1) paint it flat, with room around it for shadows, glow and overhanging text
   const pinReach = it.__reshape ? Math.max(0, ...it.__reshape.flatMap(([px, py]) => [-px, -py, px - it.w, py - it.h])) : 0; // a reshaped outline past its box
-  const margin = Math.ceil(Math.max(it.w, it.h) * 0.35 + 80 + pinReach + (it.look?.extrude ?? 0) + (it.look?.glow ?? 0) * 2 + (it.look?.shadow ?? 0) * 3);
+  const blurMargin = ((it.look?.blur ?? 0) + (s.blur ?? 0)) * 3;
+  const margin = Math.ceil(Math.max(it.w, it.h) * 0.35 + 80 + pinReach + blurMargin + (it.look?.extrude ?? 0) + (it.look?.glow ?? 0) * 2 + (it.look?.shadow ?? 0) * 3);
   const fw = it.w + margin * 2, fh = it.h + margin * 2;
   const q = Math.min(2 * k, Math.max(0.05, k * Math.max(0.25, s.scale) * (tilted ? 1.25 : 1)), 4096 / Math.max(fw, fh)); // flat canvas px per item px
   const flat = rs.flat, f = flat.getContext("2d")!;
@@ -1223,6 +1185,20 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
     f.drawImage(tmp, 0, 0, pw, ph, 0, 0, pw, ph);
     defs.innerHTML = "";
   }
+  const look = filterOf(it, s);
+  if (look !== "none") {
+    const tmp = rs.fxTmp, tg = tmp.getContext("2d")!;
+    if (tmp.width < pw || tmp.height < ph) { tmp.width = Math.max(tmp.width, pw); tmp.height = Math.max(tmp.height, ph); }
+    tg.setTransform(1, 0, 0, 1, 0, 0);
+    tg.clearRect(0, 0, tmp.width, tmp.height);
+    tg.globalAlpha = 1;
+    tg.globalCompositeOperation = "source-over";
+    tg.filter = scalePx(look, q);
+    tg.drawImage(flat, 0, 0, pw, ph, 0, 0, pw, ph);
+    tg.filter = "none";
+    f.clearRect(0, 0, flat.width, flat.height);
+    f.drawImage(tmp, 0, 0, pw, ph, 0, 0, pw, ph);
+  }
   if (it.kind === "image" || it.kind === "video") paintMediaLooks(f, flat, it, t - raw.start, rs, pw, ph, q);
   if (s.wipe) {
     const [x, y, w, h] = wipeArea(s.wipe);
@@ -1239,7 +1215,7 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity));
     ctx.globalCompositeOperation = BLEND[it.blend ?? "normal"] ?? (it.blend as GlobalCompositeOperation);
-    drawPlacedItem(ctx, flat, pw, ph, fw, fh, q, it, s, tilted, pinH, placed, rs, k);
+    drawPlacedItem(ctx, flat, pw, ph, q, it, s, tilted, pinH, placed, rs);
     ctx.restore();
   }
   if (s.whiteFlash) {
@@ -1253,7 +1229,7 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity * s.whiteFlash));
     ctx.globalCompositeOperation = "source-over";
-    drawPlacedItem(ctx, flash, pw, ph, fw, fh, q, it, s, tilted, pinH, placed, rs, k);
+    drawPlacedItem(ctx, flash, pw, ph, q, it, s, tilted, pinH, placed, rs);
     ctx.restore();
   }
   if (s.whiteFlashGlow) {
@@ -1261,7 +1237,7 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity * s.whiteFlashGlow));
     ctx.globalCompositeOperation = "source-over";
-    drawPlacedItem(ctx, glow, pw, ph, fw, fh, q, it, s, tilted, pinH, placed, rs, k);
+    drawPlacedItem(ctx, glow, pw, ph, q, it, s, tilted, pinH, placed, rs);
     ctx.restore();
   }
 }

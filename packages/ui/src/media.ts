@@ -122,11 +122,13 @@ export async function importFiles(files: File[]): Promise<Asset[]> {
   return out;
 }
 
-export function pickMedia(): Promise<File[]> {
+export function pickMedia(options: { multiple?: boolean; visualOnly?: boolean } = {}): Promise<File[]> {
   return new Promise((res) => {
     const inp = document.createElement("input");
     // Android's picker only uses the first type in a list (images only): there it lists every file; others are skipped on import
-    inp.type = "file"; inp.multiple = true; inp.accept = /Android/i.test(navigator.userAgent) ? "*/*" : "image/*,video/*,audio/*,.aac,.m4a";
+    inp.type = "file";
+    inp.multiple = options.multiple ?? true;
+    inp.accept = /Android/i.test(navigator.userAgent) ? "*/*" : options.visualOnly ? "image/*,video/*" : "image/*,video/*,audio/*,.aac,.m4a";
     inp.onchange = () => res([...(inp.files ?? [])]);
     inp.click();
   });
@@ -139,9 +141,10 @@ export function placeAsset(a: Asset, at?: number, pos?: { x: number; y: number }
   const auto = project.autoLength !== false;
   const start = Math.max(0, auto ? (project.items.length ? Math.min(at ?? t, project.duration) : 0) : Math.min(at ?? t, project.duration - 0.1));
   const len = a.kind === "image" ? 3 : Math.max(0.1, a.dur ?? 5);
-  const end = auto ? start + len : Math.min(project.duration, start + len);
+  const end = start + len;
   const audio = a.kind === "audio";
   edit((p: Project) => {
+    if (!auto) p.duration = Math.max(p.duration, end);
     const kind = audio ? "audio" : "video";
     const { trackId, lane } = placeItem(p, kind, start, end, useStore.getState().project.items.find((q) => q.id === useStore.getState().selected)?.trackId, () => uid(audio ? "A" : "V"));
     const s = a.w && a.h ? Math.min(p.width / a.w, p.height / a.h, a.kind === "image" ? 800 / Math.max(a.w, a.h) : Infinity) : 1;
@@ -162,8 +165,9 @@ export function placeAsset(a: Asset, at?: number, pos?: { x: number; y: number }
  * Keep a <video>/<audio> element in step with the playhead. `exact`: the video engine draws the paused frame
  * (and plays it backwards), so while paused the element only catches up once the playhead rests, ready to play.
  */
-export function useMediaSync(ref: React.RefObject<HTMLMediaElement | null>, item: Item, url: string | undefined, exact = false) {
-  const t = useStore((s) => s.t);
+export function useMediaSync(ref: React.RefObject<HTMLMediaElement | null>, item: Item, url: string | undefined, exact = false, timeOverride?: number) {
+  const playhead = useStore((s) => s.t);
+  const t = timeOverride ?? playhead;
   const playing = useStore((s) => s.playing);
   const muted = useStore((s) => { const tr = s.project.tracks.find((x) => x.id === item.trackId); return !!tr?.muted; });
   const vol = useStore((s) => volumeAt(s.project, item, s.t));
