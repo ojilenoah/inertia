@@ -362,7 +362,7 @@ button.chip:hover { color: var(--ink); }
 .fbar { position: absolute; z-index: 60; display: flex; gap: 2px; padding: 4px; border-radius: 8px; background: var(--panel); box-shadow: 0 12px 30px -10px rgba(0,0,0,.45), 0 0 0 1px var(--line); }
 .fbar .ib { width: 30px; height: 28px; }
 /* edit panel */
-.epanel { max-height: min(620px, calc(100vh - 16px)); }
+.epanel { max-height: calc(100vh - 16px); }
 .epanel .popbody { gap: 6px; }
 .rowc { min-width: 0; }
 .row .f2, .rowc .f2 { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: center; }
@@ -370,14 +370,19 @@ button.chip:hover { color: var(--ink); }
 .row .f2.wh, .rowc .f2.wh { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
 .pseg { padding: 2px; } .pseg button { min-width: 0; padding: 0 7px; }
 .pcolor { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.pcolor .sw { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(128,128,128,.45); }
+.pcolor .sw { width: 18px; height: 18px; border-radius: 0; box-shadow: inset 0 0 0 1px rgba(128,128,128,.45); }
 .pcolor .sw.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--ink); }
 .pcolor .sw.none { background: linear-gradient(135deg, transparent 45%, #d93838 45% 55%, transparent 55%), var(--panel); }
 .pcolor .sw.pick { position: relative; overflow: hidden; background: conic-gradient(#f44, #fd4, #4d6, #4bf, #84f, #f4b, #f44); cursor: pointer; }
+.pcolor .sw.brand { padding: 0; display: block; flex: none; overflow: hidden; }
 .pcolor .sw.pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .screen-color-picker { display: inline-grid; place-items: center; padding: 0; border: 0; color: var(--ink-2); background: transparent; cursor: pointer; }
 .screen-color-picker svg { display: block; width: 13px; height: 13px; }
-.pcolor .screen-color-picker.sw { flex: none; width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(128,128,128,.45); }
+.pcolor .screen-color-picker.sw { flex: none; width: 18px; height: 18px; border-radius: 0; box-shadow: inset 0 0 0 1px rgba(128,128,128,.45); }
+.screen-pick-overlay { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 24px; background: rgba(0,0,0,.55); }
+.screen-pick-dialog { max-width: 100%; max-height: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px; border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+.screen-pick-dialog p { margin: 0; font: 500 12px var(--sans); }
+.screen-pick-image { display: block; max-width: calc(100vw - 68px); max-height: calc(100vh - 116px); object-fit: contain; cursor: crosshair; }
 .psel { width: 100%; height: 28px; border-radius: 3px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--ink); padding: 0 6px; font: 500 12.5px var(--sans); }
 .ptext { width: 100%; resize: vertical; min-height: 54px; border-radius: 4px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--ink); padding: 8px; font: 500 13px var(--sans); outline: none; }
 .ptext:focus { border-color: var(--sel); }
@@ -623,7 +628,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb, input[type="range"]:foc
 .hopts button:hover { color: var(--ink); }
 .hopts button.on { color: var(--ink); background: var(--panel); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
 .hbgs { display: flex; align-items: center; gap: 7px; }
-.hbgs button { width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(128,128,128,.45); }
+.hbgs button { width: 16px; height: 16px; border-radius: 0; box-shadow: inset 0 0 0 1px rgba(128,128,128,.45); }
 .hbgs button.on { outline: 1.5px solid var(--ink); outline-offset: 2px; }
 .hcreate { align-self: flex-end; margin-top: auto; height: 38px; padding: 0 20px; border-radius: 10px; background: var(--brand); color: #fff; font: 600 13px var(--sans); transition: filter .15s, transform .15s; }
 .hcreate:hover { filter: brightness(1.08); }
@@ -752,7 +757,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb, input[type="range"]:foc
 .gseg2 button:hover { color: var(--ink); }
 .gseg2 button.on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.2); }
 .gcols { display: flex; gap: 6px; }
-.gcols button { width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(128,128,128,.5); }
+.gcols button { width: 16px; height: 16px; border-radius: 0; box-shadow: inset 0 0 0 1px rgba(128,128,128,.5); }
 .gcols button.on { outline: 1.5px solid var(--ink); outline-offset: 2px; }
 .gtog { min-width: 40px; padding: 3px 8px; border-radius: 10px; font: 600 10.5px var(--sans); background: var(--panel-3); color: var(--ink-3); }
 .gtog.on { background: var(--sel); color: #fff; }
@@ -954,7 +959,7 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 .bgtype button:hover { color: var(--ink); background: var(--panel-3); }
 .bgtype button.on { background: var(--sel); color: #fff; }
 .gcols { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.gcol { position: relative; width: 24px; height: 24px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(128,128,128,.45); display: grid; place-items: center; flex: none; }
+.gcol { position: relative; width: 24px; height: 24px; border-radius: 0; box-shadow: inset 0 0 0 1px rgba(128,128,128,.45); display: grid; place-items: center; flex: none; }
 .gcol input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
 .gcol .gdropper { opacity: 0; pointer-events: none; position: absolute; inset: 6px auto auto 6px; z-index: 2; width: 12px; height: 12px; border-radius: 3px; color: var(--ink); background: var(--panel); box-shadow: 0 0 0 1px var(--line-2); }
 .gcol .gdropper svg { width: 10px; height: 10px; }
@@ -1220,7 +1225,6 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 .bfonts { display: flex; flex-wrap: wrap; gap: 4px; }
 .bfonts button { height: 26px; padding: 0 9px; border-radius: 4px; font-size: 12.5px; color: var(--ink-2); background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .bfonts button.on { background: var(--ink); color: var(--panel); }
-.pcolor .sw.brand { border-radius: 4px; }
 .gcol.add { cursor: pointer; }
 /* markers: chapters and notes */
 .marker.chapter i { background: #7B4DFF !important; }
