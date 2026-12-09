@@ -3,8 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { LayerMove } from "@moshion/engine";
 import { rowBelow, keyTimes, moveLayer, ownValue, uid, addKey, fmtClock, itemHidden, keyLookAndText, layerAt, setLayerKey, stackCompare } from "@moshion/engine";
-import type { Asset, Item, Prop, ShapeSpec } from "@moshion/engine";
-import { SHAPES_LIST } from "@moshion/engine";
+import type { Asset, Item, Prop } from "@moshion/engine";
 import { deleteSelection, useStore } from "./store";
 import { sectionsFor } from "./EditPanel";
 import { groupOf, itemsInGroup } from "@moshion/engine";
@@ -33,23 +32,23 @@ export function layer(itemId: string, dir: LayerMove) {
 /** Kinds of item that can mask another (anything with an outline). */
 const MASKABLE = ["shape", "rect", "ellipse", "star", "image", "video", "text", "chart", "particles"];
 
-function replaceItem(itemId: string, replacement: { asset: Asset } | { shape: ShapeSpec; name: string }) {
+function replaceItem(itemId: string, asset: Asset) {
   const s = useStore.getState();
   const item = s.project.items.find((q) => q.id === itemId);
   if (!item) return;
 
   const oldName = item.name;
-  const newName = "asset" in replacement ? replacement.asset.name.replace(/\.[^.]+$/, "") : replacement.name;
+  const newName = asset.name.replace(/\.[^.]+$/, "");
   if (item.kind !== "shape" && item.kind !== "image" && item.kind !== "video") {
     s.toast("Only shapes, pictures and videos can be replaced this way");
     return;
   }
-  if ("asset" in replacement && replacement.asset.kind !== "image" && replacement.asset.kind !== "video") {
+  if (asset.kind !== "image" && asset.kind !== "video") {
     s.toast("Only pictures and videos can replace a track item");
     return;
   }
-  if ("asset" in replacement && replacement.asset.kind === "image" && !replacement.asset.url) {
-    s.toast(`Couldn't replace with ${replacement.asset.name}: image data is unavailable`);
+  if (asset.kind === "image" && !asset.url) {
+    s.toast(`Couldn't replace with ${asset.name}: image data is unavailable`);
     return;
   }
 
@@ -57,50 +56,20 @@ function replaceItem(itemId: string, replacement: { asset: Asset } | { shape: Sh
     const target = p.items.find((q) => q.id === itemId);
     if (!target) return;
 
-    if ("asset" in replacement) {
-      const a = replacement.asset;
-      const w = a.w && a.w > 0 ? a.w : 400;
-      const h = a.h && a.h > 0 ? a.h : 300;
-      const scale = Math.min(p.width / w, p.height / h, a.kind === "image" ? 800 / Math.max(w, h) : Infinity);
-      target.kind = a.kind;
-      target.name = newName;
-      target.w = Math.max(1, Math.round(w * scale));
-      target.h = Math.max(1, Math.round(h * scale));
-      target.fill = a.kind === "image" ? a.url! : "#000000";
-      target.tint = "--teal";
-      if (a.kind === "video") {
-        target.src = a.id;
-        target.mediaOffset = 0;
-        if (item.kind !== "video") delete target.numKeys?.volume;
-      } else {
-        delete target.src;
-        delete target.mediaOffset;
-        delete target.speed;
-        delete target.reverse;
-        delete target.volume;
-        delete target.fadeIn;
-        delete target.fadeOut;
-        delete target.duck;
-        delete target.numKeys?.volume;
-      }
-      delete target.shape;
-      delete target.shapeKeys;
-      delete target.fillGrad;
-      delete target.radius;
-      delete target.hollow;
-      delete target.trackers;
-      delete target.numKeys?.radius;
-      delete target.numKeys?.hollow;
-      delete target.colorKeys?.fill;
+    const w = asset.w && asset.w > 0 ? asset.w : 400;
+    const h = asset.h && asset.h > 0 ? asset.h : 300;
+    const scale = Math.min(p.width / w, p.height / h, asset.kind === "image" ? 800 / Math.max(w, h) : Infinity);
+    target.kind = asset.kind;
+    target.name = newName;
+    target.w = Math.max(1, Math.round(w * scale));
+    target.h = Math.max(1, Math.round(h * scale));
+    target.fill = asset.kind === "image" ? `url("${asset.url}")` : "#000000";
+    target.tint = "--teal";
+    if (asset.kind === "video") {
+      target.src = asset.id;
+      target.mediaOffset = 0;
+      if (item.kind !== "video") delete target.numKeys?.volume;
     } else {
-      const wide = ["arrow", "capsule", "chevron", "bubble"].includes(replacement.shape.type);
-      target.kind = "shape";
-      target.name = replacement.name;
-      target.w = wide ? 420 : 340;
-      target.h = wide && replacement.shape.type !== "chevron" ? 220 : 340;
-      target.fill = item.kind === "shape" ? item.fill : "#3A5BFF";
-      target.shape = structuredClone(replacement.shape);
-      target.tint = "--blue";
       delete target.src;
       delete target.mediaOffset;
       delete target.speed;
@@ -109,30 +78,34 @@ function replaceItem(itemId: string, replacement: { asset: Asset } | { shape: Sh
       delete target.fadeIn;
       delete target.fadeOut;
       delete target.duck;
-      delete target.trackers;
-      delete target.mediaLooks;
-      delete target.fit;
-      delete target.imgX;
-      delete target.imgY;
-      delete target.imgZoom;
-      delete target.fillGrad;
-      delete target.shapeKeys;
       delete target.numKeys?.volume;
-      delete target.colorKeys?.fill;
     }
+    delete target.shape;
+    delete target.shapeKeys;
+    delete target.fillGrad;
+    delete target.radius;
+    delete target.hollow;
+    delete target.trackers;
+    delete target.numKeys?.radius;
+    delete target.numKeys?.hollow;
+    delete target.colorKeys?.fill;
   });
   s.toast(`Replaced ${oldName} with ${newName}`);
 }
 
 async function replaceFromComputer(itemId: string) {
-  const [file] = await pickMedia({ multiple: false, visualOnly: true });
-  if (!file) return;
-  if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
-    useStore.getState().toast("Choose a picture or video to replace this item");
-    return;
+  try {
+    const [file] = await pickMedia({ multiple: false, visualOnly: true });
+    if (!file) return;
+    if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
+      useStore.getState().toast("Choose a picture or video to replace this item");
+      return;
+    }
+    const [asset] = await importFiles([file]);
+    if (asset) replaceItem(itemId, asset);
+  } catch (error) {
+    useStore.getState().toast(`Couldn't replace the item: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const [asset] = await importFiles([file]);
-  if (asset) replaceItem(itemId, { asset });
 }
 
 /** Right-click menu on the video canvas: stacking order and quick item actions. */
@@ -273,29 +246,7 @@ export function CanvasMenu() {
           )}
           {groupOf(project, it) && row(`Mask the whole group…`, "", () => setUI({ ctx: null, panel: { section: "transform", itemId: null, trackId: groupOf(project, it)!.id, x: ctx!.x, y: ctx!.y } }))}
           {row("Save as preset", "", () => savePreset(it))}
-          {(it.kind === "shape" || it.kind === "image" || it.kind === "video") && <button className="cm-row" onClick={() => setOpenSubmenu(openSubmenu === "replace" ? null : "replace")}>
-            <span>Replace with…</span><kbd className="cm-keep">{openSubmenu === "replace" ? "▴" : "▾"}</kbd>
-          </button>}
-          {openSubmenu === "replace" && (it.kind === "shape" || it.kind === "image" || it.kind === "video") && (
-            <div className="cm-masks">
-              <span className="cm-empty">Shapes</span>
-              {SHAPES_LIST.map((shape) => (
-                <button key={shape.type} className="cm-row" onClick={() => { replaceItem(it.id, { shape: shape.spec, name: shape.label }); close(); }}>
-                  <span>{shape.label}</span><kbd className="cm-keep">shape</kbd>
-                </button>
-              ))}
-              <span className="cm-empty">Media</span>
-              <button className="cm-row" onClick={() => { close(); void replaceFromComputer(it.id); }}>
-                <span>Choose from computer…</span><kbd className="cm-keep">image/video</kbd>
-              </button>
-              {project.assets?.filter((a) => a.kind === "image" || a.kind === "video").map((asset) => (
-                <button key={asset.id} className="cm-row" onClick={() => { replaceItem(it.id, { asset }); close(); }}>
-                  <span>{asset.name.replace(/\.[^.]+$/, "")}</span><kbd className="cm-keep">{asset.kind}</kbd>
-                </button>
-              ))}
-              {!project.assets?.some((a) => a.kind === "image" || a.kind === "video") && <span className="cm-empty">Import a picture or video in Media first</span>}
-            </div>
-          )}
+          {(it.kind === "shape" || it.kind === "image" || it.kind === "video") && row("Replace with…", "", () => { void replaceFromComputer(it.id); })}
           {keyTimes(it).length > 0 && row("Clear all keyframes", "", () => {
             const s = useStore.getState();
             s.edit((p) => { const x = p.items.find((q) => q.id === it.id); if (!x) return; for (const k of Object.keys(x.keys) as (keyof typeof x.keys)[]) { x.base[k] = ownValue(x, k, s.t); delete x.keys[k]; } delete x.lookKeys; delete x.textKeys; delete x.numKeys; delete x.colorKeys; delete x.shapeKeys; delete x.bentoKeys; x.fx?.forEach((f) => delete f.keys); });
