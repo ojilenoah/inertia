@@ -66,6 +66,17 @@ const why = (e: unknown) => {
   return m;
 };
 
+function storedMedia(project: Project) {
+  const refs = new Map<string, string>();
+  for (const asset of project.assets ?? []) {
+    if (asset.kind !== "image") refs.set(asset.id, asset.kind === "video" ? "video/*" : "audio/*");
+  }
+  for (const item of project.items) {
+    for (const file of item.model?.files ?? []) refs.set(file.id, file.type);
+  }
+  return [...refs].map(([id, type]) => ({ id, type }));
+}
+
 export async function putProject(p: Project, toDisk = true, updated = Date.now(), synced?: number) {
   if (deleted.has(p.id) || isStartupSample(p)) return;
   // never write picture references (from the quick-save copy) to the library or the files: put the pictures back
@@ -155,12 +166,12 @@ export async function syncWithDisk(): Promise<number> {
   // media: restore missing local copies from files, and save local copies to files
   const all = await listProjects();
   const seen = new Set<string>();
-  for (const e of all) for (const a of e.project.assets ?? []) {
-    if (a.kind === "image" || seen.has(a.id)) continue;
-    seen.add(a.id);
-    const local = await mediaBlob(a.id);
-    if (local) await writeMedia(a.id, local).catch(() => {});
-    else { const b = await readMedia(a.id, a.kind === "video" ? "video/*" : "audio/*"); if (b) await putMediaBlob(a.id, b).catch(() => {}); }
+  for (const e of all) for (const media of storedMedia(e.project)) {
+    if (seen.has(media.id)) continue;
+    seen.add(media.id);
+    const local = await mediaBlob(media.id);
+    if (local) await writeMedia(media.id, local).catch(() => {});
+    else { const b = await readMedia(media.id, media.type); if (b) await putMediaBlob(media.id, b).catch(() => {}); }
   }
   return added;
 }
@@ -200,10 +211,10 @@ export async function bringInOldProjects(): Promise<number> {
     const e = lib.find((x) => x.id === o.project.id);
     if (e && e.updated >= o.updated) continue; // already here and newer
     await putProject(o.project, true, o.updated); n++;
-    for (const a of o.project.assets ?? []) {
-      if (a.kind === "image" || (await mediaBlob(a.id))) continue;
-      const bytes = await readOldMedia(a.id);
-      if (bytes) await putMediaBlob(a.id, new Blob([bytes as BlobPart], { type: a.kind === "video" ? "video/*" : "audio/*" })).catch(() => {});
+    for (const media of storedMedia(o.project)) {
+      if (await mediaBlob(media.id)) continue;
+      const bytes = await readOldMedia(media.id);
+      if (bytes) await putMediaBlob(media.id, new Blob([bytes as BlobPart], { type: media.type })).catch(() => {});
     }
   }
   return n;

@@ -126,7 +126,7 @@ function itemSegs(project: Project, it: Item): Seg[] {
         scrub("w", "W", 2, field(id, (x) => x.w, (x, v) => { x.w = Math.max(4, Math.round(v)); }), px),
         scrub("h", "H", 2, field(id, (x) => x.h, (x, v) => { x.h = Math.max(4, Math.round(v)); }), px),
       ]),
-      ...(it.kind === "rect" || it.kind === "image" ? [scrub("radius", "Round", 1, field(id, (x) => Math.min(x.radius ?? 0, Math.min(x.w, x.h) / 2), (x, v) => { x.radius = Math.max(0, Math.round(v)); }), px)] : []),
+      ...(it.kind === "rect" || it.kind === "image" || it.kind === "video" ? [scrub("radius", "Round", 1, field(id, (x) => Math.min(x.radius ?? 0, Math.min(x.w, x.h) / 2), (x, v) => { x.radius = Math.max(0, Math.round(v)); }), px)] : []),
     ] },
     { id: "opacity", label: "Opacity & blend", icon: "drop", subs: [
       scrub("opacity", "Opac", 0.005, { get: P("opacity").get, set: (v) => P("opacity").set(Math.min(Math.max(v, 0), 1)) }, pct),
@@ -147,7 +147,7 @@ function itemSegs(project: Project, it: Item): Seg[] {
     scrub("ls", "Space", 0.002, field(id, (x) => x.letterSpacing ?? -0.04, (x, v) => { x.letterSpacing = Math.min(Math.max(v, -0.2), 0.5); }), (v) => v.toFixed(2)),
     ...["#111111", "#FFFFFF", "#E0571A"].map((c): Sub => ({ kind: "swatch", id: "tc" + c, label: c, color: c, on: (it.color ?? "").toLowerCase() === c.toLowerCase(), run: () => edit((d) => { d.items.find((x) => x.id === id)!.color = c; }) })),
   ] });
-  if (it.kind !== "text") segs.push({ id: "fill", label: "Fill · frame", icon: "frame", subs: [
+  if (it.kind !== "text" && it.kind !== "model") segs.push({ id: "fill", label: "Fill · frame", icon: "frame", subs: [
     ...SWATCHES.slice(0, 5).map((c): Sub => ({ kind: "swatch", id: "f" + c, label: c, color: c, on: it.fill.toLowerCase() === c.toLowerCase(), run: () => edit((d) => { d.items.find((x) => x.id === id)!.fill = c; }) })),
     { kind: "action", id: "img", label: "Image", close: true, run: () => pickImage((url, name) => { edit((d) => { d.items.find((x) => x.id === id)!.fill = `url("${url}")`; }); toast(`${name} placed inside ${it.name}`); }) },
   ] });
@@ -156,7 +156,7 @@ function itemSegs(project: Project, it: Item): Seg[] {
   ] });
   segs.push({ id: "keys", label: "Keyframes", icon: "diamond", subs: [
     { kind: "toggle", id: "graph", label: "Graph", on: st().ui.graph, run: () => { select(id); setUI({ graph: !st().ui.graph }); } },
-    { kind: "action", id: "keyall", label: "Key all", run: () => { edit((d) => { const x = d.items.find((q) => q.id === id)!; (["x", "y", "rz", "scale", "opacity"] as Prop[]).forEach((p) => addKey(x, p, st().t - x.start)); }); toast("Keys set at the playhead"); } },
+    { kind: "action", id: "keyall", label: "Key all", run: () => { edit((d) => { const x = d.items.find((q) => q.id === id)!; const props: Prop[] = x.kind === "model" ? ["x", "y", "z", "rx", "ry", "rz", "scale", "opacity"] : ["x", "y", "rz", "scale", "opacity"]; props.forEach((p) => addKey(x, p, st().t - x.start)); }); toast("Keys set at the playhead"); } },
     { kind: "action", id: "clear", label: "Clear", run: () => { edit((d) => { const x = d.items.find((q) => q.id === id)!; for (const p of Object.keys(x.keys) as Prop[]) { x.base[p] = ownValue(x, p, st().t); delete x.keys[p]; } }); toast("Keyframes cleared"); } },
   ] });
   segs.push({ id: "group", label: "Group", icon: "group", off: !group, subs: group ? [

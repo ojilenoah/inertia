@@ -1840,13 +1840,16 @@ function Filmstrip({ item, w, h }: { item: Item; w: number; h: number }) {
 function Wave({ item, w }: { item: Item; w: number }) {
   const pk = usePeaks(item.src);
   if (!pk || w < 8) return null;
-  const n = Math.min(400, Math.max(8, Math.round(w / 3))), len = item.end - item.start, sp = item.speed ?? 1, off = item.mediaOffset ?? 0;
-  const ys = Array.from({ length: n }, (_, i) => {
-    let mt = off + ((i + 0.5) / n) * len * sp;
-    if (item.reverse) mt = pk.dur - mt;
-    const v = pk.peaks[Math.floor(mt * PEAKS_PER_SEC)] ?? 0;
-    return Math.min(1, v * 1.4);
-  });
-  const d = ys.map((v, i) => `M${((i + 0.5) / n) * 100} ${50 - v * 46}V${50 + v * 46}`).join("");
+  const n = Math.min(1200, Math.max(8, Math.ceil(w / 2))), len = item.end - item.start;
+  const d = Array.from({ length: n }, (_, i) => {
+    const local0 = (i / n) * len, local1 = ((i + 1) / n) * len;
+    const media0 = mediaTimeE(item, local0, pk.dur), media1 = mediaTimeE(item, local1, pk.dur);
+    const first = Math.max(0, Math.floor(Math.min(media0, media1) * PEAKS_PER_SEC));
+    const last = Math.min(pk.min.length - 1, Math.ceil(Math.max(media0, media1) * PEAKS_PER_SEC));
+    let lo = 0, hi = 0;
+    for (let j = first; j <= last; j++) { lo = Math.min(lo, pk.min[j]); hi = Math.max(hi, pk.max[j]); }
+    const x = ((i + 0.5) / n) * 100;
+    return `M${x} ${50 - Math.min(1, hi * 1.4) * 46}V${50 - Math.max(-1, lo * 1.4) * 46}`;
+  }).join("");
   return <svg className="wave" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={d} vectorEffect="non-scaling-stroke" /></svg>;
 }

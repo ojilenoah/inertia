@@ -14,62 +14,54 @@ function dragger(e: React.PointerEvent, onMove: (dx: number, dy: number, ev: Poi
   addEventListener("pointermove", mv); addEventListener("pointerup", up);
 }
 
-/**
- * 3D transform gizmo drawn over the selected item: coloured arrows move it along
- * X / Y / Z, coloured rings rotate it around X / Y / Z. Everything is auto-keyed.
- */
+/** Screen-space X/Y arrows and a depth handle for the selected 3D model. */
 export function Gizmo3D({ itemId, s, k }: { itemId: string; s: ItemState; k: number }) {
   const P = (p: Prop) => pickedProp(itemId, undefined, p);
-  const cx = s.x * k, cy = s.y * k, R = 62;
-  const move = (p: Prop, fn: (dx: number, dy: number) => number) => (e: React.PointerEvent) => {
-    const a = P(p), v0 = a.get();
-    dragger(e, (dx, dy, ev) => a.set(Math.round(v0 + fn(dx, dy) * (ev.shiftKey ? 0.2 : 1))));
-  };
-  const turn = (p: Prop, fn: (dx: number, dy: number) => number) => (e: React.PointerEvent) => {
-    const a = P(p), v0 = a.get();
-    dragger(e, (dx, dy, ev) => { let v = v0 + fn(dx, dy); if (ev.shiftKey) v = Math.round(v / 15) * 15; a.set(Math.round(v * 10) / 10); });
-  };
-  const turnZ = (e: React.PointerEvent) => {
-    const a = P("rz"), v0 = a.get();
-    const r = (e.currentTarget as SVGElement).ownerSVGElement!.getBoundingClientRect();
-    const ox = r.left + r.width / 2, oy = r.top + r.height / 2;
-    const a0 = Math.atan2(e.clientY - oy, e.clientX - ox);
-    dragger(e, (_dx, _dy, ev) => {
-      let v = v0 + ((Math.atan2(ev.clientY - oy, ev.clientX - ox) - a0) * 180) / Math.PI;
-      if (ev.shiftKey) v = Math.round(v / 15) * 15;
-      a.set(Math.round(v * 10) / 10);
+  const scale = Math.max(0.02, k);
+  const axes = [
+    { p: "x" as const, label: "X", color: C.x, base: [1, 0, 0] as V3 },
+    { p: "y" as const, label: "Y", color: C.y, base: [0, -1, 0] as V3 },
+    { p: "z" as const, label: "Z", color: C.z, base: [0, 0, 1] as V3 },
+  ].map((axis) => ({ ...axis, direction: rotate(axis.base, s.rx, s.ry, s.rz) }));
+  const move = (direction: V3) => (e: React.PointerEvent) => {
+    const channels = (["x", "y", "z"] as const).map((p) => P(p));
+    const initial = channels.map((channel) => channel.get());
+    const projectedLength2 = direction[0] ** 2 + direction[1] ** 2;
+    dragger(e, (dx, dy, ev) => {
+      const step = projectedLength2 > 0.1
+        ? (dx * direction[0] + dy * direction[1]) / (scale * projectedLength2)
+        : (-dy / scale) * (direction[2] >= 0 ? 1 : -1);
+      const amount = step * (ev.shiftKey ? 0.2 : 1);
+      channels.forEach((channel, i) => channel.set(Math.round((initial[i] + direction[i] * amount) * 10) / 10));
     });
   };
-  const arrow = (x2: number, y2: number, col: string, label: string, onDown: (e: React.PointerEvent) => void, tip: string) => (
-    <g className="gz" onPointerDown={onDown}>
-      <title>{tip}</title>
+  const arrow = (x2: number, y2: number, col: string, label: string, onDown: (e: React.PointerEvent) => void) => (
+    <g key={label} className="gz" onPointerDown={onDown}>
+      <title>{`Move along local ${label} · Shift for fine adjustment`}</title>
       <line x1={0} y1={0} x2={x2} y2={y2} stroke="transparent" strokeWidth={14} />
       <line x1={0} y1={0} x2={x2} y2={y2} stroke={col} strokeWidth={2.5} />
       <circle cx={x2} cy={y2} r={8} fill={col} />
       <text x={x2} y={y2 + 3.5} textAnchor="middle" className="gzl">{label}</text>
     </g>
   );
+  const handle = (axis: (typeof axes)[number]) => {
+    const projectedLength = Math.hypot(axis.direction[0], axis.direction[1]);
+    const onDown = move(axis.direction);
+    if (projectedLength < 0.32) {
+      return (
+        <g key={axis.p} className="gz" onPointerDown={onDown}>
+          <title>{`Move along local ${axis.label} (depth) · drag up/down · Shift for fine adjustment`}</title>
+          <circle r={16} fill="transparent" stroke="transparent" strokeWidth={12} />
+          <circle r={10} fill={axis.color} stroke="#fff" strokeWidth={1.5} />
+          <text y={3.5} textAnchor="middle" className="gzl">{axis.label}</text>
+        </g>
+      );
+    }
+    return arrow(axis.direction[0] / projectedLength * 88, axis.direction[1] / projectedLength * 88, axis.color, axis.label, onDown);
+  };
   return (
-    <svg className="gizmo" style={{ left: cx - 110, top: cy - 110 }} width={220} height={220} viewBox="-110 -110 220 220">
-      <g className="gz" onPointerDown={turn("rx", (_dx, dy) => -dy * 0.6)}>
-        <title>Rotate around X (drag up/down) · Shift snaps 15°</title>
-        <ellipse rx={R * 0.32} ry={R} fill="none" stroke="transparent" strokeWidth={12} />
-        <ellipse rx={R * 0.32} ry={R} fill="none" stroke={C.x} strokeWidth={2} opacity={0.85} />
-      </g>
-      <g className="gz" onPointerDown={turn("ry", (dx) => dx * 0.6)}>
-        <title>Rotate around Y (drag left/right) · Shift snaps 15°</title>
-        <ellipse rx={R} ry={R * 0.32} fill="none" stroke="transparent" strokeWidth={12} />
-        <ellipse rx={R} ry={R * 0.32} fill="none" stroke={C.y} strokeWidth={2} opacity={0.85} />
-      </g>
-      <g className="gz" onPointerDown={turnZ}>
-        <title>Rotate around Z (drag around the ring) · Shift snaps 15°</title>
-        <circle r={R + 14} fill="none" stroke="transparent" strokeWidth={12} />
-        <circle r={R + 14} fill="none" stroke={C.z} strokeWidth={2} opacity={0.85} />
-      </g>
-      {arrow(96, 0, C.x, "X", move("x", (dx) => dx / k), "Move along X")}
-      {arrow(0, -96, C.y, "Y", move("y", (_dx, dy) => dy / k), "Move along Y")}
-      {arrow(-62, 62, C.z, "Z", move("z", (dx, dy) => (-dx + dy) / Math.SQRT2 / k), "Move in depth (Z): drag toward you or away")}
-      <circle r={5} fill="#fff" stroke="#111" strokeWidth={1.5} />
+    <svg className="gizmo" style={{ left: s.x - 110 / scale, top: s.y - 110 / scale }} width={220 / scale} height={220 / scale} viewBox="-110 -110 220 220" aria-label="3D position gizmo">
+      {axes.map(handle)}
     </svg>
   );
 }
@@ -107,10 +99,13 @@ export function RotationGimbal({ itemId, trackId, s, onExit, inline }: { itemId:
     st.toast(`Facing ${pos ? "+" : "−"}${a.toUpperCase()}`);
   };
   const tumble = (e: React.PointerEvent) => {
-    const rx = P("rx"), ry = P("ry"), rx0 = rx.get(), ry0 = ry.get();
+    const chans = (["rx", "ry", "rz"] as const).map((q) => P(q));
+    const e0 = chans.map((c) => c.get()) as [number, number, number];
+    const M0 = turnMatrix(...e0);
     dragger(e, (dx, dy, ev) => {
       const f = ev.shiftKey ? 0.2 : 0.8;
-      rx.set(Math.round((rx0 - dy * f) * 10) / 10); ry.set(Math.round((ry0 + dx * f) * 10) / 10);
+      const out = turnAngles(mulM(turnMatrix(-dy * f, dx * f, 0), M0), e0);
+      out.forEach((v, i) => { if (Math.abs(v - chans[i].get()) > 1e-3) chans[i].set(Math.round(v * 10) / 10); });
     });
   };
   const spin = (e: React.PointerEvent) => {

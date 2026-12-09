@@ -19,10 +19,11 @@ import { groupOf, groupValues, itemState, itemsInGroup, ownValue, pieceFx, setVa
 import { prop } from "./EditTools";
 import { useStore } from "./store";
 import { Icon } from "./Icon";
-import { RotationGimbal } from "./Gizmo";
+import { Gizmo3D, RotationGimbal } from "./Gizmo";
 import { Fader } from "./Fader";
 import { BackgroundLayer, LookOverlays, MediaLookOverlays, looksTransform, mediaLooksFilter } from "./Looks";
 import { placeAsset, useMediaSync, useMediaURL } from "./media";
+import { createModelViewport, MODEL_CANVAS_SCALE } from "./model3d";
 import { ExactFrame, useVideoSource } from "./videoview";
 import { videoSource } from "./videoengine";
 import { GridButton, GridOverlay } from "./Grid";
@@ -37,6 +38,51 @@ import { depthStep, itemOutline, lookShadows, maskClipPath, maskFollowers, maskI
  * A video clip. Playing forwards, the <video> element plays it (with its sound); paused, scrubbing or playing
  * backwards, the video engine draws the exact frame for the playhead over it (the same frame the export uses).
  */
+function ModelItemView({ item, state, style, selected }: { item: Item; state: ItemState; style: React.CSSProperties; selected?: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const viewport = useRef<Awaited<ReturnType<typeof createModelViewport>> | null>(null);
+  const latest = useRef({ item, state, selected });
+  const [error, setError] = useState<string | null>(null);
+  latest.current = { item, state, selected };
+  const signature = item.model ? `${item.model.format}:${item.model.files.map((file) => file.id).join("|")}` : "";
+
+  useEffect(() => {
+    let cancelled = false;
+    const target = canvas.current;
+    if (!target) return;
+    if (!item.model) { setError("This model is missing its imported files."); return; }
+    setError(null);
+    createModelViewport(target, item.model).then((view) => {
+      if (cancelled) { view.dispose(); return; }
+      viewport.current = view;
+      const current = latest.current;
+      view.render(current.item, current.state, Math.min(2, window.devicePixelRatio || 1), current.selected);
+    }).catch((e: unknown) => {
+      if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+    });
+    return () => { cancelled = true; viewport.current?.dispose(); viewport.current = null; };
+  }, [item.id, signature]);
+
+  useEffect(() => {
+    viewport.current?.render(item, state, Math.min(2, window.devicePixelRatio || 1), selected);
+  }, [item, state.x, state.y, state.z, state.rx, state.ry, state.rz, state.scale, state.opacity, item.w, item.h, selected]);
+
+  const margin = `${(1 - MODEL_CANVAS_SCALE) * 50}%`;
+  const canvasSize = `${MODEL_CANVAS_SCALE * 100}%`;
+  return (
+    <div className="obj" data-id={item.id} style={{
+      ...style,
+      transform: `perspective(${ITEM_PERSPECTIVE}px) translateZ(${state.z}px) scale(${state.scale})`,
+      transformOrigin: "center center",
+      borderRadius: 0,
+      overflow: "visible",
+    }}>
+      <canvas ref={canvas} style={{ position: "absolute", left: margin, top: margin, display: "block", width: canvasSize, height: canvasSize, pointerEvents: "auto" }} />
+      {error && <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", padding: 8, color: "#b42318", background: "#ffffffdd", fontSize: 12, textAlign: "center" }}>{error}</span>}
+    </div>
+  );
+}
+
 function VideoFace({ item }: { item: Item }) {
   const url = useMediaURL(item.src);
   const ref = useRef<HTMLVideoElement>(null);
@@ -120,7 +166,7 @@ function screenPoint(s: ItemState, u: number, v: number): [number, number] {
 }
 
 /** Items that can be corner-pinned (lines and paths have their own points; sound and the camera aren't drawn). */
-export const PINNABLE = (it: Item) => !["line", "motion", "audio", "camera"].includes(it.kind);
+export const PINNABLE = (it: Item) => !["line", "motion", "audio", "camera", "model"].includes(it.kind);
 
 /** Not turned in 3D: drawn as a plain 2D layer, which the browser redraws sharp at any size. */
 const isFlat = (s: ItemState) => Math.abs(s.rx % 360) < 0.01 && Math.abs(s.ry % 360) < 0.01 && Math.abs(s.z) < 0.01;
@@ -411,7 +457,7 @@ function borderD(it: Item): string {
   return `M${r} 0H${w - r}A${r} ${r} 0 0 1 ${w} ${r}V${h - r}A${r} ${r} 0 0 1 ${w - r} ${h}H${r}A${r} ${r} 0 0 1 0 ${h - r}V${r}A${r} ${r} 0 0 1 ${r} 0Z`;
 }
 
-type ItemViewProps = { item: Item; s: ItemState; editing: boolean; cropping: boolean; local?: number; extra?: React.CSSProperties };
+type ItemViewProps = { item: Item; s: ItemState; editing: boolean; cropping: boolean; local?: number; extra?: React.CSSProperties; selected?: boolean };
 
 function ItemView(props: ItemViewProps) {
   const { s } = props;
@@ -443,7 +489,7 @@ function FlashGlowFilter({ id, width, height, radius, color }: { id: string; wid
   </svg>;
 }
 
-function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, flashOverlay = false, glowOverlay = false }: ItemViewProps & { flashOverlay?: boolean; glowOverlay?: boolean }) {
+function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selected, flashOverlay = false, glowOverlay = false }: ItemViewProps & { flashOverlay?: boolean; glowOverlay?: boolean }) {
   const videoFrame = useVideoFrame(raw.kind === "text" && raw.textFill?.kind === "video" ? raw.textFill.src : undefined, raw);
   const imgSize = useImageSize(raw.kind === "text" && raw.textFill?.kind === "image" ? raw.textFill.url : undefined);
   // look and text as they are at this moment (they can have keyframes)
@@ -484,6 +530,7 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, flash
       ...(maskLayers.length > 1 ? { maskComposite: "intersect" as const, WebkitMaskComposite: "source-in" as const } : {}),
     } : {}),
   };
+  if (item.kind === "model") return <ModelItemView item={raw} state={s} style={{ ...style, borderRadius: 0 }} selected={selected} />;
   if (item.kind === "text") {
     const align = item.align ?? "left";
     const grad = item.textGradient;
@@ -1582,7 +1629,7 @@ export function Viewer() {
                   ))}
                   {ui.onion && maskOf(project, it) && <ItemView key={`${it.id}~whole`} item={{ ...it, id: `${it.id}~whole` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ opacity: 0.22, pointerEvents: "none" }} />}
                   <TextMaskDefs project={project} item={it} s={s} t={tt} />
-                  <ItemView item={it} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} extra={{ clipPath: clip, ...(textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
+                  <ItemView item={it} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} selected={it.id === selected && ui.multi.length < 2} extra={{ clipPath: clip, ...(textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
                   {path && <>
                     <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} />
                     {!!s.whiteFlash && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} flashOverlay />}
@@ -1721,7 +1768,7 @@ export function Viewer() {
             {sel && PINNABLE(sel) && selState?.visible && ui.multi.length < 2 && (ui.pinning === sel.id || isPinned(sel)) && (
               <PinEditor item={sel} s={selState} k={k} edit={ui.pinning === sel.id} />
             )}
-            {sel && sel.kind !== "motion" && !(sel.kind === "line" && (sel.line?.pts.length ?? 0) < 2) &&
+            {sel && sel.kind !== "model" && sel.kind !== "motion" && !(sel.kind === "line" && (sel.line?.pts.length ?? 0) < 2) &&
               !(sel.kind === "bento" && (ui.pinning === sel.id || isPinned(sel))) && selState?.visible && ui.cropping !== sel.id && (
               <div
                 className={"selbox" + (ui.pinning === sel.id ? " pinning" : "")}
@@ -1740,6 +1787,9 @@ export function Viewer() {
                 </>}
 
               </div>
+            )}
+            {ui.mode3d && sel?.kind === "model" && selState?.visible && ui.multi.length < 2 && (
+              <Gizmo3D itemId={sel.id} s={selState} k={k * camZoom} />
             )}
            </div>
           </div>
