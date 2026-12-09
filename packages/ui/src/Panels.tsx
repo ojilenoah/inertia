@@ -4,6 +4,7 @@ import { activeBackground, fmtTimecode, placeItem, uid } from "@moshion/engine";
 import { isVertical, useStore } from "./store";
 import { putProject } from "./library";
 import { importFiles, pickMedia, placeAsset } from "./media";
+import { import3DModel } from "./model3d";
 import { addCamera, addMotion } from "./MotionPath";
 import { HistoryButton, RedoButton, UndoButton } from "./History";
 import { ShapePicker, addLine } from "./Shapes";
@@ -315,7 +316,7 @@ export function Rail() {
         useStore.getState().setUI({ assets: true });
         if (added.length === 1) placeAsset(added[0]);
       }}><Icon name="plus" /></button>}
-      <button className="ib" title="Import .obj 3D model (coming next)" aria-label="Import 3D model" onClick={() => useStore.getState().toast("3D models (.obj) come with the WebGL renderer")}><Icon name="cube" /></button>
+      <button className="ib" title="Import an FBX, glTF or GLB model (10 MB maximum)" aria-label="Import 3D model" onClick={() => void import3DModel()}><Icon name="cube" /></button>
     </nav>
   );
 }

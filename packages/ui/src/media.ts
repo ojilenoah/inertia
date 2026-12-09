@@ -4,6 +4,7 @@ import { mediaTime, placeItem, uid, volumeAt } from "@moshion/engine";
 import { useStore } from "./store";
 import { readImage } from "./persist";
 import { readMedia, writeMedia } from "./disk";
+import { audioBufferToWav, decodeAudioBlob, isRawAac } from "./audiodecode";
 
 /* ---------------- big media (video, audio) lives in IndexedDB; images stay inline ---------------- */
 const DB = "moshion-media", STORE = "blobs";
@@ -28,7 +29,21 @@ const urls = new Map<string, string>();
 const loading = new Map<string, Promise<string | null>>();
 function load(id: string): Promise<string | null> {
   if (urls.has(id)) return Promise.resolve(urls.get(id)!);
-  if (!loading.has(id)) loading.set(id, getBlob(id).then((b) => { if (!b) return null; const u = URL.createObjectURL(b); urls.set(id, u); return u; }).catch(() => null));
+  if (!loading.has(id)) loading.set(id, getBlob(id).then(async (b) => {
+    if (!b) return null;
+    let playable = b;
+    if (isRawAac(b)) {
+      try {
+        playable = audioBufferToWav(await decodeAudioBlob(b, new OfflineAudioContext(1, 1, 44100)));
+      } catch (error) {
+        useStore.getState().toast(`Couldn't decode AAC audio: ${error instanceof Error ? error.message : "unknown error"}`);
+        return null;
+      }
+    }
+    const u = URL.createObjectURL(playable);
+    urls.set(id, u);
+    return u;
+  }).catch(() => null));
   return loading.get(id)!;
 }
 
@@ -61,24 +76,49 @@ function imgSize(url: string): Promise<{ w: number; h: number }> {
 /** Add files to the project's media. Returns the new assets. */
 export async function importFiles(files: File[]): Promise<Asset[]> {
   const out: Asset[] = [];
+  const failures: string[] = [];
   for (const f of files) {
     const id = uid("asset");
     if (f.type.startsWith("image/")) {
       const url = await readImage(f);
       const { w, h } = await imgSize(url);
       out.push({ id, name: f.name, kind: "image", url, w, h });
-    } else if (f.type.startsWith("video/") || f.type.startsWith("audio/")) {
-      const kind = f.type.startsWith("video/") ? "video" : "audio";
-      await putBlob(id, f);
-      writeMedia(id, f).catch(() => {}); // also keep a copy next to the project files
-      const u = URL.createObjectURL(f); urls.set(id, u);
-      const m = await meta(u, kind);
-      out.push({ id, name: f.name, kind, dur: m.dur, w: m.w, h: m.h });
+    } else {
+      const aac = /\.(aac|m4a)$/i.test(f.name);
+      const audio = f.type.startsWith("audio/") || aac;
+      const video = !audio && f.type.startsWith("video/");
+      if (!audio && !video) continue;
+      const kind = video ? "video" : "audio";
+      const rawAac = audio && (/\.aac$/i.test(f.name) || isRawAac(f));
+      const stored = rawAac && !isRawAac(f) ? f.slice(0, f.size, "audio/aac") : f;
+      let playable = stored, dur: number, w: number | undefined, h: number | undefined;
+      if (rawAac) {
+        try {
+          const decoded = await decodeAudioBlob(stored, new OfflineAudioContext(1, 1, 44100));
+          playable = audioBufferToWav(decoded);
+          dur = decoded.duration;
+        } catch (error) {
+          failures.push(`${f.name}: ${error instanceof Error ? error.message : "unknown error"}`);
+          continue;
+        }
+      } else {
+        const u = URL.createObjectURL(stored);
+        const m = await meta(u, kind);
+        dur = m.dur; w = m.w; h = m.h;
+      }
+      await putBlob(id, stored);
+      writeMedia(id, stored).catch(() => {}); // also keep a copy next to the project files
+      urls.set(id, URL.createObjectURL(playable));
+      out.push({ id, name: f.name, kind, dur, w, h });
     }
   }
   if (out.length) useStore.getState().edit((p) => { (p.assets ??= []).push(...out); });
   const skipped = files.length - out.length;
-  useStore.getState().toast(out.length ? `${out.length} added to Media${skipped ? ` · ${skipped} not supported` : ""}` : "Only images, videos and audio can be imported");
+  const unsupported = skipped - failures.length;
+  const failureMessage = failures.length ? ` · Couldn't decode ${failures.join("; ")}` : "";
+  useStore.getState().toast(out.length
+    ? `${out.length} added to Media${unsupported ? ` · ${unsupported} not supported` : ""}${failureMessage}`
+    : failures.length ? `Couldn't import ${failures.join("; ")}` : "Only images, videos and audio can be imported");
   return out;
 }
 
@@ -86,7 +126,7 @@ export function pickMedia(): Promise<File[]> {
   return new Promise((res) => {
     const inp = document.createElement("input");
     // Android's picker only uses the first type in a list (images only): there it lists every file; others are skipped on import
-    inp.type = "file"; inp.multiple = true; inp.accept = /Android/i.test(navigator.userAgent) ? "*/*" : "image/*,video/*,audio/*";
+    inp.type = "file"; inp.multiple = true; inp.accept = /Android/i.test(navigator.userAgent) ? "*/*" : "image/*,video/*,audio/*,.aac,.m4a";
     inp.onchange = () => res([...(inp.files ?? [])]);
     inp.click();
   });

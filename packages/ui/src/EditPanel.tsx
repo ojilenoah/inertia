@@ -134,7 +134,7 @@ const SECTIONS: { id: PanelSection; label: string; icon: string; when?: (it: Ite
   { id: "shape", label: "Shape", icon: "shapes", when: (it) => ["shape", "rect", "ellipse", "star"].includes(it.kind) && !it.line?.closed },
   { id: "bento", label: "Bento grid", icon: "grid", when: (it) => it.kind === "bento" },
   { id: "line", label: "Line", icon: "line", when: (it) => it.kind === "line" || !!it.line },
-  { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !["text", "line", "chart", "particles", "bento"].includes(it.kind) },
+  { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !["text", "line", "chart", "particles", "bento", "model"].includes(it.kind) },
   { id: "transform", label: "Position, size & 3D", icon: "cube" },
   { id: "effects", label: "Effects, opacity & blend", icon: "sparkle" },
   { id: "layer", label: "Layer", icon: "layers" },
@@ -175,7 +175,9 @@ export function TrackBar() {
   const t = useStore((x) => x.t);
   const groupTimes = (g: { keys?: Partial<Record<Prop, { t: number }[]>> }) => [...new Set(Object.values(g.keys ?? {}).flatMap((ks) => ks?.map((k) => k.t) ?? []))];
   const onKey = item ? keyAt(keyTimes(item), t - item.start) : group ? keyAt(groupTimes(group), t) : null;
-  const KEY_DEFAULT: Prop[] = ["x", "y", "scale", "rz", "opacity"];
+  const KEY_DEFAULT: Prop[] = item?.kind === "model"
+    ? ["x", "y", "z", "rx", "ry", "rz", "scale", "opacity"]
+    : ["x", "y", "scale", "rz", "opacity"];
   const addKeyHere = () => {
     if (item) {
       st().edit((d) => {
@@ -1574,7 +1576,7 @@ export function EditPanel() {
             {["image", "video"].includes(item.kind) && <>
               <Row label="Hollow"><Slider value={numAt(item, "hollow", t - item.start)} min={0} max={Math.round(Math.min(item.w, item.h) / 2)} fmt={(v) => (v ? `${Math.round(v)}px rim` : "Solid")} onChange={(v) => setF((it) => { setNum(it, "hollow", st().t, Math.round(v)); }, false)} /></Row>
             </>}
-            {(item.kind === "rect" || item.kind === "image") && <Row label="Corners"><Slider value={Math.min(item.radius ?? 0, Math.min(item.w, item.h) / 2)} min={0} max={Math.round(Math.min(item.w, item.h) / 2)} onChange={(v) => setF((it) => { it.radius = v; }, false)} /></Row>}
+            {(item.kind === "rect" || item.kind === "image" || item.kind === "video") && <Row label="Corners"><Slider value={Math.min(item.radius ?? 0, Math.min(item.w, item.h) / 2)} min={0} max={Math.round(Math.min(item.w, item.h) / 2)} onChange={(v) => setF((it) => { it.radius = v; }, false)} /></Row>}
             <div className="psub">Border</div>
             {!!item.stroke?.width && <Row label="Draw"><Slider value={lookAt(item, t - item.start).draw ?? 1} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setF((it) => { setLook(it, "draw", st().t, v); }, false)} /></Row>}
             <Row label="Width"><Slider value={item.stroke?.width ?? 0} min={0} max={40} onChange={(v) => setF((it) => { it.stroke = { width: v, color: it.stroke?.color ?? "#111111" }; }, false)} /></Row>
@@ -1672,7 +1674,7 @@ export function EditPanel() {
           <>
             <div className="chips">
               <button className={"chip" + (graph ? " on" : "")} onClick={() => { select(id); setUI({ graph: !graph }); }}>Graph under the track</button>
-              <button className="chip" onClick={() => { edit((d) => { const it = d.items.find((q) => q.id === id)!; (["x", "y", "rz", "scale", "opacity"] as Prop[]).forEach((p) => addKey(it, p, st().t - it.start)); }); toast("Keys set at the playhead"); }}>Key all here</button>
+              <button className="chip" onClick={() => { edit((d) => { const it = d.items.find((q) => q.id === id)!; const props: Prop[] = it.kind === "model" ? ["x", "y", "z", "rx", "ry", "rz", "scale", "opacity"] : ["x", "y", "rz", "scale", "opacity"]; props.forEach((p) => addKey(it, p, st().t - it.start)); }); toast("Keys set at the playhead"); }}>Key all here</button>
               <button className="chip" onClick={() => { edit((d) => { const it = d.items.find((q) => q.id === id)!; for (const p of Object.keys(it.keys) as Prop[]) { it.base[p] = ownValue(it, p, st().t); delete it.keys[p]; } }); toast("Keyframes cleared"); }}>Clear all</button>
             </div>
           </>

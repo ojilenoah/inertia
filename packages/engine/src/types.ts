@@ -24,7 +24,7 @@ export interface Keyframe {
 
 export type Keys = Partial<Record<Prop, Keyframe[]>>;
 
-export type ItemKind = "rect" | "ellipse" | "star" | "text" | "image" | "audio" | "video" | "motion" | "shape" | "line" | "camera" | "chart" | "particles" | "bento";
+export type ItemKind = "rect" | "ellipse" | "star" | "text" | "image" | "audio" | "video" | "model" | "motion" | "shape" | "line" | "camera" | "chart" | "particles" | "bento";
 /** Something imported into the project's Media: pictures inline, video/audio by id (stored locally). */
 /** Every CSS blend mode, grouped the way design apps show them. */
 export const BLEND_GROUPS: [string, [BlendMode, string][]][] = [
@@ -39,6 +39,10 @@ export type BlendMode =
   | "normal" | "darken" | "multiply" | "color-burn" | "lighten" | "screen" | "color-dodge" | "plus-lighter"
   | "overlay" | "soft-light" | "hard-light" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity";
 export interface Asset { id: string; name: string; kind: "image" | "video" | "audio"; url?: string; w?: number; h?: number; dur?: number }
+export interface ModelAsset {
+  format: "fbx" | "gltf" | "glb";
+  files: { id: string; name: string; type: string }[];
+}
 
 /**
  * Motion tracking on a video clip: one point, or four corners (top-left, top-right, bottom-right, bottom-left), found
@@ -75,6 +79,8 @@ export interface Item {
   textAnim?: import("./textanim").TextAnim;
   /** Video/audio: the Media asset it plays. */
   src?: string;
+  /** Imported 3D model and any files it references. */
+  model?: ModelAsset;
   /** Video/audio: seconds into the file where this item starts (changes when trimmed or split). */
   mediaOffset?: number;
   /** Video: points followed through the clip (motion tracking). See Tracker. */

@@ -7,9 +7,12 @@ import { reshapeOutline } from "./extras";
 import { activeBackground, backgroundCSS, bgVideoTime, itemState, pieceFx, splitPieces, textAnimOf, textUnit } from "@moshion/engine";
 import { activeLooks, looksTransform, mediaLooksFilter } from "./Looks";
 import { mediaBlob } from "./media";
+import { decodeAudioBlob } from "./audiodecode";
 import { loadBrandFonts } from "./fontfiles";
 import { Reader, videoSource, type VideoSource } from "./videoengine";
 import { drawParticles } from "./newitems";
+import { createModelViewport, MODEL_CANVAS_SCALE } from "./model3d";
+import type { ModelViewport } from "./model3d";
 import { itemFxFilter, itemHidden, letterColors, letterFonts, resolveFx, resolveItem, resolveItemFx, resolveScene, wipeArea } from "@moshion/engine";
 import { itemShapeD } from "./shapeMorph";
 import { hollowParts } from "./shapeMorph";
@@ -169,6 +172,7 @@ export interface RenderSession {
   engine: Map<string, VideoSource>;
   /** One reader per place a video is used (a clip, a background, a text fill), so each reads forwards on its own. */
   readers: Map<string, Reader>;
+  modelViewports: Map<string, ModelViewport>;
   noise: HTMLCanvasElement[];
   world: HTMLCanvasElement;
   scratch: HTMLCanvasElement;
@@ -224,7 +228,7 @@ export async function prepare(project: Project, width: number, height: number): 
   const grain = await new Promise<HTMLImageElement | null>((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = GRAIN; });
   const stage = document.querySelector(".stage");
   const kEditor = stage ? stage.getBoundingClientRect().width / project.width : 0.3;
-  return { videos, engine, readers: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), crop: mk(), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), sans, grain, screenPx: 1 / Math.max(0.05, kEditor) };
+  return { videos, engine, readers: new Map(), modelViewports: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), crop: mk(), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), sans, grain, screenPx: 1 / Math.max(0.05, kEditor) };
 }
 
 /**
@@ -249,6 +253,8 @@ async function videoAt(rs: RenderSession, src: string, use: string, mt: (dur: nu
 export async function closeSession(rs: RenderSession) {
   for (const r of rs.readers.values()) await r.close();
   rs.readers.clear();
+  for (const view of rs.modelViewports.values()) view.dispose();
+  rs.modelViewports.clear();
 }
 
 async function seek(v: HTMLVideoElement, t: number) {
@@ -1149,6 +1155,32 @@ function paintMediaLooks(ctx: Ctx, flat: HTMLCanvasElement, item: Item, local: n
 }
 
 async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: RenderSession, placed?: ItemPlace | null) {
+  if (raw.kind === "model") {
+    if (!raw.model) throw new Error(`3D model "${raw.name}" is missing its imported files.`);
+    if (s.whiteFlashActive) return;
+    let view = rs.modelViewports.get(raw.id);
+    if (!view) {
+      view = await createModelViewport(document.createElement("canvas"), raw.model);
+      rs.modelViewports.set(raw.id, view);
+    }
+    const transform = ctx.getTransform();
+    view.render(raw, s, Math.hypot(transform.a, transform.b));
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity));
+    ctx.globalCompositeOperation = BLEND[raw.blend ?? "normal"] ?? "source-over";
+    const depthScale = ITEM_PERSPECTIVE / Math.max(1, ITEM_PERSPECTIVE - s.z);
+    ctx.translate(s.x, s.y);
+    ctx.scale(s.scale * depthScale, s.scale * depthScale);
+    ctx.drawImage(
+      view.canvas,
+      -raw.w * MODEL_CANVAS_SCALE / 2,
+      -raw.h * MODEL_CANVAS_SCALE / 2,
+      raw.w * MODEL_CANVAS_SCALE,
+      raw.h * MODEL_CANVAS_SCALE,
+    );
+    ctx.restore();
+    return;
+  }
   // look and text as they are at this moment (they can have keyframes)
   const tx = textShown(raw, t - raw.start);
   const lc = letterColors(raw, t - raw.start);
@@ -1480,7 +1512,7 @@ export async function mixAudio(project: Project, rate = 48000): Promise<AudioBuf
     if (!decoded.has(it.src!)) {
       const b = await mediaBlob(it.src!);
       let buf: AudioBuffer | null = null;
-      if (b) try { buf = await ctx.decodeAudioData(await b.arrayBuffer()); } catch { buf = null; }
+      if (b) buf = await decodeAudioBlob(b, ctx);
       decoded.set(it.src!, buf);
     }
     const buf = decoded.get(it.src!);

@@ -577,7 +577,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb, input[type="range"]:foc
 .tlbar.bottom { border-bottom: 0; border-top: 1px solid var(--line); height: 38px; }
 
 /* no names on clips: an invisible strip keeps double-click to rename and the hover name */
-.clip .cliphit { position: absolute; inset: 0; z-index: 0; }
+.clip .cliphit { position: absolute; inset: 0; z-index: 0; background: transparent; }
 
 /* ---------- start screen: quiet, one column ---------- */
 .home { --brand: #E0571A; position: absolute; inset: 0; overflow-y: auto; color: var(--ink);

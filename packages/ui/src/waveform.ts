@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { mediaBlob } from "./media";
+import { decodeAudioBlob } from "./audiodecode";
 
 /*
  * Sound pictures for clips: the loudness of a media file over time (decoded once and kept),
  * and beat detection (sudden jumps in loudness) for snapping cuts and keyframes to the music.
  */
-const peaks = new Map<string, { peaks: Float32Array; dur: number } | null>();
-const waiting = new Map<string, Promise<{ peaks: Float32Array; dur: number } | null>>();
+const peaks = new Map<string, { min: Float32Array; max: Float32Array; dur: number } | null>();
+const waiting = new Map<string, Promise<{ min: Float32Array; max: Float32Array; dur: number } | null>>();
 const buffers = new Map<string, AudioBuffer>();
-const PER_SEC = 60;
+const PER_SEC = 240;
 
 async function decode(src: string): Promise<AudioBuffer | null> {
   if (buffers.has(src)) return buffers.get(src)!;
@@ -16,7 +17,7 @@ async function decode(src: string): Promise<AudioBuffer | null> {
   if (!b) return null;
   try {
     const ctx = new OfflineAudioContext(1, 1, 44100);
-    const buf = await ctx.decodeAudioData(await b.arrayBuffer());
+    const buf = await decodeAudioBlob(b, ctx);
     buffers.set(src, buf);
     return buf;
   } catch { return null; }
@@ -25,20 +26,21 @@ async function decode(src: string): Promise<AudioBuffer | null> {
 async function load(src: string) {
   const buf = await decode(src);
   if (!buf) { peaks.set(src, null); return null; }
-  const n = Math.max(1, Math.ceil(buf.duration * PER_SEC)), out = new Float32Array(n), step = buf.sampleRate / PER_SEC;
+  const n = Math.max(1, Math.ceil(buf.duration * PER_SEC)), min = new Float32Array(n), max = new Float32Array(n), step = buf.sampleRate / PER_SEC;
   const chans = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c));
   for (let i = 0; i < n; i++) {
-    let m = 0;
+    let lo = Infinity, hi = -Infinity;
     const a = Math.floor(i * step), b = Math.min(buf.length, Math.floor((i + 1) * step));
-    for (const d of chans) for (let j = a; j < b; j += 4) { const v = Math.abs(d[j]); if (v > m) m = v; }
-    out[i] = m;
+    for (const d of chans) for (let j = a; j < b; j++) { const v = d[j]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    min[i] = Number.isFinite(lo) ? lo : 0;
+    max[i] = Number.isFinite(hi) ? hi : 0;
   }
-  const r = { peaks: out, dur: buf.duration };
+  const r = { min, max, dur: buf.duration };
   peaks.set(src, r);
   return r;
 }
 
-/** Loudness of a media file (PER_SEC values per second), or null while loading / if it has no sound. */
+/** Peak and trough amplitudes of a media file (PER_SEC values per second). */
 export function usePeaks(src: string | undefined) {
   const [, bump] = useState(0);
   useEffect(() => {
