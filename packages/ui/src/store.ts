@@ -254,11 +254,13 @@ export function openPanelAt(e: { clientX: number; clientY: number }, target: { s
   useStore.getState().setUI({ wheel: null, ctx: null, panel: { x: e.clientX, y: e.clientY, ...target } });
 }
 
-/* remember interface choices (2D/3D, side, theme, track-name width…) across reloads */
+/* remember interface choices; the desktop app starts in 2D */
 const UI_KEY = "moshion.ui.v1";
+const desktopApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 type Prefs = Pick<UIState, "mode3d" | "side" | "theme" | "hdrW" | "uiScale" | "phoneVid" | "viewK" | "trackSort" | "graph" | "snap" | "grid" | "assets" | "gridOpts">;
 if (firstLoad) try {
   const saved = JSON.parse(localStorage.getItem(UI_KEY) ?? "null") as Partial<Prefs> | null;
+  if (saved && desktopApp) delete saved.mode3d;
   if (saved && (saved.hdrW ?? 0) >= 150) delete saved.hdrW; // the old wide default
   if (saved?.hdrW != null && saved.hdrW < 48) saved.hdrW = 48; // narrow enough to still show show/lock
   if (saved) { const def = useStore.getState().ui.gridOpts; useStore.getState().setUI({ ...saved, gridOpts: { ...def, ...(saved.gridOpts ?? {}) } }); }
@@ -269,7 +271,7 @@ if (firstLoad) useStore.subscribe((s) => {
 let lastPrefs = "";
 if (firstLoad) useStore.subscribe((s) => {
   const { mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, trackSort, graph, snap, grid, assets, gridOpts } = s.ui;
-  const next = JSON.stringify({ mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, trackSort, graph, snap, grid, assets, gridOpts } satisfies Prefs);
+  const next = JSON.stringify({ mode3d: desktopApp ? false : mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, trackSort, graph, snap, grid, assets, gridOpts } satisfies Prefs);
   if (next !== lastPrefs) { lastPrefs = next; try { localStorage.setItem(UI_KEY, next); } catch { /* ignore */ } }
 });
 

@@ -972,7 +972,7 @@ export function EditPanel() {
     if (!panel) return;
     const off = (e: PointerEvent) => {
       const el = e.target as Element;
-      if (ref.current?.contains(el) || el.closest?.(".fbar")) return;
+      if (ref.current?.contains(el) || el.closest?.(".fbar, .screen-pick-overlay")) return;
       const clickedObject = el.closest?.(".obj") as HTMLElement | null;
       if (panel.section === "bento" && panel.itemId && clickedObject?.dataset.id === panel.itemId) return;
       setUI({ panel: null });
@@ -1016,9 +1016,9 @@ export function EditPanel() {
   // an item's card sits beside the item on the canvas (never on top of it) and always fits on screen, scrolling inside if tall
   const objEl = panel?.itemId ? document.querySelector<HTMLElement>(`.world .obj[data-id="${panel.itemId}"]`) : null;
   const objR = objEl?.getBoundingClientRect();
-  const besideItem = !!objR && objR.width > 0 && objR.right > 0 && objR.left < innerWidth;
+  const besideItem = !!objR && objR.width > 0 && objR.right > 0 && objR.left < innerWidth && objR.bottom > 0 && objR.top < innerHeight;
   const anc = panel?.anchor;
-  const pkey = panel ? `${panel.section}|${panel.itemId}|${panel.trackId}|${panel.x}|${panel.y}` : "";
+  const pkey = panel ? `${panel.section}|${panel.itemId}|${panel.trackId}|${panel.x}|${panel.y}|${innerWidth}|${innerHeight}` : "";
   let maxH: number, x: number, y: number, above = true;
   if (drag) {
     maxH = innerHeight - 16; x = fit(drag.x, W, innerWidth); y = fit(drag.y, Math.min(h, maxH), innerHeight);
@@ -1028,18 +1028,18 @@ export function EditPanel() {
     maxH = above ? roomAbove : innerHeight - anc.bottom - 16;
     x = fit(panel ? panel.x - W / 2 : 0, W, innerWidth);
     y = above ? anc.top - 8 - Math.min(h, maxH) : anc.bottom + 8;
-  } else if (besideItem && objR) {
+  } else if (besideItem && objR && !panel?.fromMenu) {
     // right under the item, or right over it when there's more room there (never on top of it); worked out once
     // when the card opens, so it doesn't follow the item around while it plays
     let f = frozen.current;
     if (!f || f.key !== pkey) {
       const sb = document.querySelector(".selbox")?.getBoundingClientRect();
       const top = Math.min(objR.top, sb && sb.width ? sb.top : Infinity), bottom = Math.max(objR.bottom, sb && sb.width ? sb.bottom : -Infinity);
-      const below = innerHeight - bottom - 18, over = top - 18;
-      f = frozen.current = { key: pkey, x: objR.left + objR.width / 2, top, bottom, upper: !(below >= Math.min(h, 280) || below >= over) };
+      const below = Math.max(0, innerHeight - bottom - 18), over = Math.max(0, top - 18);
+      f = frozen.current = { key: pkey, x: objR.left + objR.width / 2, top, bottom, upper: over > below };
     }
     above = f.upper;
-    maxH = Math.max(150, above ? f.top - 18 : innerHeight - f.bottom - 18);
+    maxH = Math.max(0, Math.min(innerHeight - 16, above ? f.top - 18 : innerHeight - f.bottom - 18));
     const cw = Math.min(W, innerWidth - 16), shown = Math.min(h, maxH);
     x = fit(f.x - cw / 2, cw, innerWidth);
     y = above ? Math.max(8, f.top - 10 - shown) : Math.min(f.bottom + 10, innerHeight - 8 - shown);
@@ -1048,8 +1048,8 @@ export function EditPanel() {
   }
   // phones: the card is a sheet over the tracks, right under the video, so the item being edited stays in sight
   // a card about a canvas item is placed by the item (above), on phones too
-  const byItem = !drag && !anc && besideItem;
-  const atMenu = stacked && !drag && !byItem && !!panel?.fromMenu;
+  const byItem = !drag && !anc && besideItem && !panel?.fromMenu;
+  const atMenu = !drag && !byItem && !!panel?.fromMenu;
   // opened from the floating bar over the item: the card sits right above that bar (below it if there's no room)
   const atBar = stacked && !drag && !atMenu && !!panel?.anchor;
   const sheet = stacked && !drag && !atMenu && !atBar && !byItem;
@@ -1062,7 +1062,7 @@ export function EditPanel() {
     else { above = false; maxH = Math.max(160, innerHeight - a.bottom - 14); y = a.bottom + 6; }
   }
   if (atMenu && panel) {
-    // opened from the item's popup menu: the card takes the menu's place
+    // Open from the item's popup menu at the menu's position on both desktop and phones.
     cardW = Math.min(W, innerWidth - 16); maxH = innerHeight - 16; above = false;
     x = fit(panel.x, cardW, innerWidth); y = fit(panel.y, Math.min(h, maxH), innerHeight);
   }
