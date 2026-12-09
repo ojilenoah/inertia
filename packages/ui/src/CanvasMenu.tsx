@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { LayerMove } from "@moshion/engine";
 import { rowBelow, keyTimes, moveLayer, ownValue, uid, addKey, fmtClock, itemHidden, keyLookAndText, layerAt, setLayerKey, stackCompare } from "@moshion/engine";
-import type { Item, Prop } from "@moshion/engine";
+import type { Asset, Item, Prop, ShapeSpec } from "@moshion/engine";
+import { SHAPES_LIST } from "@moshion/engine";
 import { deleteSelection, useStore } from "./store";
 import { sectionsFor } from "./EditPanel";
 import { groupOf, itemsInGroup } from "@moshion/engine";
@@ -13,6 +14,7 @@ import { startMaskPick } from "./MaskPick";
 import { Icon } from "./Icon";
 import { savePreset } from "./presets";
 import { align, copyKeyframe, copyStyle, pasteKeyframe, pasteStyle, toggleLock, groupSelection, ungroupSelection } from "./editing";
+import { importFiles, pickMedia } from "./media";
 
 export function layer(itemId: string, dir: LayerMove) {
   const s = useStore.getState();
@@ -31,6 +33,108 @@ export function layer(itemId: string, dir: LayerMove) {
 /** Kinds of item that can mask another (anything with an outline). */
 const MASKABLE = ["shape", "rect", "ellipse", "star", "image", "video", "text", "chart", "particles"];
 
+function replaceItem(itemId: string, replacement: { asset: Asset } | { shape: ShapeSpec; name: string }) {
+  const s = useStore.getState();
+  const item = s.project.items.find((q) => q.id === itemId);
+  if (!item) return;
+
+  const oldName = item.name;
+  const newName = "asset" in replacement ? replacement.asset.name.replace(/\.[^.]+$/, "") : replacement.name;
+  if (item.kind !== "shape" && item.kind !== "image" && item.kind !== "video") {
+    s.toast("Only shapes, pictures and videos can be replaced this way");
+    return;
+  }
+  if ("asset" in replacement && replacement.asset.kind !== "image" && replacement.asset.kind !== "video") {
+    s.toast("Only pictures and videos can replace a track item");
+    return;
+  }
+  if ("asset" in replacement && replacement.asset.kind === "image" && !replacement.asset.url) {
+    s.toast(`Couldn't replace with ${replacement.asset.name}: image data is unavailable`);
+    return;
+  }
+
+  s.edit((p) => {
+    const target = p.items.find((q) => q.id === itemId);
+    if (!target) return;
+
+    if ("asset" in replacement) {
+      const a = replacement.asset;
+      const w = a.w && a.w > 0 ? a.w : 400;
+      const h = a.h && a.h > 0 ? a.h : 300;
+      const scale = Math.min(p.width / w, p.height / h, a.kind === "image" ? 800 / Math.max(w, h) : Infinity);
+      target.kind = a.kind;
+      target.name = newName;
+      target.w = Math.max(1, Math.round(w * scale));
+      target.h = Math.max(1, Math.round(h * scale));
+      target.fill = a.kind === "image" ? a.url! : "#000000";
+      target.tint = "--teal";
+      if (a.kind === "video") {
+        target.src = a.id;
+        target.mediaOffset = 0;
+        if (item.kind !== "video") delete target.numKeys?.volume;
+      } else {
+        delete target.src;
+        delete target.mediaOffset;
+        delete target.speed;
+        delete target.reverse;
+        delete target.volume;
+        delete target.fadeIn;
+        delete target.fadeOut;
+        delete target.duck;
+        delete target.numKeys?.volume;
+      }
+      delete target.shape;
+      delete target.shapeKeys;
+      delete target.fillGrad;
+      delete target.radius;
+      delete target.hollow;
+      delete target.trackers;
+      delete target.numKeys?.radius;
+      delete target.numKeys?.hollow;
+      delete target.colorKeys?.fill;
+    } else {
+      const wide = ["arrow", "capsule", "chevron", "bubble"].includes(replacement.shape.type);
+      target.kind = "shape";
+      target.name = replacement.name;
+      target.w = wide ? 420 : 340;
+      target.h = wide && replacement.shape.type !== "chevron" ? 220 : 340;
+      target.fill = item.kind === "shape" ? item.fill : "#3A5BFF";
+      target.shape = structuredClone(replacement.shape);
+      target.tint = "--blue";
+      delete target.src;
+      delete target.mediaOffset;
+      delete target.speed;
+      delete target.reverse;
+      delete target.volume;
+      delete target.fadeIn;
+      delete target.fadeOut;
+      delete target.duck;
+      delete target.trackers;
+      delete target.mediaLooks;
+      delete target.fit;
+      delete target.imgX;
+      delete target.imgY;
+      delete target.imgZoom;
+      delete target.fillGrad;
+      delete target.shapeKeys;
+      delete target.numKeys?.volume;
+      delete target.colorKeys?.fill;
+    }
+  });
+  s.toast(`Replaced ${oldName} with ${newName}`);
+}
+
+async function replaceFromComputer(itemId: string) {
+  const [file] = await pickMedia({ multiple: false, visualOnly: true });
+  if (!file) return;
+  if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
+    useStore.getState().toast("Choose a picture or video to replace this item");
+    return;
+  }
+  const [asset] = await importFiles([file]);
+  if (asset) replaceItem(itemId, { asset });
+}
+
 /** Right-click menu on the video canvas: stacking order and quick item actions. */
 export function CanvasMenu() {
   const ctx = useStore((s) => s.ui.ctx);
@@ -38,8 +142,8 @@ export function CanvasMenu() {
   const ref = useRef<HTMLDivElement>(null);
   const { setUI } = useStore.getState();
   const close = () => setUI({ ctx: null });
-  const [maskOpen, setMaskOpen] = useState<"with" | "for" | null>(null);
-  useEffect(() => setMaskOpen(null), [ctx?.itemId]);
+  const [openSubmenu, setOpenSubmenu] = useState<"with" | "for" | "replace" | null>(null);
+  useEffect(() => setOpenSubmenu(null), [ctx?.itemId]);
 
   useEffect(() => {
     if (!ctx) return;
@@ -69,7 +173,7 @@ export function CanvasMenu() {
       if (over >= mh || over >= 160) { setAt({ x: clampX(cx), y: clampY(top - 10 - Math.min(mh, over)) }); return; }
     }
     setAt({ x: clampX(ctx.x), y: clampY(ctx.y) });
-  }, [ctx?.itemId, ctx?.x, ctx?.y, maskOpen]);
+  }, [ctx?.itemId, ctx?.x, ctx?.y, openSubmenu]);
   const x = at?.x ?? (ctx ? Math.round(Math.max(8, Math.min(ctx.x, innerWidth - 240))) : 0), y = at?.y ?? (ctx ? Math.round(Math.max(8, Math.min(ctx.y, innerHeight - 330))) : 0);
   const multiN = useStore.getState().ui.multi.length;
   // groups this item could cut (not ones it's inside)
@@ -133,8 +237,8 @@ export function CanvasMenu() {
           {/* masks: this item cut by another, or this item cutting a group */}
           {it.mask
             ? row(`Unmask (by ${project.items.find((i) => i.id === it.mask!.by)?.name ?? project.tracks.find((g) => g.id === it.mask!.by)?.name ?? "a shape"})`, "", () => useStore.getState().edit((p) => { const q = p.items.find((i) => i.id === it.id); if (q) delete q.mask; }))
-            : <button className="cm-row" onClick={() => setMaskOpen(maskOpen === "with" ? null : "with")}><span>Mask with…</span><kbd className="cm-keep">{maskOpen === "with" ? "▴" : "▾"}</kbd></button>}
-          {!it.mask && maskOpen === "with" && (
+            : <button className="cm-row" onClick={() => setOpenSubmenu(openSubmenu === "with" ? null : "with")}><span>Mask with…</span><kbd className="cm-keep">{openSubmenu === "with" ? "▴" : "▾"}</kbd></button>}
+          {!it.mask && openSubmenu === "with" && (
             <div className="cm-masks">
               <button className="cm-row cm-pick" onClick={() => startMaskPick(it.id, "with")}><span>Pick on the canvas or tracks</span><kbd className="cm-keep">◎</kbd></button>
               {project.items.filter((i) => i.id !== it.id && MASKABLE.includes(i.kind)).map((m) => (
@@ -154,8 +258,8 @@ export function CanvasMenu() {
               {!project.items.some((i) => i.id !== it.id && MASKABLE.includes(i.kind)) && <span className="cm-empty">Add a shape, image or video first</span>}
             </div>
           )}
-          <button className="cm-row" onClick={() => setMaskOpen(maskOpen === "for" ? null : "for")}><span>Use as mask for…</span><kbd className="cm-keep">{maskOpen === "for" ? "▴" : "▾"}</kbd></button>
-          {maskOpen === "for" && (
+          <button className="cm-row" onClick={() => setOpenSubmenu(openSubmenu === "for" ? null : "for")}><span>Use as mask for…</span><kbd className="cm-keep">{openSubmenu === "for" ? "▴" : "▾"}</kbd></button>
+          {openSubmenu === "for" && (
             <div className="cm-masks">
               <button className="cm-row cm-pick" onClick={() => startMaskPick(it.id, "for")}><span>Pick on the canvas or tracks</span><kbd className="cm-keep">◎</kbd></button>
               {maskGroups.map((g) => (
@@ -169,6 +273,29 @@ export function CanvasMenu() {
           )}
           {groupOf(project, it) && row(`Mask the whole group…`, "", () => setUI({ ctx: null, panel: { section: "transform", itemId: null, trackId: groupOf(project, it)!.id, x: ctx!.x, y: ctx!.y } }))}
           {row("Save as preset", "", () => savePreset(it))}
+          {(it.kind === "shape" || it.kind === "image" || it.kind === "video") && <button className="cm-row" onClick={() => setOpenSubmenu(openSubmenu === "replace" ? null : "replace")}>
+            <span>Replace with…</span><kbd className="cm-keep">{openSubmenu === "replace" ? "▴" : "▾"}</kbd>
+          </button>}
+          {openSubmenu === "replace" && (it.kind === "shape" || it.kind === "image" || it.kind === "video") && (
+            <div className="cm-masks">
+              <span className="cm-empty">Shapes</span>
+              {SHAPES_LIST.map((shape) => (
+                <button key={shape.type} className="cm-row" onClick={() => { replaceItem(it.id, { shape: shape.spec, name: shape.label }); close(); }}>
+                  <span>{shape.label}</span><kbd className="cm-keep">shape</kbd>
+                </button>
+              ))}
+              <span className="cm-empty">Media</span>
+              <button className="cm-row" onClick={() => { close(); void replaceFromComputer(it.id); }}>
+                <span>Choose from computer…</span><kbd className="cm-keep">image/video</kbd>
+              </button>
+              {project.assets?.filter((a) => a.kind === "image" || a.kind === "video").map((asset) => (
+                <button key={asset.id} className="cm-row" onClick={() => { replaceItem(it.id, { asset }); close(); }}>
+                  <span>{asset.name.replace(/\.[^.]+$/, "")}</span><kbd className="cm-keep">{asset.kind}</kbd>
+                </button>
+              ))}
+              {!project.assets?.some((a) => a.kind === "image" || a.kind === "video") && <span className="cm-empty">Import a picture or video in Media first</span>}
+            </div>
+          )}
           {keyTimes(it).length > 0 && row("Clear all keyframes", "", () => {
             const s = useStore.getState();
             s.edit((p) => { const x = p.items.find((q) => q.id === it.id); if (!x) return; for (const k of Object.keys(x.keys) as (keyof typeof x.keys)[]) { x.base[k] = ownValue(x, k, s.t); delete x.keys[k]; } delete x.lookKeys; delete x.textKeys; delete x.numKeys; delete x.colorKeys; delete x.shapeKeys; delete x.bentoKeys; x.fx?.forEach((f) => delete f.keys); });

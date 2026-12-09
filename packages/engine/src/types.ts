@@ -316,6 +316,7 @@ export interface Transition {
 }
 
 export type SceneEffectKind = "grain" | "vhs" | "vignette" | "lensBlur" | "camcorder" | "glitch" | "film" | "chroma";
+export type ItemSceneLookKind = SceneEffectKind | "grayscale" | "fisheye";
 export const SCENE_EFFECTS: Record<SceneEffectKind, string> = {
   grain: "Film grain", vhs: "VHS scanlines", vignette: "Vignette", lensBlur: "Lens blur",
   camcorder: "Camcorder", glitch: "Glitch", film: "Old film", chroma: "RGB split",
@@ -362,14 +363,14 @@ export interface SceneEffect {
 /** A canvas-style look scoped to one image or video item. */
 export interface ItemSceneLook {
   id: string;
-  kind: SceneEffectKind;
+  kind: ItemSceneLookKind;
   amount: number;
   opts?: Record<string, number | string>;
 }
 
 export interface FxOpt { key: string; label: string; min?: number; max?: number; step?: number; def: number | string; unit?: string; color?: boolean }
 /** The settings each screen look offers. */
-export const FX_OPTS: Partial<Record<SceneEffectKind, FxOpt[]>> = {
+export const FX_OPTS: Partial<Record<ItemSceneLookKind, FxOpt[]>> = {
   grain: [
     { key: "size", label: "Grain size", min: 0.3, max: 4, step: 0.05, def: 1, unit: "×" },
     { key: "speed", label: "Flicker", min: 0, max: 24, step: 1, def: 24, unit: "/s" },
@@ -393,7 +394,7 @@ export const FX_OPTS: Partial<Record<SceneEffectKind, FxOpt[]>> = {
   ],
 };
 /** A look's setting, or its default. */
-export function fxOpt<T extends number | string>(f: { kind: SceneEffectKind; opts?: Record<string, number | string> }, key: string): T {
+export function fxOpt<T extends number | string>(f: { kind: ItemSceneLookKind; opts?: Record<string, number | string> }, key: string): T {
   const v = f.opts?.[key];
   if (v != null) return v as T;
   return (FX_OPTS[f.kind]?.find((o) => o.key === key)?.def ?? 0) as T;

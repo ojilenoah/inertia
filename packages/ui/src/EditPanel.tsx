@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import type { Background, BentoRegion, BentoSpec, Bezier, Ease, EaseName, InOutKind, Item, ItemAnim, ItemSceneLook, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
+import type { Background, BentoRegion, BentoSpec, Bezier, Ease, EaseName, InOutKind, Item, ItemAnim, ItemSceneLook, ItemSceneLookKind, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
 import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
 import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, setColor, setNum, setRangeColor, setRangeFont } from "@moshion/engine";
@@ -287,6 +287,7 @@ export function TrackBar() {
 function ItemSceneLooksSection({ item }: { item: Item }) {
   const { edit } = st();
   const list = item.mediaLooks ?? [];
+  const mediaLooks: Record<ItemSceneLookKind, string> = { ...SCENE_EFFECTS, grayscale: "Grayscale", fisheye: "Fisheye" };
   const setLooks = (fn: (looks: ItemSceneLook[]) => void, commit = true) => edit((d) => {
     const it = d.items.find((q) => q.id === item.id);
     if (!it) return;
@@ -298,14 +299,14 @@ function ItemSceneLooksSection({ item }: { item: Item }) {
   return <>
     <div className="psub" style={{ marginTop: 0 }}>Looks on this media</div>
     <div className="fxgrid">
-      {(Object.keys(SCENE_EFFECTS) as SceneEffectKind[]).map((kind) => {
+      {(Object.keys(mediaLooks) as ItemSceneLookKind[]).map((kind) => {
         const on = list.some((f) => f.kind === kind);
-        return <button key={kind} className={on ? "on" : ""} title={`Apply ${SCENE_EFFECTS[kind]} only to this media`}
+        return <button key={kind} className={on ? "on" : ""} title={`Apply ${mediaLooks[kind]} only to this media`}
           onClick={() => setLooks((looks) => {
             const i = looks.findIndex((f) => f.kind === kind);
             if (i >= 0) looks.splice(i, 1);
-            else looks.push({ id: uid("look"), kind, amount: kind === "grain" ? 0.22 : 0.6 });
-          })}>{SCENE_EFFECTS[kind]}</button>;
+            else looks.push({ id: uid("look"), kind, amount: kind === "grain" ? 0.22 : kind === "grayscale" ? 1 : 0.6 });
+          })}>{mediaLooks[kind]}</button>;
       })}
     </div>
     {list.map((look) => {
@@ -315,10 +316,12 @@ function ItemSceneLooksSection({ item }: { item: Item }) {
         if (f) fn(f);
       }, commit);
       return <div key={look.id} className="fxcard">
-        <div className="fxhead"><b>{SCENE_EFFECTS[look.kind]}</b><span className="sp" />
+        <div className="fxhead"><b>{mediaLooks[look.kind]}</b><span className="sp" />
           <button title="Remove this look" onClick={() => setLooks((looks) => { const i = looks.findIndex((q) => q.id === look.id); if (i >= 0) looks.splice(i, 1); })}>×</button>
         </div>
-        <Row label="Amount"><Slider value={look.amount} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => update((f) => { f.amount = v; }, false)} /></Row>
+        {look.kind === "grayscale"
+          ? <Row label="Saturation"><Slider value={1 - look.amount} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => update((f) => { f.amount = 1 - v; }, false)} /></Row>
+          : <Row label={look.kind === "fisheye" ? "Strength" : "Amount"}><Slider value={look.amount} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => update((f) => { f.amount = v; }, false)} /></Row>}
         {opts.map((o) => <Row key={o.key} label={o.label}>
           {o.color
             ? <Color value={fxOpt<string>(look, o.key)} onChange={(c) => c && update((f) => { f.opts = { ...f.opts, [o.key]: c }; })} />

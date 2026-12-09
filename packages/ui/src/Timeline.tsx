@@ -342,10 +342,15 @@ export function Timeline() {
       addEventListener("pointermove", mv); addEventListener("pointerup", up);
       return;
     }
-    select(item.id);
     const off = e.clientX - r.left;
     const mode = off < 8 ? "l" : r.right - e.clientX < 8 ? "r" : "m";
+    select(item.id, mode === "m");
     const s0 = item.start, e0 = item.end, x0 = e.clientX;
+    const sourceDuration = item.src ? project.assets?.find((asset) => asset.id === item.src)?.dur : undefined;
+    const mediaSpeed = Math.max(0.0625, item.speed ?? 1);
+    const mediaLength = sourceDuration != null && Number.isFinite(sourceDuration) && sourceDuration > 0
+      ? Math.max(0, sourceDuration - (item.mediaOffset ?? 0)) / mediaSpeed
+      : Infinity;
     const followers = project.items.filter((o) => o.trackId === item.trackId && o.id !== item.id && o.start >= e0 - 1e-4).map((o) => [o.id, o.start, o.end] as const);
     // its children slide with it (Alt: only this clip)
     const kids = mode === "m" && !e.altKey ? childrenOf(project, [item.id]).map((o) => [o.id, o.start, o.end] as const) : [];
@@ -415,8 +420,13 @@ export function Timeline() {
           }
         } else if (stretch && orig) {
           let ns = s0, ne = e0;
-          if (mode === "l") { const [v, h] = ui.snap ? snap(s0 + dt, targets, tol) : [s0 + dt, null]; hit = h; ns = Math.min(Math.max(v, 0), e0 - 1 / p.fps); }
-          else { const [v, h] = ui.snap ? snap(e0 + dt, targets, tol) : [e0 + dt, null]; hit = h; ne = Math.max(s0 + 1 / p.fps, v); }
+          if (mode === "l") {
+            const [v, h] = ui.snap ? snap(s0 + dt, targets, tol) : [s0 + dt, null]; hit = h;
+            ns = Math.min(Math.max(v, 0, e0 - Math.max(1 / p.fps, mediaLength)), e0 - 1 / p.fps);
+          } else {
+            const [v, h] = ui.snap ? snap(e0 + dt, targets, tol) : [e0 + dt, null]; hit = h;
+            ne = Math.min(Math.max(s0 + 1 / p.fps, mediaLength === Infinity ? Infinity : s0 + mediaLength), Math.max(s0 + 1 / p.fps, v));
+          }
           const f = (ne - ns) / (e0 - s0 || 1);
           // from the keyframes as they were when the drag began, so it never drifts
           for (const k of ["keys", "lookKeys", "numKeys", "colorKeys", "textKeys", "shapeKeys", "bentoKeys", "layerKeys", "textRanges", "fx", "strokes"] as const) (it as unknown as Record<string, unknown>)[k] = JSON.parse(JSON.stringify((orig as unknown as Record<string, unknown>)[k] ?? null)) ?? undefined;
@@ -434,11 +444,13 @@ export function Timeline() {
           const shift = ns - it.start;
           for (const ks of Object.values(it.keys)) ks?.forEach((k: Keyframe) => (k.t -= shift));
           shiftLookAndTextKeys(it, -shift);
-          if (it.src) it.mediaOffset = Math.max(0, (it.mediaOffset ?? 0) + shift);
+          if (it.src) it.mediaOffset = Math.max(0, (it.mediaOffset ?? 0) + shift * (it.speed ?? 1));
           it.start = ns;
         } else {
           let [ne, h] = ui.snap ? snap(e0 + dt, targets, tol) : [e0 + dt, null];
-          hit = h; it.end = Math.max(it.start + 1 / p.fps, ne);
+          hit = h;
+          const cap = mediaLength === Infinity ? Infinity : s0 + Math.max(1 / p.fps, mediaLength);
+          it.end = Math.min(cap, Math.max(it.start + 1 / p.fps, ne));
           if (ui.tool === "ripple") {
             const d = it.end - e0;
             for (const [id, s, en] of followers) { const o = p.items.find((i) => i.id === id)!; o.start = s + d; o.end = en + d; }
@@ -446,6 +458,10 @@ export function Timeline() {
         }
         if (kidsAt.length && mode !== "m") scaleKids(p, it);
       }, false);
+      if (mode !== "m" && item.kind !== "audio") {
+        const current = useStore.getState().project.items.find((i) => i.id === item.id);
+        if (current) setUI({ trimPreview: mode === "l" ? current.start : Math.max(current.start, current.end - 1 / useStore.getState().project.fps) });
+      }
       setSnapAt(hit);
       if (mode === "m") {
         setDrop(pending ? { id: pending.id, ok: true, ins: pending.below ? "below" : "above" } : target && target.id !== item.trackId && okKind(target) ? { id: target.id, ok: true } : null);
@@ -456,7 +472,7 @@ export function Timeline() {
       }
     };
     const up = () => {
-      removeEventListener("pointermove", mv); removeEventListener("pointerup", up); setSnapAt(null); setDrop(null);
+      removeEventListener("pointermove", mv); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); setSnapAt(null); setDrop(null); setUI({ trimPreview: null });
       // where it is on screen now: after it lands in its row it glides there from here
       if (mode === "m") {
         const el = rowsRef.current?.querySelector<HTMLElement>(`.clip[data-item="${CSS.escape(item.id)}"]`);
@@ -481,7 +497,7 @@ export function Timeline() {
       }, false);
       if (moved && mode !== "m" && kidsAt.length) edit((p) => settleRows(p, kidsAt.map((k) => k.id)), false);
     };
-    addEventListener("pointermove", mv); addEventListener("pointerup", up);
+    addEventListener("pointermove", mv); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   }
 
   /**
@@ -660,6 +676,11 @@ export function Timeline() {
             const s = useStore.getState();
             if (!s.playing || e.button !== 0) return;
             useStore.setState({ playing: false });
+            const clip = (e.target as HTMLElement).closest<HTMLElement>(".clip");
+            if (clip) {
+              const r = clip.getBoundingClientRect();
+              if (e.clientX - r.left < 8 || r.right - e.clientX < 8) return;
+            }
             const span = clipSpanAt(e.clientX, e.clientY);
             if (span) {
               const fr = 1 / (s.project.fps || 30);
