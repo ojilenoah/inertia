@@ -1710,7 +1710,7 @@ export function Viewer() {
                 {["nw", "ne", "sw", "se"].map((c) => <i key={c} className={c} onPointerDown={(e) => { const [x, y] = cx(); startGroupScale(e, selGroupTrack.id, x, y); }} />)}
                 <span className="grot" title="Rotate (Shift: 15°)" onPointerDown={(e) => { const [x, y] = cx(); startGroupRotate(e, selGroupTrack.id, x, y); }} />
                 <button className={"gknob" + (ui.mode3d ? " on" : "")} title={ui.mode3d ? "Back to 2D" : "3D: tilt the whole group"} onPointerDown={(e) => { e.stopPropagation(); setUI({ mode3d: !ui.mode3d }); }}>
-                  <Icon name={ui.mode3d ? "rect" : "cube"} size={14} />
+                  <Icon name={ui.mode3d ? "cube" : "rect"} size={14} />
                 </button>
               </div>
             );
@@ -1756,7 +1756,7 @@ export function Viewer() {
                 <button className={"modeknob" + (cur !== "2d" ? " on" : "")} title={tip} aria-label={tip}
                   style={{ left: cx - 11 / k, top: cy - 11 / k }}
                   onPointerDown={(e) => { e.stopPropagation(); setUI({ mode3d: next === "3d", pinning: next === "pin" ? sel.id : null }); }}>
-                  <Icon name={next === "3d" ? "cube" : next === "pin" ? "pin" : "rect"} size={16} />
+                  <Icon name={cur === "3d" ? "cube" : cur === "pin" ? "pin" : "rect"} size={16} />
                 </button>
               );
             })()}
