@@ -22,7 +22,7 @@ import { PlayerBar, Transport } from "./Panels";
 import { useAppliedUiScale, useStacked } from "./layout";
 import { Fader } from "./Fader";
 import { askConfirm } from "./Confirm";
-import { PEAKS_PER_SEC, usePeaks } from "./waveform";
+import { PEAKS_PER_SEC, usePeaks, usePeaksForSources } from "./waveform";
 import { thumbs, thumbTime, videoSource } from "./videoengine";
 import { mediaTime as mediaTimeE } from "@moshion/engine";
 
@@ -37,6 +37,7 @@ const GRAPH_TOP = 12;
 
 type Row =
   | { kind: "track"; track: Track; h: number }
+  | { kind: "audio"; h: number; collapsed: boolean }
   | { kind: "graph"; item: Item; h: number; group?: string }
   | { kind: "canvas"; h: number };
 
@@ -64,7 +65,13 @@ function groupAsItem(p: Project, g: Track): Item {
   } as Item;
 }
 
-function visibleRows(p: Project, selected: string | null, graph: boolean, selGroup: string | null = null, sort: TrackSort = "layer"): Row[] {
+function isAudioTrack(p: Project, tr: Track) {
+  if (tr.kind === "audio") return true;
+  const clips = p.items.filter((it) => it.trackId === tr.id);
+  return clips.length > 0 && clips.every((it) => it.kind === "audio");
+}
+
+function visibleRows(p: Project, selected: string | null, graph: boolean, selGroup: string | null = null, sort: TrackSort = "layer", audioCollapsed = false): Row[] {
   const sel = p.items.find((i) => i.id === selected);
   const rows: Row[] = [];
   const push = (tr: Track) => {
@@ -74,7 +81,13 @@ function visibleRows(p: Project, selected: string | null, graph: boolean, selGro
     if (graph && !sel && tr.kind === "group" && selGroup === tr.id && Object.values(tr.keys ?? {}).some((k) => k && k.length)) rows.push({ kind: "graph", item: groupAsItem(p, tr), h: GRAPH_H, group: tr.id });
     if (graph && sel && sel.trackId === tr.id && sel.kind !== "audio" && (Object.values(sel.keys).some((k) => k && k.length) || !!sel.numKeys?.pathOffset?.length || !!sel.numKeys?.pathGap?.length)) rows.push({ kind: "graph", item: sel, h: GRAPH_H });
   };
-  sortTracks(p, sort).forEach(push);
+  const tracks = sortTracks(p, sort);
+  tracks.filter((tr) => !isAudioTrack(p, tr)).forEach(push);
+  const audio = tracks.filter((tr) => isAudioTrack(p, tr));
+  if (audio.length) {
+    rows.push({ kind: "audio", h: ROW_H, collapsed: audioCollapsed });
+    if (!audioCollapsed) audio.forEach(push);
+  }
   return rows;
 }
 
@@ -134,7 +147,7 @@ export function Timeline() {
   // rows keep their size on screen at whatever interface size is really in effect
   const uiK = useAppliedUiScale();
   setRowSize(phone, uiK);
-  const rows = useMemo(() => visibleRows(project, selected, ui.graph, ui.selGroup, ui.trackSort), [project, selected, ui.graph, ui.selGroup, ui.trackSort, phone, uiK]);
+  const rows = useMemo(() => visibleRows(project, selected, ui.graph, ui.selGroup, ui.trackSort, !!ui.audioCollapsed), [project, selected, ui.graph, ui.selGroup, ui.trackSort, ui.audioCollapsed, phone, uiK]);
 
   // ruler
   const major = NICE_STEPS.find((n) => n * pps >= 90) ?? 600;
@@ -658,6 +671,7 @@ export function Timeline() {
             {rows.map((row, i) => row.kind === "graph"
               ? <GraphHead key={"gh" + i} item={row.item} />
               : row.kind === "canvas" ? null
+              : row.kind === "audio" ? <AudioSectionHead key="audio-section" h={row.h} collapsed={row.collapsed} />
               : <Fold key={row.track.id} h={row.h}><TrackHead track={row.track} alt={i % 2 === 1} selected={ui.selTracks.includes(row.track.id)} /></Fold>)}
             </AnimatePresence>
           </div>
@@ -749,6 +763,13 @@ export function Timeline() {
             {rows.map((row, i) => row.kind === "graph"
               ? <GraphRow key={"g" + i} item={row.item} group={row.group} W={W} x={x} tOf={tOf} />
               : row.kind === "canvas" ? null
+              : row.kind === "audio" ? (
+                <Fold key="audio-section" h={row.h} className="audio-fold">
+                  <div className={"lrow audio-section" + (row.collapsed ? " collapsed" : "")} style={{ height: row.h }} data-track="audio-section" onPointerDown={startTlBox} data-nolongpress>
+                    {row.collapsed && <CombinedWave items={project.items.filter((it) => it.kind === "audio")} W={W} tOf={tOf} />}
+                  </div>
+                </Fold>
+              )
               : (
                 <Fold key={row.track.id} h={row.h}>
                 <div
@@ -1057,10 +1078,10 @@ function Marker({ mk, left }: { mk: { id: string; t: number; label: string; note
 /** The video's length: follows the last item (Auto), or a value you type / drag. */
 /** Cycle how the track list is ordered: layer order (the real front-to-back order), or by type, start time, creation or name. */
 /** A track row folding open or shut (a group's rows when it folds), quickly; the names column and the tracks move together. */
-function Fold({ h, children }: { h: number; children: React.ReactNode }) {
+function Fold({ h, children, className = "" }: { h: number; children: React.ReactNode; className?: string }) {
   return (
     // clipped only while it moves (afterwards things that poke out of a row, like the add-track button, show again)
-    <motion.div className="fold" initial={{ height: 0, opacity: 0, overflow: "hidden" }} animate={{ height: h, opacity: 1, transitionEnd: { overflow: "visible" } }}
+    <motion.div className={"fold" + (className ? ` ${className}` : "")} initial={{ height: 0, opacity: 0, overflow: "hidden" }} animate={{ height: h, opacity: 1, transitionEnd: { overflow: "visible" } }}
       exit={{ height: 0, opacity: 0, overflow: "hidden" }} transition={{ duration: 0.16, ease: [0.3, 0.7, 0.2, 1] }}>
       {children}
     </motion.div>
@@ -1113,6 +1134,7 @@ function ZoomFader({ value, onChange }: { value: number; onChange: (v: number) =
 
 function TrackHead({ track, alt, selected }: { track: Track; alt: boolean; selected: boolean }) {
   const { edit } = useStore.getState();
+  const audio = useStore((s) => isAudioTrack(s.project, track));
   // how deep it sits (groups inside groups are indented a step each)
   const depth = useStore((s) => { let n = 0, par = track.parent; while (par && n < 20) { n++; par = s.project.tracks.find((x) => x.id === par)?.parent; } return n; });
   const indent = depth > 1 ? { paddingLeft: 8 + depth * 10 } : {};
@@ -1137,14 +1159,29 @@ function TrackHead({ track, alt, selected }: { track: Track; alt: boolean; selec
       </div>
     );
   }
+
   return (
-    <div className={"th row" + (track.parent ? " ch" : "") + (track.kind === "audio" ? " aud" : "")} style={{ height: ROW_H, ...indent, background: alt && !track.parent && track.kind !== "audio" ? "var(--lane)" : undefined, cursor: "pointer", ...selStyle }}
+    <div className={"th row" + (track.parent ? " ch" : "") + (audio ? " aud" : "")} style={{ height: ROW_H, ...indent, background: alt && !track.parent && !audio ? "var(--lane)" : undefined, cursor: "pointer", ...selStyle }}
       onClick={(e) => selectTrack(track.id, e)}
       onContextMenu={(e) => { e.preventDefault(); askDeleteTrack(e, track); }}
       title={track.name}>
       <span className="tid">{track.id}</span>
       <TrackToggles track={track} />
       <InsertTrack after={track.id} />
+    </div>
+  );
+}
+
+function AudioSectionHead({ h, collapsed }: { h: number; collapsed: boolean }) {
+  const count = useStore((s) => s.project.items.filter((it) => it.kind === "audio").length);
+  return (
+    <div className={"th audio-section" + (collapsed ? " collapsed" : "")} style={{ height: h }} title={`${collapsed ? "Expand" : "Collapse"} audio tracks`}
+      onClick={() => useStore.getState().setUI({ audioCollapsed: !collapsed })}>
+      <button className={"chev" + (collapsed ? "" : " open")} aria-label={collapsed ? "Expand audio tracks" : "Collapse audio tracks"}
+        onClick={(e) => { e.stopPropagation(); useStore.getState().setUI({ audioCollapsed: !collapsed }); }}><Icon name="chev" /></button>
+      <Icon name="music" />
+      <span className="nm">Audio</span>
+      <span className="badge">{count}</span>
     </div>
   );
 }
@@ -1873,4 +1910,31 @@ function Wave({ item, w }: { item: Item; w: number }) {
     return `M${x} ${50 - Math.min(1, hi * 1.4) * 46}V${50 - Math.max(-1, lo * 1.4) * 46}`;
   }).join("");
   return <svg className="wave" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={d} vectorEffect="non-scaling-stroke" /></svg>;
+}
+
+function CombinedWave({ items, W, tOf }: { items: Item[]; W: number; tOf: (px: number) => number }) {
+  const sources = useMemo(() => [...new Set(items.map((it) => it.src).filter((src): src is string => !!src))].sort(), [items]);
+  const loaded = usePeaksForSources(sources);
+  const peaks = useMemo(() => new Map(sources.map((src, i) => [src, loaded[i] ?? null])), [sources, loaded]);
+  const d = useMemo(() => {
+    if (!W || !sources.length || sources.some((src) => !peaks.get(src))) return "";
+    const n = Math.min(1200, Math.max(8, Math.ceil(W / 2)));
+    return Array.from({ length: n }, (_, i) => {
+      const tt = tOf((i / n) * W);
+      let lo = 0, hi = 0;
+      for (const it of items) {
+        if (!it.src || tt < it.start || tt >= it.end) continue;
+        const pk = peaks.get(it.src);
+        if (!pk) continue;
+        const media = mediaTimeE(it, tt - it.start, pk.dur);
+        const j = Math.max(0, Math.min(pk.min.length - 1, Math.floor(media * PEAKS_PER_SEC)));
+        lo += pk.min[j];
+        hi += pk.max[j];
+      }
+      const x = ((i + 0.5) / n) * W;
+      return `M${x} ${50 - Math.min(1, hi * 1.4) * 46}V${50 - Math.max(-1, lo * 1.4) * 46}`;
+    }).join("");
+  }, [items, W, tOf, sources, peaks]);
+  if (!d) return null;
+  return <svg className="wave combined-wave" viewBox={`0 0 ${W} 100`} preserveAspectRatio="none" aria-hidden="true"><path d={d} vectorEffect="non-scaling-stroke" /></svg>;
 }

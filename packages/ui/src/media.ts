@@ -69,6 +69,18 @@ function meta(url: string, kind: "video" | "audio"): Promise<{ dur: number; w?: 
     el.src = url;
   });
 }
+
+/** Read a video's dimensions without adding it to the project's Media. */
+export async function videoDimensions(file: File): Promise<{ w: number; h: number; dur: number }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const m = await meta(url, "video");
+    if (!m.w || !m.h) throw new Error("Video dimensions unavailable");
+    return { w: m.w, h: m.h, dur: m.dur };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 function imgSize(url: string): Promise<{ w: number; h: number }> {
   return new Promise((res) => { const i = new Image(); i.onload = () => res({ w: i.width, h: i.height }); i.onerror = () => res({ w: 800, h: 800 }); i.src = url; });
 }
@@ -122,13 +134,13 @@ export async function importFiles(files: File[]): Promise<Asset[]> {
   return out;
 }
 
-export function pickMedia(options: { multiple?: boolean; visualOnly?: boolean } = {}): Promise<File[]> {
+export function pickMedia(options: { multiple?: boolean; visualOnly?: boolean; videoOnly?: boolean } = {}): Promise<File[]> {
   return new Promise((res) => {
     const inp = document.createElement("input");
     // Android's picker only uses the first type in a list (images only): there it lists every file; others are skipped on import
     inp.type = "file";
     inp.multiple = options.multiple ?? true;
-    inp.accept = /Android/i.test(navigator.userAgent) ? "*/*" : options.visualOnly ? "image/*,video/*" : "image/*,video/*,audio/*,.aac,.m4a";
+    inp.accept = /Android/i.test(navigator.userAgent) ? "*/*" : options.videoOnly ? "video/*" : options.visualOnly ? "image/*,video/*" : "image/*,video/*,audio/*,.aac,.m4a";
     inp.onchange = () => res([...(inp.files ?? [])]);
     inp.click();
   });

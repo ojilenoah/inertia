@@ -1028,11 +1028,13 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 .trrow b { font: 600 10.5px var(--mono); color: var(--ink); width: 38px; text-align: right; }
 .trdirs { display: flex; gap: 3px; } .trdirs button { padding: 0; width: 26px; }
 
-/* resize the video area */
-.vresize { position: absolute; top: 0; bottom: 0; width: 8px; z-index: 30; cursor: ew-resize; }
-.vresize.r { right: -4px; } .vresize.l { left: -4px; }
-.vresize::after { content: ""; position: absolute; top: 50%; left: 3px; width: 2px; height: 36px; margin-top: -18px; border-radius: 1px; background: var(--ink-3); opacity: 0; transition: opacity .15s; }
+/* resize the canvas section from the grid gap, never from inside the canvas */
+.vresize { position: absolute; width: 3px; z-index: 30; cursor: ew-resize; touch-action: none; outline: none; }
+.vresize::after { content: ""; position: absolute; top: 50%; left: 0; width: 3px; height: 36px; margin-top: -18px; border-radius: 1px; background: var(--ink-3); opacity: 0; transition: opacity .15s; }
 .vresize:hover::after { opacity: .7; }
+.vresize.locked { cursor: default; }
+.vresize.locked:hover::after { opacity: 0; }
+.vresize:focus-visible::after { opacity: .7; }
 .blayer { position: absolute; inset: 0; z-index: 3; pointer-events: none; } .blayer > div > *, .blayer > button { pointer-events: auto; }
 .bveil { box-shadow: 0 0 0 200000px rgba(18,18,21,.5); }
 
@@ -1071,6 +1073,7 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 /* the canvas row always sits at the bottom of the timeline */
 .hrows, .lrows { display: flex; flex-direction: column; }
 .hrows > *, .lrows > * { flex: none; }
+.hrows > .th.audio-section, .lrows > .fold.audio-fold { margin-top: auto; }
 .th.canvas, .lrow.canvas { margin-top: auto; position: sticky; bottom: 0; z-index: 7; }
 .lrow.canvas { background: var(--panel); }
 /* the canvas clip touches the bottom ruler: no gap under it */
@@ -1203,6 +1206,14 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 .clip .film { position: absolute; left: 0; top: 0; pointer-events: none; opacity: .5; }
 .clip .wave { position: absolute; inset: 2px 0; width: 100%; height: calc(100% - 4px); pointer-events: none; opacity: .55; }
 .clip .wave path { stroke: #fff; stroke-width: 1.4px; fill: none; }
+.audio-section .combined-wave { position: absolute; inset: 2px 0; width: 100%; height: calc(100% - 4px); pointer-events: none; opacity: .72; }
+.audio-section .combined-wave path { stroke: var(--ink-2); stroke-width: 1px; fill: none; }
+.th.audio-section { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; background: var(--panel-2); color: var(--ink); font-weight: 600; cursor: pointer; }
+.th.audio-section .chev { display: grid; place-items: center; width: 16px; transition: transform .15s; transform: rotate(-90deg); }
+.th.audio-section .chev.open { transform: none; }
+.th.audio-section .chev svg { width: 12px; height: 12px; }
+.th.audio-section > svg { width: 14px; height: 14px; color: var(--ink-3); }
+.th.audio-section .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .pin { width: 100%; min-width: 0; height: 26px; border: 0; outline: none; border-radius: 3px; padding: 0 6px; background: var(--panel-2); color: var(--ink); font: 500 11px var(--mono); }
 
