@@ -149,7 +149,14 @@ button.chip:hover { color: var(--ink); }
 .th.grp .chev svg { width: 12px; height: 12px; } .th.grp .gi { width: 14px; height: 14px; color: var(--violet); }
 .th.ch { padding-left: 20px; } .th.ch::before { content: ""; position: absolute; left: 12px; top: 0; bottom: 0; border-left: 1.5px solid color-mix(in srgb, var(--violet) 45%, transparent); }
 .th.graph { align-items: flex-start; padding-top: 8px; background: var(--panel); }
-.narrow .th .nm, .narrow .th .tico, .narrow .rulerpad .lbl, .narrow .gprops { display: none; }
+.narrow .th .nm, .narrow .th .tico, .narrow .rulerpad .lbl { display: none; }
+.narrow .gprops { display: flex; }
+.narrow .gprops { gap: 6px; }
+.narrow .gmode-toggle { width: 32px; height: 32px; flex: none; display: grid; place-items: center; padding: 0; text-align: center; font-weight: 800; line-height: 1; }
+.narrow .gchannel-trigger { width: 32px; height: 32px; flex: none; display: grid; place-items: center; padding: 0; }
+.gmode-short { display: none; }
+.narrow .gmode-full { display: none; }
+.narrow .gmode-short { display: grid; place-items: center; width: 100%; height: 100%; line-height: 1; }
 .badge { font: 600 9px var(--mono); padding: 1px 4px; border-radius: 3px; background: var(--panel-3); color: var(--ink-2); }
 .gprops { display: flex; flex-direction: column; gap: 2px; width: 100%; min-width: 0; }
 .gprops b { font-size: 11.5px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -183,8 +190,6 @@ button.chip:hover { color: var(--ink); }
 .snapline { position: absolute; top: 30px; bottom: 0; width: 1px; background: var(--guide); z-index: 9; pointer-events: none; }
 .gsvg { position: absolute; left: 0; top: 0; }
 .gsvg .hdl { cursor: grab; }
-.gease { position: absolute; left: 0; right: 0; top: 0; height: 30px; display: flex; align-items: center; justify-content: flex-end; gap: 3px; padding: 0 8px; border-bottom: 1px dashed var(--line); pointer-events: none; }
-.gease > * { pointer-events: auto; }
 
 /* ---------- gimbal ---------- */
 .wheel { position: fixed; z-index: 80; width: 264px; height: 264px; margin: -132px 0 0 -132px; }
@@ -465,14 +470,18 @@ input[type="range"]:focus-visible::-webkit-slider-thumb, input[type="range"]:foc
 /* graph: selectable sections and the ease menu */
 .gseg { cursor: pointer; }
 
-.gsel { font: 500 10.5px var(--sans); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.gease { justify-content: flex-start; }
-.emenu { position: relative; }
-.emenu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: 180px; padding: 4px; border-radius: 6px; background: var(--panel); box-shadow: 0 14px 34px -12px rgba(0,0,0,.5), 0 0 0 1px var(--line); }
-.emenu-list button { width: 100%; height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 8px; border-radius: 4px; font-size: 12px; color: var(--ink-2); text-align: left; }
-.emenu-list button:hover { background: var(--panel-3); color: var(--ink); }
-.emenu-list button.on { color: var(--ink); background: color-mix(in srgb, var(--accent) 20%, transparent); }
-.emenu-note { font-size: 10.5px; color: var(--ink-3); padding: 6px 8px 4px; line-height: 1.4; }
+.gmode-toggle { height: 24px; width: 100%; border-radius: 4px; padding: 0 7px; background: var(--panel-3); color: var(--ink); font: 600 10.5px var(--sans); text-align: left; }
+.gmode-toggle:hover { background: var(--panel); }
+.gmode-toggle[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.gchannel-trigger { width: 32px; height: 32px; flex: none; display: grid; place-items: center; padding: 0; border-radius: 4px; background: var(--panel-3); line-height: 1; }
+.gchannel-trigger:hover { background: var(--panel); }
+.gprops .gchannel-current { display: grid; place-items: center; width: 100%; height: 100%; margin: 0; font: 800 11px/1 var(--sans); }
+.gchannel-menu { position: fixed; z-index: 120; width: 190px; padding: 4px; border-radius: 6px; background: var(--panel); box-shadow: 0 14px 34px -12px rgba(0,0,0,.5), 0 0 0 1px var(--line); }
+.gchannel-menu button { width: 100%; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 4px; color: var(--ink-2); text-align: left; }
+.gchannel-menu button:hover, .gchannel-menu button.on { background: var(--panel-3); color: var(--ink); }
+.gchannel-menu b { width: 24px; flex: none; font: 800 11px var(--sans); text-align: center; }
+.gchannel-menu span { flex: 1; font-size: 11.5px; }
+.gchannel-menu em { font: 500 10px var(--mono); color: var(--ink-3); font-style: normal; }
 /* keyframe diamonds on clips are draggable */
 .clip .kd { cursor: ew-resize; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; }
 .clip .kd::before { content: ""; position: absolute; inset: -5px; }
@@ -1199,7 +1208,6 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 .cm-empty { display: block; padding: 6px 8px; font: 500 11px var(--sans); color: var(--ink-3); }
 
 /* the ease menu opens from next to the property name */
-.gease .emenu-list { left: 0; right: auto; width: 200px; }
 
 /* sound waveforms on clips */
 /* video clips: their frames along them, under the name and the sound wave */
@@ -1480,8 +1488,6 @@ body.scrubbing, body.scrubbing * { cursor: ew-resize !important; user-select: no
   .htop { flex-wrap: wrap; row-gap: 6px; }
   .hdisk { order: 3; width: 100%; margin-right: 0; }
 }
-/* the keyframe graph: no top bar (curve name, Ease menu) */
-.gease { display: none; }
 /* phones: a light blur behind whatever card, menu or popup is open, with clear windows for what it's about (PhoneDim) */
 .pdim { position: fixed; inset: 0; z-index: 50; pointer-events: none; background: rgba(0, 0, 0, .06); -webkit-backdrop-filter: blur(1.5px); backdrop-filter: blur(1.5px); }
 /* phones: the play controls are a sidebar on the right of the video (the tools sidebar's twin) */
@@ -1508,6 +1514,7 @@ body.scrubbing, body.scrubbing * { cursor: ew-resize !important; user-select: no
 .th.grp .gibtn { display: grid; place-items: center; flex: none; padding: 0; color: inherit; }
 /* names column collapsed: the same space on both sides; groups show just their icon */
 .narrow .th, .narrow .th.grp { padding: 0 4px; justify-content: center; }
+.narrow .th.graph { padding: 8px 4px 0 8px; justify-content: flex-start; }
 .narrow .th.grp :is(.chev, .badge, .tico) { display: none; }
 .narrow .th.ch { padding-left: 4px; }
 .narrow .th.ch::before { left: 2px; }
