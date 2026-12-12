@@ -53,6 +53,25 @@ export function usePeaks(src: string | undefined) {
   }, [src]);
   return src ? peaks.get(src) ?? null : null;
 }
+
+/** Peak data for several media sources, loaded together for a mixed waveform. */
+export function usePeaksForSources(srcs: string[]) {
+  const [, bump] = useState(0);
+  const key = [...new Set(srcs)].sort().join("|");
+  useEffect(() => {
+    let live = true;
+    const unique = key ? key.split("|") : [];
+    const waitingFor = unique.map((src) => {
+      if (peaks.has(src)) return Promise.resolve();
+      const p = waiting.get(src) ?? load(src);
+      waiting.set(src, p);
+      return p;
+    });
+    Promise.all(waitingFor).then(() => { if (live) bump((n) => n + 1); });
+    return () => { live = false; };
+  }, [key]);
+  return key ? key.split("|").map((src) => peaks.get(src) ?? null) : [];
+}
 export const PEAKS_PER_SEC = PER_SEC;
 
 /** Times (in the media file) where a beat lands: sudden rises in loudness, at least 0.25s apart. */

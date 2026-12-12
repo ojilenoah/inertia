@@ -9,6 +9,7 @@ import { chooseFolder, defaultAppFolder, isDesktopApp, oldFolderProjects, pickAp
 import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 import { openProject } from "./persist";
+import { pickMedia, videoDimensions } from "./media";
 
 const RATIOS = [
   { id: "9:16", label: "Vertical", hint: "Reels · TikTok · Shorts", w: 1080, h: 1920 },
@@ -17,6 +18,7 @@ const RATIOS = [
   { id: "4:5", label: "Portrait", hint: "Instagram feed", w: 1080, h: 1350 },
   { id: "21:9", label: "Cinema", hint: "Ultra-wide", w: 2560, h: 1080 },
   { id: "custom", label: "Custom", hint: "Any size", w: 1280, h: 720 },
+  { id: "video", label: "Video", hint: "Match a video's dimensions", w: 1280, h: 720 },
 ] as const;
 const BGS = ["#FFFFFF", "#EDEAE3", "#111111", "#1B2550", "#FF7A59", "#7B4DFF"];
 
@@ -139,6 +141,7 @@ export function Home() {
   const [fps, setFps] = useState(30);
   const [dur, setDur] = useState(10);
   const [bg, setBg] = useState(BGS[0]);
+  const [video, setVideo] = useState<{ name: string; w: number; h: number } | null>(null);
   const refresh = () => listProjects().then(setList);
   useEffect(() => { refresh(); const t = setTimeout(refresh, 700); return () => clearTimeout(t); }, []);
   const disk = useDisk();
@@ -147,7 +150,25 @@ export function Home() {
   useEffect(() => { if (disk.kind === "app" || disk.kind === "folder") syncWithDisk().then(refresh).catch(() => {}); }, [disk.kind]);
 
   const r = RATIOS.find((x) => x.id === ratio)!;
-  const W = ratio === "custom" ? cw : r.w, H = ratio === "custom" ? ch : r.h;
+  const W = ratio === "custom" ? cw : ratio === "video" && video ? video.w : r.w;
+  const H = ratio === "custom" ? ch : ratio === "video" && video ? video.h : r.h;
+  const toast = (m: string) => useStore.getState().toast(m);
+  const pickVideo = async () => {
+    const [file] = await pickMedia({ multiple: false, videoOnly: true });
+    if (!file) return;
+    if (!file.type.startsWith("video/") && !/\.(mp4|mov|mkv|webm|m4v)$/i.test(file.name)) {
+      toast("Choose a video file");
+      return;
+    }
+    try {
+      const { w, h } = await videoDimensions(file);
+      setVideo({ name: file.name, w, h });
+      setRatio("video");
+      toast(`Canvas set to ${w}×${h}`);
+    } catch {
+      toast("Couldn't read that video's dimensions");
+    }
+  };
   const create = () => openInEditor(newProject({ name: name.trim() || "Untitled", width: W, height: H, fps, duration: dur, background: bg }));
   const recent = list ?? [];
   const openFile = () => openProject().then((r) => {
@@ -155,7 +176,6 @@ export function Home() {
     if (r !== "project") return;
     const p = useStore.getState().project; putProject(p); useStore.getState().setUI({ view: "edit" });
   });
-  const toast = (m: string) => useStore.getState().toast(m);
   // desktop app: move saving to another folder (the projects are written there too)
   const changeFolder = async () => {
     const path = await pickAppFolder().catch(() => null);
@@ -200,8 +220,8 @@ export function Home() {
               {RATIOS.map((x) => {
                 const k = 18 / Math.max(x.w, x.h);
                 return (
-                  <button key={x.id} className={ratio === x.id ? "on" : ""} onClick={() => setRatio(x.id)} title={x.hint}>
-                    <span className="hshape"><i style={{ width: x.id === "custom" ? 15 : x.w * k, height: x.id === "custom" ? 11 : x.h * k, borderStyle: x.id === "custom" ? "dashed" : undefined }} /></span>
+                  <button key={x.id} className={ratio === x.id ? "on" : ""} onClick={() => x.id === "video" ? pickVideo() : setRatio(x.id)} title={x.id === "video" && video ? `${video.name} · ${video.w}×${video.h}` : x.hint}>
+                    <span className="hshape">{x.id === "video" ? <Icon name="camera" size={16} /> : <i style={{ width: x.id === "custom" ? 15 : x.w * k, height: x.id === "custom" ? 11 : x.h * k, borderStyle: x.id === "custom" ? "dashed" : undefined }} />}</span>
                     <span>{x.label}</span>
                   </button>
                 );

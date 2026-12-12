@@ -1810,18 +1810,6 @@ export function Viewer() {
           </div>
         </div>
       </div>
-      {/* drag this edge to make the video area bigger or smaller */}
-      {board && <div className={"vresize " + (ui.side === "right" ? "l" : "r")} title="Drag to resize the video area · double-click for the automatic size"
-        onDoubleClick={() => setUI({ viewK: 1 })}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          e.preventDefault();
-          const sec = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
-          const x0 = e.clientX, f0 = ui.viewK ?? 1, dir = ui.side === "right" ? -1 : 1;
-          const mv = (ev: PointerEvent) => setUI({ viewK: Math.min(2.5, Math.max(0.35, f0 * (sec.width + (ev.clientX - x0) * dir) / sec.width)) });
-          const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); };
-          addEventListener("pointermove", mv); addEventListener("pointerup", up);
-        }} />}
       {rotChip && <div className="rotchip" aria-live="polite">{rotChip}</div>}
       {cropItem && (
         <div className="cropbar" onPointerDown={(e) => e.stopPropagation()}>
@@ -1853,6 +1841,14 @@ export function Viewer() {
         <span className="sp" />
         <button className={"ib" + (ui.onion ? " on" : "")} title="Onion skin" onClick={() => setUI({ onion: !ui.onion })}><Icon name="frame" /></button>
         <GridButton />
+        <button className={"ib" + (ui.canvasResizeLocked ? " on" : "")} title={ui.canvasResizeLocked ? "Unlock canvas section size" : "Lock canvas section size"} aria-label={ui.canvasResizeLocked ? "Unlock canvas section size" : "Lock canvas section size"} aria-pressed={!!ui.canvasResizeLocked}
+          onClick={() => {
+            const s = useStore.getState();
+            if (s.ui.canvasResizeLocked) s.setUI({ canvasResizeLocked: false });
+            else s.setUI({ canvasResizeLocked: true, viewK: 1 });
+          }}>
+          <Icon name={ui.canvasResizeLocked ? "lock" : "unlock"} />
+        </button>
         <button className="ib" title={fullscreen ? "Exit fullscreen preview" : "Fullscreen preview"} aria-label={fullscreen ? "Exit fullscreen preview" : "Fullscreen preview"} onClick={toggleFullscreen}>
           <Icon name={fullscreen ? "shrink" : "expand"} />
         </button>

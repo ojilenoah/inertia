@@ -1,5 +1,5 @@
 import { MaskPicker } from "./MaskPick";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 import { addKey, fmtClock, splitItem } from "@moshion/engine";
@@ -48,6 +48,56 @@ function useLayoutVars(vertical: boolean, aspect: number, f = 1, split: number |
   if (vh > maxVh) { vh = maxVh; hw = Math.round((vh - 34) * aspect); }
   vh = Math.max(vh, 140);
   return { ["--vw" as string]: `${vw}px`, ["--hw" as string]: `${hw}px`, ["--vh" as string]: `${vh}px`, ["--sh" as string]: `${sh}px`, vertical, stacked: isStacked(size.w, size.h) } as const;
+}
+
+function CanvasResizeHandle({ side, scale, locked }: { side: "left" | "right"; scale: number; locked: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const handle = ref.current;
+    const ws = handle?.parentElement;
+    const viewer = ws?.querySelector<HTMLElement>(".viewer");
+    if (!handle || !ws || !viewer) return;
+    const place = () => {
+      const wr = ws.getBoundingClientRect(), vr = viewer.getBoundingClientRect();
+      handle.style.left = `${(side === "right" ? vr.left - 3 : vr.right) - wr.left}px`;
+      handle.style.top = `${vr.top - wr.top}px`;
+      handle.style.height = `${vr.height}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(ws); observer.observe(viewer);
+    addEventListener("resize", place);
+    return () => { observer.disconnect(); removeEventListener("resize", place); };
+  }, [side, scale]);
+  const resize = (delta: number) => {
+    const s = useStore.getState();
+    if (s.ui.canvasResizeLocked) return;
+    s.setUI({ viewK: Math.min(2.5, Math.max(0.35, (s.ui.viewK ?? 1) + delta)) });
+  };
+  return (
+    <div ref={ref} role="separator" aria-label="Resize canvas section" aria-orientation="vertical" aria-valuemin={35} aria-valuemax={250} aria-valuenow={Math.round(scale * 100)} tabIndex={0}
+      className={"vresize " + (side === "right" ? "l" : "r") + (locked ? " locked" : "")}
+      title={locked ? "Canvas section scale locked" : "Drag to resize the canvas section · double-click for the automatic size"}
+      onDoubleClick={() => { if (!locked) useStore.getState().setUI({ viewK: 1 }); }}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault(); e.stopPropagation();
+        const dir = side === "right" ? -1 : 1;
+        resize((e.key === "ArrowRight" ? 1 : -1) * dir * 0.05);
+      }}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || locked) return;
+        e.preventDefault();
+        const ws = e.currentTarget.parentElement;
+        const sec = ws?.querySelector<HTMLElement>(".viewer")?.getBoundingClientRect();
+        if (!sec) return;
+        const x0 = e.clientX, f0 = useStore.getState().ui.viewK ?? 1, dir = side === "right" ? -1 : 1;
+        const mv = (ev: PointerEvent) => useStore.getState().setUI({ viewK: Math.min(2.5, Math.max(0.35, f0 * (sec.width + (ev.clientX - x0) * dir) / sec.width)) });
+        const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); };
+        addEventListener("pointermove", mv); addEventListener("pointerup", up);
+      }}>
+    </div>
+  );
 }
 
 function usePlayback() {
@@ -177,7 +227,7 @@ export function Editor() {
   const cinema = !vertical && aspect >= 2.2;
   const widescreen = !vertical && aspect >= 1.5;
   const framed = hasTitleBar();
-  const { vertical: _v, stacked, ...vars } = useLayoutVars(vertical, aspect, ui.view === "board" ? ui.viewK ?? 1 : 1, ui.phoneVid ?? null, widescreen, framed);
+  const { vertical: _v, stacked, ...vars } = useLayoutVars(vertical, aspect, ui.viewK ?? 1, ui.phoneVid ?? null, widescreen, framed);
   usePlayback();
   useShortcuts();
   useEffect(() => startAutosave(), []);
@@ -231,6 +281,7 @@ export function Editor() {
         <div className={"ws " + layout + (media ? " am" : "") + (cinema ? " cinema" : "") + (widescreen ? " widescreen" : "") + (framed && !stacked ? " appbar" : "")}>
           {!stacked && !framed && <Header />}
           <Viewer />
+          {!stacked && <CanvasResizeHandle side={ui.side} scale={ui.viewK ?? 1} locked={!!ui.canvasResizeLocked} />}
           <Rail />
           {media && <Assets />}
           <Timeline />
