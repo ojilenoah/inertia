@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 /** Popups drawn at the app's top level: never shut inside a track's own layer (or under the phone's blur). */
 const topLayer = () => (document.querySelector(".mo") as HTMLElement | null) ?? document.body;
-import type { Bezier, EaseName, Item, Keyframe, Project, Prop, Track, TrackSort } from "@moshion/engine";
+import type { Bezier, Item, Keyframe, Project, Prop, Track, TrackSort } from "@moshion/engine";
 import {
   EASE_PRESETS, sampleKeys, remapKeyTimes, smoothValue, backgroundCSS, TRACK_SORTS, sortTracks, deleteTrack, insertRow, insertTrackAfter, rowFree, TRANSITIONS, addCanvasKey, splitBackground, moveCanvasKey, removeCanvasKey, contentEnd, itemHidden, itemLocked, keyAt, keySnap, loopLabel, stepLabel, uid, NICE_STEPS, PROP_LABEL, PROPS, SCENE_EFFECTS, addKey, fmtClock, fmtStep, fmtTick, groupTracks, keyTimes,
   ownValue, removeKey, removeLookAndTextKeys, ripple, shiftLookAndTextKeys, snap, snapTargets, splitItem, toBezier, ungroupTrack,
@@ -1545,6 +1545,7 @@ const NUMCH: Partial<Record<Channel, NumKey>> = { along: "pathOffset", gap: "pat
 export const chLabel = (c: Channel) => (c === "pos" ? "Position" : c === "along" ? "Along the path" : c === "gap" ? "Gap from the edge" : PROP_LABEL[c]);
 /** Short names for the graph's channel list. */
 const CH_SHORT: Record<string, string> = { pos: "Pos", x: "X", y: "Y", z: "Z", rx: "Rot X", ry: "Rot Y", rz: "Rot Z", scale: "Scale", opacity: "Opac", along: "Along", gap: "Gap" };
+const CH_ABBR: Record<string, string> = { pos: "P", x: "X", y: "Y", z: "Z", rx: "RX", ry: "RY", rz: "RZ", scale: "S", opacity: "O", along: "A", gap: "G" };
 /** The real properties behind a channel (position keys x and y, plus z when z is animated). Path channels have none. */
 export function channelProps(item: Item, c: Channel): Prop[] {
   return NUMCH[c] ? [] : c === "pos" ? (item.keys.z?.length ? POS : ["x", "y"]) : [c as Prop];
@@ -1590,19 +1591,57 @@ function chKeys(item: Item, c: Channel): Keyframe[] {
 
 function GraphHead({ item }: { item: Item }) {
   const graphProp = useStore((s) => s.ui.graphProp);
+  const graphMode = useStore((s) => s.ui.graphMode);
+  const narrow = useStore((s) => s.ui.hdrW < 56);
   const { setUI } = useStore.getState();
   const chs = channels(item);
   const focus = chs.includes(graphProp) ? graphProp : chs[0];
+  const [channelMenu, setChannelMenu] = useState<{ left: number; top: number } | null>(null);
+  const channelMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => setChannelMenu(null), [item.id, focus, narrow]);
+  useEffect(() => {
+    if (!channelMenu) return;
+    const off = (e: PointerEvent) => {
+      const target = e.target as Element;
+      if (!channelMenuRef.current?.contains(target) && !target.closest?.(".gchannel-trigger")) setChannelMenu(null);
+    };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setChannelMenu(null); };
+    addEventListener("pointerdown", off, true); addEventListener("keydown", key);
+    return () => { removeEventListener("pointerdown", off, true); removeEventListener("keydown", key); };
+  }, [channelMenu]);
+  const openChannelMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const r = e.currentTarget.getBoundingClientRect(), w = 190, h = Math.min(310, chs.length * 34 + 8);
+    setChannelMenu({ left: Math.min(Math.max(8, r.right + 6), innerWidth - w - 8), top: Math.min(Math.max(8, r.top), innerHeight - h - 8) });
+  };
   return (
-    <div className="th graph" style={{ height: GRAPH_H }}>
+    <div className="th graph" style={{ height: GRAPH_H, minHeight: GRAPH_H, maxHeight: GRAPH_H, flex: "0 0 auto" }}>
       <div className="gprops">
-        <b>{item.name}</b>
-        {chs.length ? chs.map((c) => (
+        <button className="gmode-toggle" aria-pressed={graphMode === "timing"}
+          title={graphMode === "value" ? "Switch to Timing graph" : "Switch to Value graph"}
+          onClick={() => setUI({ graphMode: graphMode === "value" ? "timing" : "value" })}>
+          <span className="gmode-full">{graphMode === "value" ? "Value" : "Timing"}</span>
+          <span className="gmode-short">{graphMode === "value" ? "V" : "T"}</span>
+        </button>
+        {narrow && chs.length ? (
+          <button className="gchannel-trigger" aria-haspopup="menu" aria-expanded={!!channelMenu}
+            title={`Graph channel: ${chLabel(focus)}`}
+            onClick={openChannelMenu}>
+            <b className="gchannel-current" style={{ color: PCOL[focus] }}>{CH_ABBR[focus]}</b>
+          </button>
+        ) : chs.length ? chs.map((c) => (
           <button key={c} className={focus === c ? "on" : ""} onClick={() => setUI({ graphProp: c })} title={c === "pos" ? "Position as a whole: the curve shows how far it has travelled" : c === "along" ? "Where the text is round the path (%): shape this curve to make it speed up, slow down or glide" : `Edit the ${chLabel(c)} curve`}>
             <i style={{ background: PCOL[c] }} />{CH_SHORT[c] ?? chLabel(c)}<span className="sp" /><span className="mono" style={{ fontSize: 10, color: "var(--ink-3)" }}>{chKeys(item, c).length}</span>
           </button>
         )) : <span className="hint">No keyframes yet</span>}
       </div>
+      {channelMenu && createPortal(
+        <div ref={channelMenuRef} className="gchannel-menu" role="menu" style={{ left: channelMenu.left, top: channelMenu.top }}>
+          {chs.map((c) => (
+            <button key={c} role="menuitem" className={focus === c ? "on" : ""} onClick={() => { setUI({ graphProp: c }); setChannelMenu(null); }}>
+              <b style={{ color: PCOL[c] }}>{CH_ABBR[c]}</b><span>{chLabel(c)}</span><em>{chKeys(item, c).length}</em>
+            </button>
+          ))}
+        </div>, topLayer())}
     </div>
   );
 }
@@ -1614,6 +1653,7 @@ function GraphHead({ item }: { item: Item }) {
  */
 function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: number; x: (t: number) => number; tOf: (px: number) => number }) {
   const graphProp = useStore((s) => s.ui.graphProp);
+  const graphMode = useStore((s) => s.ui.graphMode);
   const now = useStore((s) => s.t);
   const { edit, checkpoint, setUI } = useStore.getState();
   const ref = useRef<HTMLDivElement>(null);
@@ -1622,8 +1662,7 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
   const focus = chs.includes(graphProp) ? graphProp : chs[0];
   /** Selected sections (segment i = key i → key i+1) of the focused curve. */
   const [segSel, setSegSel] = useState<number[]>([]);
-  const [menu, setMenu] = useState(false);
-  useEffect(() => { setSegSel([]); setMenu(false); }, [item.id, focus]);
+  useEffect(() => { setSegSel([]); }, [item.id, focus]);
 
   if (!chs.length) {
     return (
@@ -1635,9 +1674,17 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
     );
   }
 
+  const realKeysOf: Partial<Record<Channel, Keyframe[]>> = {};
   const keysOf: Partial<Record<Channel, Keyframe[]>> = {};
-  for (const c of chs) keysOf[c] = chKeys(item, c);
+  for (const c of chs) {
+    const real = chKeys(item, c);
+    realKeysOf[c] = real;
+    if (graphMode !== "timing" || real.length < 2) { keysOf[c] = real; continue; }
+    const first = real[0].t, last = real[real.length - 1].t, span = last - first;
+    keysOf[c] = real.map((k) => ({ ...k, v: span > 0 ? (k.t - first) / span : 0 }));
+  }
   const range = (c: Channel): [number, number] => {
+    if (graphMode === "timing") return [-0.15, 1.15];
     const vs = keysOf[c]!.map((k) => k.v);
     let lo = Math.min(...vs), hi = Math.max(...vs);
     if (hi - lo < 1e-6) { lo -= 1; hi += 1; }
@@ -1719,13 +1766,6 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
     if (a.v === b.v) return `${start} L ${ax(b.t)} ${yv(focus, b.v)}`;
     return `${start} C ${ax(a.t + bz[0] * dt)} ${yv(focus, a.v + bz[1] * dv)}, ${ax(a.t + bz[2] * dt)} ${yv(focus, a.v + bz[3] * dv)}, ${ax(b.t)} ${yv(focus, b.v)}`;
   }
-  const selEase = segSel.length ? fk[segSel[0]]?.ease : undefined;
-  const easeName = segSel.length && segSel.every((i) => String(fk[i]?.ease) === String(selEase)) && typeof selEase === "string" ? selEase : "custom";
-  const applyEase = (n: EaseName) => {
-    checkpoint();
-    for (const i of segSel) onRealKeys(focus, fk[i].t, (k) => { k.ease = n; });
-    setMenu(false);
-  };
   /** A new keyframe on the focused curve at `local`, holding the value the curve already has there. */
   const addNodeAt = (local: number) => {
     edit((p) => {
@@ -1746,14 +1786,14 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
     useStore.getState().setT(item.start + local);
   };
   const [flo, fhi] = range(focus);
-  const fmtC = fmtCh;
+  const fmtC = (c: Channel, v: number) => graphMode === "timing" ? `${Math.round(v * 100)}%` : fmtCh(c, v);
 
   return (
-    <div ref={ref} className="lrow" style={{ height: H, background: "var(--panel)" }}>
-      <svg className="gsvg" width={W} height={H}>
-        <rect x={0} y={0} width={W} height={H} fill="transparent" onPointerDown={() => { setSegSel([]); setMenu(false); }} />
+    <div ref={ref} className="lrow" style={{ height: H, minHeight: H, maxHeight: H, flex: "0 0 auto", background: "var(--panel)" }}>
+      <svg className="gsvg" width={W} height={H} style={{ display: "block", height: H }}>
+        <rect x={0} y={0} width={W} height={H} fill="transparent" onPointerDown={() => setSegSel([])} />
         {fk.length > 1 && <rect x={ax(fk[0].t)} y={GRAPH_TOP - 4} width={Math.max(0, ax(fk[fk.length - 1].t) - ax(fk[0].t))} height={H - GRAPH_TOP + 4} fill={PCOL[focus]} opacity={0.04} pointerEvents="none" />}
-        {[flo + (fhi - flo) * 0.15 / 1.3, (flo + fhi) / 2, fhi - (fhi - flo) * 0.15 / 1.3].map((v, i) => (
+        {(graphMode === "timing" ? [0, 0.5, 1] : [flo + (fhi - flo) * 0.15 / 1.3, (flo + fhi) / 2, fhi - (fhi - flo) * 0.15 / 1.3]).map((v, i) => (
           <g key={i}>
             <line x1={0} x2={W} y1={yv(focus, v)} y2={yv(focus, v)} stroke="var(--line)" />
             <text x={6} y={yv(focus, v) - 4} fontFamily="Geist Mono" fontSize={9.5} fill={PCOL[focus]}>{fmtC(focus, v)}</text>
@@ -1808,54 +1848,23 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
                   const nt = Math.min(Math.max(local, prev ? prev.t + 0.01 : 0), next ? next.t - 0.01 : item.end - item.start);
                   onRealKeys(c, at, (rk, rks) => {
                     rk.t = nt;
-                    if (c !== "pos") rk.v = c === "opacity" ? Math.min(Math.max(v, 0), 1) : NUMCH[c] ? Math.round(v * 10) / 10 : v;
+                    if (graphMode !== "timing" && c !== "pos") rk.v = c === "opacity" ? Math.min(Math.max(v, 0), 1) : NUMCH[c] ? Math.round(v * 10) / 10 : v;
                     rks.sort((a2, b2) => a2.t - b2.t);
                   });
                   at = nt;
                 }, () => useStore.getState().setT(item.start + k.t)); // a click jumps the playhead to the keyframe
               }}>
-              <title>{c === "pos" ? `Position key at ${fmtClock(item.start + k.t)} ` : `${chLabel(c)} ${fmtCh(c, k.v)} at ${fmtClock(item.start + k.t)} · drag up/down to change it, sideways to retime`}</title>
+              <title>{graphMode === "timing"
+                ? `Timing progress ${Math.round(k.v * 100)}% at ${fmtClock(item.start + k.t)} · sideways to retime`
+                : c === "pos" ? `Position key at ${fmtClock(item.start + k.t)} `
+                  : `${chLabel(c)} ${fmtCh(c, realKeysOf[c]![i].v)} at ${fmtClock(item.start + k.t)} · drag up/down to change it, sideways to retime`}</title>
             </rect>
           );
         }))}
       </svg>
-      <div className="gease">
-        <span className="chip" style={{ background: "none", color: PCOL[focus] }}>{chLabel(focus)}</span>
-        <div className="emenu">
-          <button className={"chip" + (menu ? " on" : "")} disabled={!segSel.length} style={{ opacity: segSel.length ? 1 : 0.45 }}
-            title={segSel.length ? "Choose an ease for the selected sections" : "Select a section of the curve first"}
-            onClick={() => setMenu(!menu)}>Ease ▾</button>
-          {menu && segSel.length > 0 && (
-            <div className="emenu-list" onPointerDown={(e) => e.stopPropagation()}>
-              {(["ease", "easeOut", "easeIn", "smooth", "expo", "back", "linear", "hold", "wiggle"] as const).map((n) => (
-                <button key={n} className={easeName === n ? "on" : ""} onClick={() => applyEase(n)} title={EASE_TIP[n]}>
-                  <svg viewBox="0 0 40 24" width={40} height={24} aria-hidden="true"><path d={EASE_ICON[n]} fill="none" stroke="currentColor" strokeWidth={1.8} /></svg>
-                  {EASE_LABEL[n]}
-                </button>
-              ))}
-              <div className="emenu-note">Drag the round handles on a selected section for a custom curve.</div>
-            </div>
-          )}
-        </div>
-        {segSel.length > 0 && <span className="gsel">{segSel.length} selected</span>}
-      </div>
     </div>
   );
 }
-
-const EASE_LABEL: Record<string, string> = {
-  ease: "Ease", easeOut: "Slow into next", easeIn: "Slow start", smooth: "Smooth through", expo: "Expo", back: "Overshoot", linear: "Linear", hold: "Hold", wiggle: "Wiggle",
-};
-const EASE_TIP: Record<string, string> = {
-  ease: "Starts and ends gently", easeOut: "Leaves at full speed and slows down into the next keyframe", easeIn: "Starts slowly and arrives at full speed",
-  smooth: "Glides through the keyframes without stopping: no visible breaks between sections", expo: "A strong, snappy ease", back: "Goes a little past, then settles",
-  linear: "Constant speed", hold: "Jumps at the next keyframe", wiggle: "Shakes on the way",
-};
-const EASE_ICON: Record<string, string> = {
-  easeOut: "M3 21 C 10 10, 22 3, 37 3", easeIn: "M3 21 C 18 21, 30 14, 37 3", smooth: "M3 21 C 10 18, 12 12, 20 12 S 30 6, 37 3",
-  ease: "M3 21 C 15 21, 25 3, 37 3", expo: "M3 21 C 30 21, 10 3, 37 3", back: "M3 21 C 14 21, 18 -4, 37 3",
-  linear: "M3 21 L 37 3", hold: "M3 21 L 37 21 L 37 3", wiggle: "M3 21 L 9 13 L 13 18 L 18 9 L 23 14 L 28 5 L 32 9 L 37 3",
-};
 
 export function fmtVal(prop: Prop, v: number) {
   if (prop === "opacity" || prop === "scale") return `${Math.round(v * 100)}%`;
