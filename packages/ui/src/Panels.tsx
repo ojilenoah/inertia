@@ -26,7 +26,7 @@ async function goHome() {
 export function AllProjectsButton({ titleBar = false }: { titleBar?: boolean }) {
   return (
     <button className={titleBar ? "tbhome" : "ib"} title="All projects" aria-label="All projects" onClick={goHome}>
-      <Icon name="board" />
+      <Icon name="projects" />
     </button>
   );
 }
@@ -148,7 +148,7 @@ export function PhoneMenu() {
               </div>
             </div>
             <button className="pmitem" onClick={() => setUI({ theme: ui.theme === "dark" ? "light" : "dark" })}><Icon name={ui.theme === "dark" ? "moon" : "sun"} />{ui.theme === "dark" ? "Dark" : "Light"} theme</button>
-            <button className="pmitem" onClick={goHome}><Icon name="board" />All projects</button>
+            <button className="pmitem" onClick={goHome}><Icon name="projects" />All projects</button>
           </motion.div>
         </>
       )}

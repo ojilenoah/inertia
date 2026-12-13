@@ -4,6 +4,7 @@ import { useStore } from "./store";
 import { putProject } from "./library";
 import { Mark } from "./Home";
 import { AllProjectsButton, Header, PositionSwitcher, ProjectNameInput, ThemeSwitcher } from "./Panels";
+import { Icon } from "./Icon";
 
 /** The installed desktop app draws its own title bar (Windows' own bar is turned off). `?frame` shows it in a browser. */
 export const hasTitleBar = () =>
@@ -41,15 +42,13 @@ export function TitleBar() {
         {view !== "home" && <PositionSwitcher />}
         {view !== "home" && <ThemeSwitcher />}
         <button title="Minimise" aria-label="Minimise" onClick={() => win()?.minimize()}>
-          <svg viewBox="0 0 10 10"><path d="M0 5h10" /></svg>
+          <Icon name="minimize" size={10} />
         </button>
         <button title={max ? "Restore" : "Maximise"} aria-label={max ? "Restore" : "Maximise"} onClick={() => win()?.toggleMaximize()}>
-          {max
-            ? <svg viewBox="0 0 10 10"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" /></svg>
-            : <svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z" /></svg>}
+          <Icon name={max ? "restore" : "maximize"} size={10} />
         </button>
         <button className="tbx" title="Close" aria-label="Close" onClick={close}>
-          <svg viewBox="0 0 10 10"><path d="M.5.5l9 9M9.5.5l-9 9" /></svg>
+          <Icon name="close" size={10} />
         </button>
       </span>
     </div>

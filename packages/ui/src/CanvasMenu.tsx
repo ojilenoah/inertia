@@ -274,21 +274,21 @@ export function duplicate(itemId: string) {
 }
 
 /* align buttons: a guide line and the bars that line up against it */
-const AL: Record<AlignHow, [string, string, string]> = {
-  left: ["Align left edges", "M4 3v18", "M7 6h11v4H7zM7 14h7v4H7z"],
-  hcenter: ["Centre across", "M12 3v18", "M5 6h14v4H5zM8 14h8v4H8z"],
-  right: ["Align right edges", "M20 3v18", "M6 6h11v4H6zM10 14h7v4h-7z"],
-  top: ["Align top edges", "M3 4h18", "M6 7h4v11H6zM14 7h4v7h-4z"],
-  vcenter: ["Centre up and down", "M3 12h18", "M6 5h4v14H6zM14 8h4v8h-4z"],
-  bottom: ["Align bottom edges", "M3 20h18", "M6 6h4v11H6zM14 10h4v7h-4z"],
-  hspread: ["Spread out evenly across", "M3 4v16M21 4v16", "M7 8h3v8H7zM14 8h3v8h-3z"],
-  vspread: ["Spread out evenly up and down", "M4 3h16M4 21h16", "M8 7h8v3H8zM8 14h8v3H8z"],
+const AL: Record<AlignHow, [string, string]> = {
+  left: ["Align left edges", "alignLeft"],
+  hcenter: ["Centre across", "alignCenter"],
+  right: ["Align right edges", "alignRight"],
+  top: ["Align top edges", "alignTop"],
+  vcenter: ["Centre up and down", "alignMiddle"],
+  bottom: ["Align bottom edges", "alignBottom"],
+  hspread: ["Spread out evenly across", "alignHorizontalSpace"],
+  vspread: ["Spread out evenly up and down", "alignVerticalSpace"],
 };
 function AlignBtn({ k, close }: { k: AlignHow; close: () => void }) {
-  const [tip, line, bars] = AL[k];
+  const [tip, icon] = AL[k];
   return (
     <button title={tip} onClick={() => { align(k); close(); }}>
-      <svg viewBox="0 0 24 24" width={15} height={15}><path d={line} stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" fill="none" /><path d={bars} fill="currentColor" opacity={0.85} /></svg>
+      <Icon name={icon} size={15} />
     </button>
   );
 }

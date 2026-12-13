@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "r
 import { useStacked } from "./layout";
 import type { PinchDetail } from "./touch";
 import type { Item, ItemState, Project, Prop } from "@moshion/engine";
-import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain, magicFrame, blurTrail, cameraAt, lookAt, shapeAt, bentoAt, textShown, stackAt as stackAtTime, stackCompare, boardPos, canvases, itemHidden, itemLocked, resolveFx, resolveScene, transLayers, transitionAt, wipeArea, ITEM_PERSPECTIVE } from "@moshion/engine";
+import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain, magicFrame, blurTrail, cameraAt, lookAt, shapeAt, bentoAt, textShown, stackAt as stackAtTime, stackCompare, boardPos, canvases, itemHidden, itemLocked, resolveFx, resolveScene, transLayers, transitionAt, wipeArea, amountAt, ITEM_PERSPECTIVE } from "@moshion/engine";
 import type { Layer } from "@moshion/engine";
 import { BentoView, ChartView, ParticlesView } from "./newitems";
 import { BoardPlane, fitCam, useStills, type Cam } from "./Board";
@@ -22,6 +22,7 @@ import { Icon } from "./Icon";
 import { Gizmo3D, RotationGimbal } from "./Gizmo";
 import { Fader } from "./Fader";
 import { BackgroundLayer, LookOverlays, MediaLookOverlays, looksTransform, mediaLooksFilter } from "./Looks";
+import { paperTextureCanvas, PAPER_WASH_OPACITY } from "./paper";
 import { placeAsset, useMediaSync, useMediaURL } from "./media";
 import { createModelViewport, MODEL_CANVAS_SCALE } from "./model3d";
 import { ExactFrame, useVideoSource } from "./videoview";
@@ -755,6 +756,39 @@ function fxStyle(f: SceneEffect, k: number, t: number): React.CSSProperties {
   return { opacity: op };
 }
 
+function PaperFxOverlay({ effect, width, height, amount }: { effect: SceneEffect; width: number; height: number; amount: number }) {
+  const reliefRef = useRef<HTMLCanvasElement>(null);
+  const washRef = useRef<HTMLCanvasElement>(null);
+  const optsKey = JSON.stringify(effect.opts ?? {});
+  useLayoutEffect(() => {
+    const texture = paperTextureCanvas(width, height, {
+      seed: fxOpt<number>(effect, "seed"),
+      base: fxOpt<string>(effect, "base"),
+      tooth: fxOpt<number>(effect, "tooth"),
+      scale: fxOpt<number>(effect, "scale"),
+      fibers: fxOpt<number>(effect, "fibers"),
+      speckle: fxOpt<number>(effect, "speckle"),
+      mottle: fxOpt<number>(effect, "mottle"),
+      light: fxOpt<number>(effect, "light"),
+      strength: fxOpt<number>(effect, "strength"),
+    });
+    for (const canvas of [reliefRef.current, washRef.current]) {
+      if (!canvas) continue;
+      canvas.width = texture.width;
+      canvas.height = texture.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Could not create the paper overlay canvas context.");
+      ctx.drawImage(texture, 0, 0);
+    }
+  }, [width, height, optsKey]);
+
+  const opacity = Math.max(0, Math.min(1, amount));
+  return <>
+    <canvas ref={reliefRef} className="fx paper soft" style={{ opacity }} />
+    <canvas ref={washRef} className="fx paper wash" style={{ opacity: opacity * PAPER_WASH_OPACITY }} />
+  </>;
+}
+
 /** Board view: a locked item drawn clipped to its canvas card. */
 function BoardClip({ children }: { children?: React.ReactNode }) {
   return <div className="bclip">{children}</div>;
@@ -1458,8 +1492,6 @@ export function Viewer() {
     addEventListener("pointermove", mv); addEventListener("pointerup", up);
   }
 
-  const vertical = project.height > project.width;
-
   return (
     <section ref={viewerRef} className="card viewer" aria-label="Canvas" style={{ position: "relative" }}>
       {/* item effects: one SVG filter per item, rebuilt for the current moment (they can animate) */}
@@ -1483,9 +1515,9 @@ export function Viewer() {
           <div className="handctl" onPointerDown={(e) => e.stopPropagation()}>
             {!board && <CanvasPeek project={project} t={frameT} k={k} vz={vz} size={wsize} kFit={kFit} setVz={setVz} />}
             <div className="hzoom">
-              <button title="Zoom out" aria-label="Zoom out" onClick={() => (board && cam ? setCam({ ...cam, z: Math.max(0.02, cam.z / 1.25) }) : zoomStep(1 / 1.25))}><svg viewBox="0 0 24 24" width={14} height={14}><path d="M5 12h14" stroke="currentColor" strokeWidth={2} strokeLinecap="round" /></svg></button>
+              <button title="Zoom out" aria-label="Zoom out" onClick={() => (board && cam ? setCam({ ...cam, z: Math.max(0.02, cam.z / 1.25) }) : zoomStep(1 / 1.25))}><Icon name="zout" size={14} /></button>
               <button className="hpct" title="Back to fit" onClick={() => (board ? setCam(fitCam(rawProject, wsize.w, wsize.h)) : setVz({ z: 1, x: 0, y: 0 }))}>{Math.round(k * 100)}%</button>
-              <button title="Zoom in" aria-label="Zoom in" onClick={() => (board && cam ? setCam({ ...cam, z: Math.min(4, cam.z * 1.25) }) : zoomStep(1.25))}><svg viewBox="0 0 24 24" width={14} height={14}><path d="M5 12h14M12 5v14" stroke="currentColor" strokeWidth={2} strokeLinecap="round" /></svg></button>
+              <button title="Zoom in" aria-label="Zoom in" onClick={() => (board && cam ? setCam({ ...cam, z: Math.min(4, cam.z * 1.25) }) : zoomStep(1.25))}><Icon name="zin" size={14} /></button>
             </div>
           </div>
         )}
@@ -1804,6 +1836,9 @@ export function Viewer() {
           </div>
           {/* screen looks stay inside the canvas (on the board nothing else trims them) */}
           <div className="fxbox">
+          {project.effects.filter((f) => frameT >= f.start && frameT < f.end && f.kind === "paper").map((f) => (
+            <PaperFxOverlay key={f.id} effect={f} width={project.width} height={project.height} amount={amountAt(f, frameT)} />
+          ))}
           {project.effects.filter((f) => frameT >= f.start && frameT < f.end && ["grain", "vhs", "vignette", "lensBlur"].includes(f.kind)).map((f) => (
             <div key={f.id} className={"fx " + ({ grain: "grain", vhs: "vhs", vignette: "vig", lensBlur: "blur" } as Record<string, string>)[f.kind]} style={fxStyle(f, k, frameT)} />
           ))}
@@ -1824,16 +1859,9 @@ export function Viewer() {
       {(() => {
         const bar = (
           <>
-        <button
-          className="chip"
-          title="Switch between vertical and horizontal"
-          onClick={() => {
-            edit((p) => { const w = p.width; p.width = p.height; p.height = w; });
-            toast(vertical ? "Horizontal 1920×1080" : "Vertical 1080×1920");
-          }}
-        >
+        <span className="chip canvas-dim" aria-label="Canvas dimensions">
           {project.width}×{project.height}
-        </button>
+        </span>
         {board && cam
           ? <button className="chip" title="Show every canvas" onClick={() => setCam(fitCam(rawProject, wsize.w, wsize.h))}>Board · {Math.round(k * 100)}%</button>
           : zoomed ? <button className="chip on" title="Back to fit" onClick={() => setVz({ z: 1, x: 0, y: 0 })}>{Math.round(k * 100)}% · Fit</button>

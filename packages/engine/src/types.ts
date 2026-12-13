@@ -315,14 +315,15 @@ export interface Transition {
   kind: "morph";
 }
 
-export type SceneEffectKind = "grain" | "vhs" | "vignette" | "lensBlur" | "camcorder" | "glitch" | "film" | "chroma";
-export type ItemSceneLookKind = SceneEffectKind | "grayscale" | "fisheye";
+export type SceneEffectKind = "grain" | "paper" | "vhs" | "vignette" | "lensBlur" | "camcorder" | "glitch" | "film" | "chroma";
+export type ItemSceneLookKind = Exclude<SceneEffectKind, "paper"> | "grayscale" | "fisheye";
 export const SCENE_EFFECTS: Record<SceneEffectKind, string> = {
-  grain: "Film grain", vhs: "VHS scanlines", vignette: "Vignette", lensBlur: "Lens blur",
+  grain: "Film grain", paper: "Paper texture", vhs: "VHS scanlines", vignette: "Vignette", lensBlur: "Lens blur",
   camcorder: "Camcorder", glitch: "Glitch", film: "Old film", chroma: "RGB split",
 };
 
-export type BgKind = "solid" | "linear" | "radial" | "conic" | "mesh" | "aurora" | "video" | "paper";
+export type PaperTextureKind = "drawing" | "watercolor" | "kraft" | "parchment" | "rice" | "newsprint" | "blueprint" | "charcoal";
+export type BgKind = "solid" | "linear" | "radial" | "conic" | "mesh" | "aurora" | "liquid" | "silk" | "lava" | "prism" | "bokeh" | "video" | "paper";
 /** A background clip on the canvas track. Cut it to change the background over time. */
 export interface Background {
   id: string;
@@ -370,10 +371,20 @@ export interface ItemSceneLook {
 
 export interface FxOpt { key: string; label: string; min?: number; max?: number; step?: number; def: number | string; unit?: string; color?: boolean }
 /** The settings each screen look offers. */
-export const FX_OPTS: Partial<Record<ItemSceneLookKind, FxOpt[]>> = {
+export const FX_OPTS: Partial<Record<SceneEffectKind | "grayscale" | "fisheye", FxOpt[]>> = {
   grain: [
     { key: "size", label: "Grain size", min: 0.3, max: 4, step: 0.05, def: 1, unit: "×" },
     { key: "speed", label: "Flicker", min: 0, max: 24, step: 1, def: 24, unit: "/s" },
+  ],
+  paper: [
+    { key: "tooth", label: "Tooth (grain depth)", min: 0, max: 1.5, step: 0.05, def: 0.55, unit: "×" },
+    { key: "scale", label: "Grain size", min: 0.5, max: 4, step: 0.1, def: 1, unit: "×" },
+    { key: "fibers", label: "Fibers", min: 0, max: 1.5, step: 0.05, def: 0.3, unit: "×" },
+    { key: "speckle", label: "Speckles", min: 0, max: 1.5, step: 0.05, def: 0.3, unit: "×" },
+    { key: "light", label: "Light angle", min: 0, max: 360, step: 5, def: 135, unit: "°" },
+    { key: "strength", label: "Lighting strength", min: 0.2, max: 3, step: 0.1, def: 1.1, unit: "×" },
+    { key: "mottle", label: "Cloudy mottling", min: 0, max: 0.4, step: 0.01, def: 0.05, unit: "×" },
+    { key: "base", label: "Paper color", def: "#f3efe4", color: true },
   ],
   vhs: [
     { key: "spacing", label: "Line spacing", min: 4, max: 160, step: 1, def: 20, unit: "px" },
@@ -394,7 +405,7 @@ export const FX_OPTS: Partial<Record<ItemSceneLookKind, FxOpt[]>> = {
   ],
 };
 /** A look's setting, or its default. */
-export function fxOpt<T extends number | string>(f: { kind: ItemSceneLookKind; opts?: Record<string, number | string> }, key: string): T {
+export function fxOpt<T extends number | string>(f: { kind: SceneEffectKind | "grayscale" | "fisheye"; opts?: Record<string, number | string> }, key: string): T {
   const v = f.opts?.[key];
   if (v != null) return v as T;
   return (FX_OPTS[f.kind]?.find((o) => o.key === key)?.def ?? 0) as T;

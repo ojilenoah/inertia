@@ -6,7 +6,7 @@ import {
 } from "@moshion/engine";
 import { useStore } from "./store";
 import { pickImageFile } from "./persist";
-import { Icon, iconPath } from "./Icon";
+import { Icon } from "./Icon";
 import { scrub as scrubNum } from "./scrub";
 import { maskFollowers } from "./extras";
 
@@ -186,7 +186,7 @@ function groupSegs(g: Track): Seg[] {
 
 function sceneSegs(project: Project): Seg[] {
   const { edit } = st();
-  const icons: Record<SceneEffectKind, string> = { grain: "sparkle", vhs: "grid", vignette: "ellipse", lensBlur: "drop", camcorder: "image", glitch: "scissors", film: "frame", chroma: "sparkle" };
+  const icons: Record<SceneEffectKind, string> = { grain: "sparkle", paper: "image", vhs: "grid", vignette: "ellipse", lensBlur: "drop", camcorder: "image", glitch: "scissors", film: "frame", chroma: "sparkle" };
   const segs: Seg[] = (Object.keys(SCENE_EFFECTS) as SceneEffectKind[]).map((k) => {
     const f = project.effects.find((e) => e.kind === k);
     return {
@@ -204,7 +204,7 @@ function sceneSegs(project: Project): Seg[] {
       ],
     };
   });
-  segs.push({ id: "bg", label: "Background", icon: "frame", subs: ["#EDEAE3", "#111111", "#FFFFFF", "#F4C400", "#3A5BFF"].map((c): Sub => ({
+  segs.push({ id: "bg", label: "Background", icon: "frame", subs: ["#EDEAE3", "#000000", "#FFFFFF", "#F4C400", "#3A5BFF"].map((c): Sub => ({
     kind: "swatch", id: "bg" + c, label: c, color: c, on: project.background === c, run: () => edit((d) => { d.background = c; }),
   })) });
   return segs;
@@ -330,7 +330,7 @@ export function Wheel() {
               return (
                 <g key={s.id} className={cls}>
                   <path className="bg" d={arc(am - step / 2 + 0.025, am + step / 2 - 0.025, R0, R1)} />
-                  <g transform={`translate(${Math.sin(am) * r - 8} ${-Math.cos(am) * r - 8}) scale(${16 / 24})`}><path className="ic" d={iconPath(s.icon)} /></g>
+                  <g transform={`translate(${Math.sin(am) * r - 8} ${-Math.cos(am) * r - 8})`}><Icon name={s.icon} size={16} className="ic" /></g>
                 </g>
               );
             })}

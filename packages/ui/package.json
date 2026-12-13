@@ -15,6 +15,7 @@
     "@tauri-apps/plugin-fs": "^2.7.1",
     "@wasm-audio-decoders/aac": "^0.0.1",
     "immer": "^11.2.10",
+    "lucide-react": "^1.91.0",
     "mediabunny": "^1.66.5",
     "motion": "^14.14.0",
     "mp4-muxer": "^5.2.2",
