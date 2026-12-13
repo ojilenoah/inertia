@@ -20,7 +20,7 @@ const RATIOS = [
   { id: "custom", label: "Custom", hint: "Any size", w: 1280, h: 720 },
   { id: "video", label: "Video", hint: "Match a video's dimensions", w: 1280, h: 720 },
 ] as const;
-const BGS = ["#FFFFFF", "#EDEAE3", "#111111", "#1B2550", "#FF7A59", "#7B4DFF"];
+const BGS = ["#FFFFFF", "#EDEAE3", "#000000", "#1B2550", "#FF7A59", "#7B4DFF"];
 
 const ago = (ms: number) => {
   const s = (Date.now() - ms) / 1000;

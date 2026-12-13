@@ -16,7 +16,7 @@ import { TEXT_MORPHS, clearPin, isPinned, morphChars, parentState, pinAt, setPin
 import type { TextMorphKind } from "@moshion/engine";
 import { PINNABLE } from "./Viewer";
 import { BLEND_GROUPS, TEXT_ANIM_LABEL, TEXT_LOOP_LABEL, loopLabel, stepLabel, keyTimes, keyAt,
-  BG_PRESETS, IN_OUT_LABEL, LOOP_LABEL, NO_LOOK, SCENE_EFFECTS, activeBackground, backgroundCSS, fmtClock, splitBackground, addKey, addTrack, groupOf, hasKeyAt, ownValue, removeKey, sampleKeys, ungroupTrack, uid,
+  BG_PRESETS, PAPER_TEXTURES, IN_OUT_LABEL, LOOP_LABEL, NO_LOOK, SCENE_EFFECTS, activeBackground, backgroundCSS, fmtClock, splitBackground, addKey, addTrack, groupOf, hasKeyAt, ownValue, removeKey, sampleKeys, ungroupTrack, uid,
 } from "@moshion/engine";
 import type { PanelSection } from "./store";
 import { deleteSelection, useStore } from "./store";
@@ -124,7 +124,7 @@ function FontPicker({ value, onChange, compact = false }: { value: string; onCha
     </div>
   );
 }
-const SW = ["#111111", "#FFFFFF", "#E0571A", "#F4C400", "#3A5BFF", "#7B4DFF", "#1F9D63", "#D9338A"];
+const SW = ["#000000", "#FFFFFF", "#E0571A", "#F4C400", "#3A5BFF", "#7B4DFF", "#1F9D63", "#D9338A"];
 
 /* ======================= floating bar above the selected item ======================= */
 
@@ -786,18 +786,16 @@ const TGLYPH: Record<string, string> = {
   shake: "wiggle", orbit: "drift", zigzag: "sway", rubber: "pulse", drunk: "sway", typing: "fade", sparkle: "fade",
 };
 
-/** Tiny picture of each animation preset. */
-const GLYPH: Record<string, string> = {
-  none: "M8 12h8", fade: "M5 12h3M10 12h3M15 12h4", draw: "M4 19L10 13L14 16L20 6", slideUp: "M12 19V6M7 11l5-5 5 5", slideDown: "M12 5v13M7 13l5 5 5-5",
-  slideLeft: "M19 12H6M11 7l-5 5 5 5", slideRight: "M5 12h13M13 7l5 5-5 5", scale: "M8 8h8v8H8zM4 4h16v16H4z", pop: "M12 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12zM12 2v2M12 20v2M2 12h2M20 12h2",
-  wipeRight: "M3 5h18M3 12h13M3 19h8M16 9l4 3-4 3", wipeLeft: "M21 5H3M21 12H8M21 19h-8M8 9l-4 3 4 3",
-  wipeUp: "M5 21V3M12 21V8M19 21v-5M9 8l3-4 3 4", wipeDown: "M5 3v18M12 3v13M19 3v5M9 16l3 4 3-4",
-  blur: "M6 9h12M4 12h16M6 15h12", rotate: "M19 12a7 7 0 1 1-2-5M19 4v4h-4", flip: "M12 3v18M6 7l-3 5 3 5M18 7l3 5-3 5", zoom: "M11 4a7 7 0 1 0 0 14 7 7 0 1 0 0-14zM21 21l-4.3-4.3M8 11h6M11 8v6",
-  typewriter: "M4 18h3M9 18h3M14 18h2M17 6v12", float: "M4 14c3-4 5-4 8 0s5 4 8 0", pulse: "M3 12h4l2-5 3 10 2-5h7", spin: "M20 12a8 8 0 1 1-3-6.2M20 4v4h-4",
-  sway: "M12 4v10M8 18l4-4 4 4M6 8l6-4 6 4",
-  scramble: "M4 8h4M10 8h2M14 8h6M4 16h6M12 16h2M16 16h4", tracking: "M4 12h4M16 12h4M8 9l-3 3 3 3M16 9l3 3-3 3",
-  bounce: "M4 18h16M7 14c1-8 4-8 5 0M13 14c1-5 3-5 4 0", flicker: "M12 3l-4 9h5l-2 9 7-12h-5l2-6z", whiteFlash: "M12 2v5M12 17v5M4.93 4.93l3.54 3.54m7.06 7.06 3.54 3.54M2 12h5m10 0h5M4.93 19.07l3.54-3.54m7.06-7.06 3.54-3.54", glowFlash: "M12 2v4M12 18v4M2 12h4M18 12h4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8z", rainbow: "M3 17a9 9 0 0 1 18 0M6 17a6 6 0 0 1 12 0M9 17a3 3 0 0 1 6 0", wiggle: "M3 12l3-4 3 8 3-8 3 8 3-8 3 4", breathe: "M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10zM12 3a9 9 0 1 0 0 18", drift: "M4 16c4-8 8 4 16-6", kenburns: "M4 6h12v9H4zM8 9h12v9H8z",
+const GLYPH_ICON: Record<string, string> = {
+  none: "minus", fade: "eye", draw: "pen", slideUp: "arrowUp", slideDown: "arrowDown",
+  slideLeft: "arrowLeft", slideRight: "arrowRight", scale: "expand", pop: "wheel",
+  wipeRight: "arrowRight", wipeLeft: "arrowLeft", wipeUp: "arrowUp", wipeDown: "arrowDown",
+  blur: "eyeoff", rotate: "cycle", flip: "cycle", zoom: "zin", typewriter: "type", float: "motion",
+  pulse: "ripple", spin: "cycle", sway: "move", scramble: "sparkle", tracking: "target",
+  bounce: "arrowDown", flicker: "sparkle", whiteFlash: "sparkle", glowFlash: "sun", rainbow: "blend",
+  wiggle: "motion", breathe: "wheel", drift: "move", kenburns: "frame",
 };
+
 function AnimCurve({ value, linearDefault, onChange }: { value?: Ease; linearDefault?: boolean; onChange: (ease?: Ease, commit?: boolean) => void }) {
   const selected = typeof value === "string" ? value : Array.isArray(value) ? "custom" : "default";
   const fn = value ? easeFn(value) : linearDefault ? easeFn("linear") : (p: number) => 1 - Math.pow(1 - p, 3);
@@ -847,7 +845,7 @@ function AnimCurve({ value, linearDefault, onChange }: { value?: Ease; linearDef
 }
 
 function AnimGlyph({ k, out }: { k: string; out?: boolean }) {
-  return <svg className="aglyph" viewBox="0 0 24 24" width={20} height={20} aria-hidden="true" style={out ? { transform: "scaleX(-1)" } : undefined}><path d={GLYPH[k] ?? GLYPH.none} /></svg>;
+  return <Icon name={GLYPH_ICON[k] ?? "circleHelp"} size={20} className={"aglyph" + (out ? " mirror" : "")} />;
 }
 
 /* ======================= small controls ======================= */
@@ -1483,9 +1481,9 @@ export function EditPanel() {
                 <button className={item.italic ? "on" : ""} title="Italic" style={{ fontStyle: "italic" }} onClick={() => setF((it) => { it.italic = !it.italic; })}>I</button>
                 <button className={item.underline ? "on" : ""} title="Underline" style={{ textDecoration: "underline" }} onClick={() => setF((it) => { it.underline = !it.underline; })}>U</button>
                 <span className="gap" />
-                {([["left", "Align left", "M4 6h16M4 10h10M4 14h16M4 18h10"], ["center", "Centre", "M4 6h16M7 10h10M4 14h16M7 18h10"], ["right", "Align right", "M4 6h16M10 10h10M4 14h16M10 18h10"]] as const).map(([a, tip, dpath]) => (
+                {([["left", "Align left", "alignLeft"], ["center", "Centre", "alignCenter"], ["right", "Align right", "alignRight"]] as const).map(([a, tip, icon]) => (
                   <button key={a} className={(item.align ?? "left") === a ? "on" : ""} title={tip} onClick={() => setF((it) => { it.align = a; })}>
-                    <svg className="i" viewBox="0 0 24 24" width={14} height={14}><path d={dpath} /></svg>
+                    <Icon name={icon} size={14} />
                   </button>
                 ))}
               </div>
@@ -1939,6 +1937,23 @@ async function chooseBgVideo(bgId: string) {
   });
 }
 
+const GRADIENT_KINDS = [
+  ["linear", "Linear"], ["radial", "Radial"], ["conic", "Conic"], ["mesh", "Mesh"],
+  ["aurora", "Aurora"], ["liquid", "Liquid"], ["silk", "Silk waves"], ["lava", "Lava blobs"],
+  ["prism", "Prism swirl"], ["bokeh", "Bokeh"],
+] as const;
+
+const VIDEO_LOOK_PRESETS: { name: string; effects: [SceneEffectKind, number][] }[] = [
+  { name: "Bodycam", effects: [["camcorder", 0.75], ["grain", 0.35], ["vignette", 0.55]] },
+  { name: "Tilt-shift", effects: [["lensBlur", 0.65]] },
+  { name: "CRT TV", effects: [["vhs", 0.65], ["chroma", 0.35]] },
+  { name: "Screen texture", effects: [["vhs", 0.3], ["grain", 0.2]] },
+  { name: "Digital artifacts", effects: [["glitch", 0.65], ["chroma", 0.4]] },
+  { name: "Super 8 film", effects: [["film", 0.65], ["grain", 0.45], ["vignette", 0.35]] },
+  { name: "Anamorphic colour", effects: [["chroma", 0.55], ["vignette", 0.25]] },
+  { name: "Rainy lens", effects: [["lensBlur", 0.45], ["vignette", 0.3]] },
+];
+
 function SceneBody({ bgId }: { bgId?: string }) {
   const project = useStore((x) => x.project);
   const t = useStore((x) => x.t);
@@ -1950,61 +1965,117 @@ function SceneBody({ bgId }: { bgId?: string }) {
   const setLook = (fn: (b: { colors: string[]; angle: number; speed: number }) => void, commit = true) => edit((d) => { if (bg) setBgState(d, bg.id, st().t, fn); }, commit);
   const keyed = !!(project.canvasKeys ?? []).length;
   const bgNow = bg ? { ...bg, ...bgStateAt(bg, t) } : undefined;
-  const [tab, setTab] = useState<"bg" | "canvas" | "fx" | "looks">("bg");
+  const [tab, setTab] = useState<"canvas" | "fx" | "looks">("canvas");
+  const ensureBackground = (d: typeof project) => {
+    const existing = d.backgrounds?.find((q) => q.id === bg?.id) ?? activeBackground(d, st().t);
+    if (existing) return existing;
+    const start = Math.max(0, Math.min(d.duration, st().t));
+    const end = Math.min(d.duration, ...(d.backgrounds ?? []).filter((q) => q.start > start).map((q) => q.start));
+    const created: Background = { id: uid("bg"), name: "Background", start, end: Math.min(d.duration, Math.max(start + 0.1, end)), kind: "solid", colors: [baseColorAt(d, start)], angle: 0, speed: 0 };
+    (d.backgrounds ??= []).push(created);
+    return created;
+  };
   const applyPreset = (pr: (typeof BG_PRESETS)[number]) => edit((d) => {
-    const look = { name: pr.name, kind: pr.kind, colors: [...pr.colors], angle: pr.angle ?? 0, speed: pr.speed ?? (pr.kind === "solid" ? 0 : 1) };
-    const b = d.backgrounds?.find((q) => q.id === bg?.id);
-    if (b) Object.assign(b, look);
-    else (d.backgrounds ??= []).push({ id: uid("bg"), start: 0, end: d.duration, ...look });
+    const look = { name: pr.name, kind: pr.kind, colors: [...pr.colors], angle: pr.angle ?? 0, speed: pr.speed ?? 1 };
+    Object.assign(ensureBackground(d), look);
   });
+  const setBackgroundMode = (mode: "solid" | "gradient" | "video") => {
+    if (mode === "video") {
+      if (bg?.src) setBg((b) => { b.kind = "video"; });
+      else if (bg) { setBg((b) => { b.kind = "video"; }); chooseBgVideo(bg.id); }
+      else {
+        let id = "";
+        edit((d) => { const b = ensureBackground(d); b.kind = "video"; id = b.id; });
+        if (id) chooseBgVideo(id);
+      }
+      return;
+    }
+    edit((d) => {
+      const b = ensureBackground(d);
+      if (mode === "solid") {
+        b.kind = "solid";
+        if (b.colors.length) b.colors[0] = baseColorAt(d, st().t);
+        else b.colors = [baseColorAt(d, st().t)];
+        b.speed = 0;
+      } else {
+        if (b.kind === "solid" || b.kind === "video" || b.kind === "paper") {
+          b.kind = "mesh";
+          if (b.colors.length) b.colors[0] = baseColorAt(d, st().t);
+          else b.colors = [baseColorAt(d, st().t)];
+          if (b.colors.length < 2) b.colors.push("#7B4DFF");
+          b.speed = 1;
+        }
+      }
+    });
+  };
+  const setBaseColour = (colour: string | undefined) => {
+    if (!colour) return;
+    edit((d) => {
+      setBaseColor(d, st().t, colour);
+      const target = d.backgrounds?.find((q) => q.id === bg?.id);
+      if (target && (target.kind === "solid" || target.kind === "paper")) setBgState(d, target.id, st().t, (state) => { state.colors[0] = colour; });
+    }, false);
+  };
+  const setPaperPreset = (id: string, preset: (typeof PAPER_TEXTURES)[number]) => edit((d) => {
+    const effect = d.effects.find((e) => e.id === id);
+    if (!effect) return;
+    effect.opts = {
+      ...effect.opts,
+      texture: preset.kind,
+      base: preset.base,
+      tooth: preset.tooth,
+      scale: preset.scale,
+      fibers: preset.fibers,
+      speckle: preset.speckle,
+      mottle: preset.mottle,
+      strength: preset.strength,
+    };
+  });
+  const applyVideoPreset = (preset: (typeof VIDEO_LOOK_PRESETS)[number]) => edit((d) => {
+    const part = bgId ? d.backgrounds?.find((q) => q.id === bgId) : undefined;
+    const start = part?.start ?? 0, end = part?.end ?? d.duration;
+    for (const [kind, amount] of preset.effects) {
+      const exact = d.effects.find((f) => f.kind === kind && Math.abs(f.start - start) < 0.01 && Math.abs(f.end - end) < 0.01);
+      if (exact) { exact.amount = amount; continue; }
+      d.effects.push({ id: uid("fx"), kind, start, end, amount });
+    }
+  });
+  const gradient = !!bg && !["solid", "video", "paper"].includes(bg.kind);
+  const baseColour = bgNow && (bgNow.kind === "solid" || bgNow.kind === "paper") ? bgNow.colors[0] : baseColorAt(project, t);
   return (
     <>
       <div className="atabs2" role="tablist">
-        {([["bg", "Background"], ["canvas", "Canvas"], ["fx", "Effects"], ["looks", "Looks"]] as const).map(([k, l]) =>
+        {([["canvas", "Canvas"], ["fx", "Effects"], ["looks", "Looks"]] as const).map(([k, l]) =>
           <button key={k} role="tab" className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
       </div>
       {tab === "canvas" && <>
-      <Row label="Size">
-        <span className="hsize" style={{ gap: 4 }}>
-          <Num label="W" value={project.width} onChange={(v) => edit((d) => { d.width = Math.max(16, Math.round(v)); }, false)} />
-          <Num label="H" value={project.height} onChange={(v) => edit((d) => { d.height = Math.max(16, Math.round(v)); }, false)} />
-        </span>
-      </Row>
-      <div className="chips" style={{ marginBottom: 4 }}>
-        {([["9:16", 1080, 1920], ["16:9", 1920, 1080], ["1:1", 1080, 1080], ["4:5", 1080, 1350]] as const).map(([l, w, h]) => (
-          <button key={l} className={"chip" + (project.width === w && project.height === h ? " on" : "")} onClick={() => edit((d) => { d.width = w; d.height = h; })}>{l}</button>
-        ))}
-      </div>
       <Row label="Frame rate"><Seg value={String(project.fps)} options={[["24", "24"], ["30", "30"], ["60", "60"]]} onChange={(v) => edit((d) => { d.fps = +v; })} /></Row>
       <Row label="Length"><LengthControl /></Row>
-      <Row label="Base colour"><Color value={baseColorAt(project, t)} onChange={(c) => c && edit((d) => { setBaseColor(d, st().t, c); }, false)} /></Row>
-      </>}
-      {tab === "fx" && <ItemFxSection canvas />}
-      {tab === "bg" && <>
+      <div className="psub" style={{ marginTop: 10 }}>Background</div>
       {bg && bgs.length > 1 && <div className="psub" style={{ marginTop: 0 }}>{fmtClock(bg.start)} – {fmtClock(bg.end)}</div>}
-      <div className="bgpresets">
-        {BG_PRESETS.map((pr) => {
+      <Row label="Base colour"><Color value={baseColour} onChange={setBaseColour} /></Row>
+      <Row label="Background type">
+        <Seg value={bg?.kind === "video" ? "video" : gradient ? "gradient" : "solid"} options={[["solid", "Solid"], ["gradient", "Gradient"], ["video", "Video"]]} onChange={(v) => setBackgroundMode(v as "solid" | "gradient" | "video")} />
+      </Row>
+      {gradient && <>
+        <Row label="Gradient type">
+          <select className="psel" value={bg!.kind} onChange={(e) => setBg((b) => { b.kind = e.target.value as Background["kind"]; })}>
+            {GRADIENT_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </Row>
+        <div className="psub2">Gradient presets</div>
+        <div className="bgpresets">
+          {BG_PRESETS.map((pr) => {
           const css = backgroundCSS({ id: "", start: 0, end: 1, angle: pr.angle ?? 0, speed: pr.speed ?? 1, ...pr }, 0.8);
           return (
             <button key={pr.name} className={bg?.name === pr.name ? "on" : ""} title={pr.name} onClick={() => applyPreset(pr)}>
-              <i style={{ background: css.background }} /><span>{pr.name}</span>
+              <span>{pr.name}</span><i style={{ background: css.background }} />
             </button>
           );
         })}
-        <button className={bg?.kind === "video" ? "on" : ""} title="A video from your computer" onClick={() => chooseBgVideo(bg?.id ?? "")}>
-          <i className="bgvid"><Icon name="next" size={16} /></i><span>Video…</span>
-        </button>
-      </div>
-      {bg && <>
-        <div className="bgtype">
-          {([["solid", "Solid"], ["linear", "Linear"], ["radial", "Radial"], ["conic", "Conic"], ["mesh", "Mesh"], ["aurora", "Aurora"], ["video", "Video"]] as const).map(([v, l]) => (
-            <button key={v} className={bg.kind === v ? "on" : ""} onClick={() => {
-              if (v === "video") { if (!bg.src) chooseBgVideo(bg.id); else setBg((b) => { b.kind = "video"; }); return; }
-              setBg((b) => { b.kind = v; if (v !== "solid" && b.colors.length < 2) b.colors.push("#7B4DFF"); if (v !== "solid" && !b.speed) b.speed = 1; });
-            }}>{l}</button>
-          ))}
         </div>
-        {bg.kind === "video" && <>
+      </>}
+      {bg?.kind === "video" && <>
           <Row label="Video">
             <span className="chips" style={{ margin: 0 }}>
               <button className="chip" onClick={() => chooseBgVideo(bg.id)}>{bg.src ? "Replace…" : "From computer…"}</button>
@@ -2014,21 +2085,24 @@ function SceneBody({ bgId }: { bgId?: string }) {
             </span>
           </Row>
           {bg.src && <Row label="Plays"><Seg value={bg.once ? "once" : "loop"} options={[["loop", "On a loop"], ["once", "Once"]]} onChange={(v) => setBg((b) => { b.once = v === "once" || undefined; })} /></Row>}
-        </>}
-        {bg.kind !== "video" && <Row label={bg.kind === "solid" ? "Colour" : bg.colors.length > 1 ? "Colours" : "Colour"}>
+      </>}
+      {bg && gradient && <>
+        <Row label="Gradient colours">
           <div className="gcols">
-            {(bg.kind === "solid" ? bgNow!.colors.slice(0, 1) : bgNow!.colors).map((c, i) => (
+            {bgNow!.colors.map((c, i) => (
               <span key={i} className="gcol" style={{ background: c }} title={`${c} · click to change`}>
                 <input type="color" value={/^#[0-9a-f]{6}$/i.test(c) ? c : "#888888"} onFocus={() => checkpoint()} onChange={(ev) => setLook((b) => { b.colors[i] = ev.target.value; }, false)} />
                 <ScreenColorPickerButton className="gdropper" onPick={(color) => setLook((b) => { b.colors[i] = color; }, false)} />
-                {bg.kind !== "solid" && bg.colors.length > 2 && !keyed && <button title="Remove this colour" onClick={() => setBg((b) => { b.colors.splice(i, 1); })}><Icon name="x" size={9} /></button>}
+                {bg.colors.length > 2 && !keyed && <button title="Remove this colour" onClick={() => setBg((b) => { b.colors.splice(i, 1); })}><Icon name="x" size={9} /></button>}
               </span>
             ))}
-            {bg.kind !== "solid" && bg.colors.length < 6 && !keyed && <button className="gcol add" title="Add a colour" onClick={() => setBg((b) => { b.colors.push(SW[b.colors.length % SW.length]); })}><Icon name="plus" size={11} /></button>}
+            {bg.colors.length < 6 && !keyed && <button className="gcol add" title="Add a colour" onClick={() => setBg((b) => { b.colors.push(SW[b.colors.length % SW.length]); })}><Icon name="plus" size={11} /></button>}
           </div>
-        </Row>}
-        {(bg.kind === "linear" || bg.kind === "conic") && <Row label="Angle"><Slider value={bgNow!.angle} min={0} max={360} fmt={(v) => `${Math.round(v)}°`} onChange={(v) => setLook((b) => { b.angle = v; }, false)} /></Row>}
-        {bg.kind !== "solid" && bg.kind !== "video" && <Row label="Movement"><Slider value={bgNow!.speed} min={0} max={3} step={0.05} fmt={(v) => (v ? `${v.toFixed(2)}×` : "still")} onChange={(v) => setLook((b) => { b.speed = v; }, false)} /></Row>}
+        </Row>
+        {(bg.kind === "linear" || bg.kind === "conic" || bg.kind === "prism" || bg.kind === "silk") && <Row label="Angle"><Slider value={bgNow!.angle} min={0} max={360} fmt={(v) => `${Math.round(v)}°`} onChange={(v) => setLook((b) => { b.angle = v; }, false)} /></Row>}
+        <Row label="Movement"><Slider value={bgNow!.speed} min={0} max={3} step={0.05} fmt={(v) => (v ? `${v.toFixed(2)}×` : "still")} onChange={(v) => setLook((b) => { b.speed = v; }, false)} /></Row>
+      </>}
+      {bg && <>
         <div className="chips" style={{ marginTop: 4 }}>
           <button className="chip on" title="Cut the background here"
             onClick={() => { let ok = false; checkpoint(); edit((d) => { ok = splitBackground(d, st().t, uid("bg")); }, false); toast(ok ? `Background cut at ${fmtClock(st().t)} · pick a new look for the next part` : "Move the playhead inside this background to cut it"); if (ok) setUI({ panel: { ...st().ui.panel!, bgId: undefined } }); }}>
@@ -2039,7 +2113,13 @@ function SceneBody({ bgId }: { bgId?: string }) {
       </>}
       </>}
 
+      {tab === "fx" && <ItemFxSection canvas />}
       {tab === "looks" && <>
+      <div className="psub">Video look recipes</div>
+      <div className="lookhint">Quick starting points inspired by Video Effects Lab. Tune each effect below.</div>
+      <div className="lookrecipes">
+        {VIDEO_LOOK_PRESETS.map((preset) => <button key={preset.name} className="chip" onClick={() => applyVideoPreset(preset)}>{preset.name}</button>)}
+      </div>
       {(Object.keys(SCENE_EFFECTS) as SceneEffectKind[]).map((k) => {
         const part = bgId ? bgs.find((q) => q.id === bgId) : undefined;
         const f = project.effects.find((e) => e.kind === k && (!part || (e.start < part.end - 0.01 && e.end > part.start + 0.01)));
@@ -2052,18 +2132,44 @@ function SceneBody({ bgId }: { bgId?: string }) {
                 const part = bgId ? d.backgrounds?.find((q) => q.id === bgId) : undefined;
                 const s0 = part?.start ?? 0, e0 = part?.end ?? d.duration;
                 if (f) d.effects = d.effects.filter((e) => !(e.kind === k && e.start < e0 - 0.01 && e.end > s0 + 0.01));
-                else d.effects.push({ id: uid("fx"), kind: k, start: s0, end: e0, amount: k === "grain" ? 0.22 : 0.6 });
+                else {
+                  const preset = PAPER_TEXTURES[0];
+                  const opts = k === "paper" ? {
+                    texture: preset.kind,
+                    base: preset.base,
+                    tooth: preset.tooth,
+                    scale: preset.scale,
+                    fibers: preset.fibers,
+                    speckle: preset.speckle,
+                    light: 135,
+                    strength: preset.strength,
+                    mottle: preset.mottle,
+                    seed: 7,
+                  } : undefined;
+                  d.effects.push({ id: uid("fx"), kind: k, start: s0, end: e0, amount: k === "grain" ? 0.22 : 0.6, opts });
+                }
               })} />
             </div>
             {f && <Row label={f.keys?.length ? "Amount here" : "Amount"}><Slider value={amountAt(f, t)} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => edit((d) => { d.effects.filter((e) => e.kind === k && e.start <= t + 0.01 && e.end >= t - 0.01).forEach((e) => setLookAmount(d, e.id, st().t, v)); }, false)} /></Row>}
+            {f && k === "paper" && <div className="paperpresets" role="group" aria-label="Paper texture">
+              {PAPER_TEXTURES.map((paper) => (
+                <button key={paper.kind} title={paper.name} className={fxOpt<string>(f, "texture") === paper.kind ? "on" : ""} onClick={() => setPaperPreset(f.id, paper)} aria-pressed={fxOpt<string>(f, "texture") === paper.kind}>
+                  <span>{paper.name}</span>
+                </button>
+              ))}
+            </div>}
             {f && FX_OPTS[k]?.map((o) => (
               <Row key={o.key} label={o.label}>
                 {o.color
-                  ? <Color value={fxOpt<string>(f, o.key)} onChange={(c) => edit((d) => { d.effects.filter((e) => e.kind === k).forEach((e) => { e.opts = { ...e.opts, [o.key]: c ?? String(o.def) }; }); }, false)} />
+                  ? <Color value={fxOpt<string>(f, o.key)} onChange={(c) => edit((d) => { const effect = d.effects.find((e) => e.id === f.id); if (effect) effect.opts = { ...effect.opts, [o.key]: c ?? String(o.def) }; }, false)} />
                   : <Slider value={fxOpt<number>(f, o.key)} min={o.min!} max={o.max!} step={o.step} fmt={(v) => (o.unit === "×" ? `${v.toFixed(2)}×` : o.unit ? `${Math.round(v * 100) / 100}${o.unit}` : `${Math.round(v * 100)}%`)}
-                      onChange={(v) => edit((d) => { d.effects.filter((e) => e.kind === k).forEach((e) => { e.opts = { ...e.opts, [o.key]: v }; }); }, false)} />}
+                      onChange={(v) => edit((d) => { const effect = d.effects.find((e) => e.id === f.id); if (effect) effect.opts = { ...effect.opts, [o.key]: v }; }, false)} />}
               </Row>
             ))}
+            {f && k === "paper" && <button className="chip" style={{ marginTop: 6 }} onClick={() => edit((d) => {
+              const effect = d.effects.find((e) => e.id === f.id);
+              if (effect) effect.opts = { ...effect.opts, seed: Math.floor(Math.random() * 1_000_000) };
+            })}>Reshuffle paper</button>}
           </div>
         );
       })}

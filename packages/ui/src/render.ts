@@ -1,5 +1,5 @@
 import type { Item, ItemState, Project } from "@moshion/engine";
-import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, hexA, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE } from "@moshion/engine";
+import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, amountAt, hexA, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE } from "@moshion/engine";
 import type { MorphChar } from "@moshion/engine";
 import { pinHAt, pinMap, pinMatrix } from "@moshion/engine";
 import { morphLayout } from "./textmorph";
@@ -18,6 +18,7 @@ import { itemShapeD } from "./shapeMorph";
 import { hollowParts } from "./shapeMorph";
 import { depthStep, lookShadows, maskItems, maskOutline, pathGlyphs, pathPlace, repeatCopies, textLetters, textMaskOf, type Glyph, type ItemPlace } from "./extras";
 import { chartProgress, chartSVG, particlesAt, magicFrame, blurTrail, cameraAt, lookAt, textShown, mediaTime, volumeAt, stackAt, stackCompare, lineShape, transLayers, transitionAt } from "@moshion/engine";
+import { paperTextureCanvas, PAPER_WASH_OPACITY } from "./paper";
 
 /*
  * Draws one frame of a project onto a 2D canvas, the same way the editor shows it,
@@ -1301,9 +1302,26 @@ function overlays(ctx: Ctx, project: Project, t: number, rs: RenderSession) {
   }
   for (const f of project.effects) {
     if (t < f.start || t >= f.end) continue;
-    const op = f.kind === "grain" ? f.amount : Math.min(1, f.amount * 1.5);
+    const op = f.kind === "paper" ? amountAt(f, t) : f.kind === "grain" ? f.amount : Math.min(1, f.amount * 1.5);
     ctx.save(); ctx.globalAlpha = op;
-    if (f.kind === "grain") {
+    if (f.kind === "paper") {
+      const texture = paperTextureCanvas(W, H, {
+        seed: fxOpt<number>(f, "seed"),
+        base: fxOpt<string>(f, "base"),
+        tooth: fxOpt<number>(f, "tooth"),
+        scale: fxOpt<number>(f, "scale"),
+        fibers: fxOpt<number>(f, "fibers"),
+        speckle: fxOpt<number>(f, "speckle"),
+        mottle: fxOpt<number>(f, "mottle"),
+        light: fxOpt<number>(f, "light"),
+        strength: fxOpt<number>(f, "strength"),
+      });
+      ctx.globalCompositeOperation = "soft-light";
+      ctx.drawImage(texture, 0, 0, W, H);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = op * PAPER_WASH_OPACITY;
+      ctx.drawImage(texture, 0, 0, W, H);
+    } else if (f.kind === "grain") {
       ctx.globalCompositeOperation = "overlay";
       const size = fxOpt<number>(f, "size"), speed = fxOpt<number>(f, "speed");
       if (rs.grain) {

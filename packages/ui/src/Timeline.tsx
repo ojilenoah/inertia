@@ -1279,7 +1279,7 @@ function CanvasBar({ id, x, t, close }: { id: string; x: number; t: number; clos
   if (y == null) return null;
   return createPortal(
     <div ref={barRef} className="fbar cvbar" style={{ position: "fixed", left: Math.min(Math.max(x - W / 2, 8), innerWidth - W - 8), top: y }} onPointerDown={(e) => e.stopPropagation()}>
-      <button className="ib" title="Canvas settings: size, length, background, looks, effects"
+      <button className="ib" title="Canvas settings: background, frame rate, length, effects, and looks"
         onClick={(e) => { const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); setUI({ panel: { section: "scene", itemId: null, canvas: !id, bgId: id || undefined, x: r.left + r.width / 2, y: r.top, anchor: { top: r.top, bottom: r.bottom } } }); close(); }}><Icon name="sparkle" /></button>
       <span className="fsep" />
       <button className="ib" title="Add a canvas keyframe"
@@ -1310,7 +1310,6 @@ function CanvasHead({ project, h }: { project: Project; h: number }) {
     <div className="th canvas" style={{ height: h }} onClick={open} onContextMenu={open} title="Canvas track: effects for the whole frame">
       <span className="tid" style={{ width: 16, height: 16, borderRadius: 3, background: project.background, boxShadow: "inset 0 0 0 1px rgba(128,128,128,.35)" }} />
       <span className="nm"><b style={{ color: "var(--ink)" }}>Canvas</b> · {project.effects.length} fx</span>
-      <span className="tico"><Icon name="sparkle" /></span>
       {/* no add button on the canvas row */}
     </div>
   );

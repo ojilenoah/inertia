@@ -7,6 +7,7 @@ export * from "./edit";
 export * from "./time";
 export * from "./sample";
 export * from "./background";
+export * from "./paper";
 export * from "./textanim";
 export * from "./morph";
 export * from "./motion";
