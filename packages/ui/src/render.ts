@@ -1368,14 +1368,22 @@ export async function renderFrame(out: HTMLCanvasElement, project: Project, t: n
   await renderPlain(A, project, s.tA, rs);
   await renderPlain(B, project, s.tB, rs);
   const g = out.getContext("2d")!, k = out.width / project.width, w = out.width, h = out.height;
-  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = "#000"; g.fillRect(0, 0, w, h);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (s.kind === "board") {
+    g.clearRect(0, 0, w, h);
+    g.globalAlpha = 1 - s.p; g.drawImage(A, 0, 0, w, h);
+    g.globalAlpha = s.p; g.drawImage(B, 0, 0, w, h);
+  } else {
+    g.fillStyle = "#000"; g.fillRect(0, 0, w, h);
+  }
+  g.globalAlpha = 1;
   const { a, b } = transLayers(project, s);
   for (const [img, L] of [[A, a], [B, b]] as const) {
     g.save();
     g.globalAlpha = Math.max(0, Math.min(1, L.opacity));
     if (L.blur > 0.1) g.filter = `blur(${(L.blur * k).toFixed(2)}px)`;
     if (L.clip) { g.beginPath(); g.rect(L.clip[0] * w, L.clip[1] * h, (L.clip[2] - L.clip[0]) * w, (L.clip[3] - L.clip[1]) * h); g.clip(); }
-    g.translate(w / 2 + L.x * k, h / 2 + L.y * k); g.scale(L.scale, L.scale);
+    g.translate(w / 2 + L.x * k, h / 2 + L.y * k); g.rotate((L.rotation * Math.PI) / 180); g.scale(L.scale, L.scale);
     g.drawImage(img, -w / 2, -h / 2);
     g.restore();
   }

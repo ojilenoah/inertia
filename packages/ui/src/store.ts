@@ -21,6 +21,10 @@ export const pickedCount = (ks: KeyPick | null | undefined) => (ks ?? []).reduce
 
 export interface UIState {
   view: View;
+  /** Board view interaction mode. */
+  boardMode?: "canvas" | "content";
+  /** Selected whole canvas while arranging the board. */
+  boardSelected?: string | null;
   side: Side;
   theme: "light" | "dark";
   /** Timeline zoom: pixels per second, and the time at the left edge. */
