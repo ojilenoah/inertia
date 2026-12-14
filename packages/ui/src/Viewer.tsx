@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStacked } from "./layout";
 import type { PinchDetail } from "./touch";
-import type { Item, ItemState, Project, Prop } from "@moshion/engine";
-import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain, magicFrame, blurTrail, cameraAt, lookAt, shapeAt, bentoAt, textShown, stackAt as stackAtTime, stackCompare, boardPos, canvases, itemHidden, itemLocked, resolveFx, resolveScene, transLayers, transitionAt, wipeArea, amountAt, ITEM_PERSPECTIVE } from "@moshion/engine";
+import type { Background, Item, ItemState, Project, Prop } from "@moshion/engine";
+import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain, magicFrame, blurTrail, cameraAt, lookAt, shapeAt, bentoAt, textShown, stackAt as stackAtTime, stackCompare, boardPos, boardRotation, boardToCanvas, canvasToBoard, canvases, itemsForCanvas, itemHidden, itemLocked, resolveFx, resolveScene, transLayers, transitionAt, wipeArea, amountAt, ITEM_PERSPECTIVE } from "@moshion/engine";
 import type { Layer } from "@moshion/engine";
 import { BentoView, ChartView, ParticlesView } from "./newitems";
-import { BoardPlane, fitCam, useStills, type Cam } from "./Board";
+import { BoardPlane, boardPointAt, fitCam, viewportDeltaAt, viewportPointAt, useStills, type Cam } from "./Board";
 import { itemFxFilter, keyTimes, letterColors, letterFonts, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, setNum } from "@moshion/engine";
 import { subLine } from "@moshion/engine";
 import { arrowHeads, dashArray, fxOpt, hexA, lineShape, setText, taperedEnds } from "@moshion/engine";
@@ -108,9 +108,10 @@ function AudioPlayer({ item }: { item: Item }) {
 const STAR = "polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)";
 
 /** Items back-to-front: lower tracks first, so upper tracks draw on top. */
-function drawOrder(p: Project, t: number, selected: string | null): Item[] {
+function drawOrder(p: Project, t: number, selected: string | null, canvas?: Background): Item[] {
   // a camera is only drawn (as its frame) while it's selected
-  return [...p.items].filter((i) => i.kind !== "audio" && i.kind !== "motion" && (i.kind !== "camera" || i.id === selected) && !itemHidden(p, i)).sort(stackCompare(p, t));
+  const source = canvas ? itemsForCanvas(p, canvas) : p.items;
+  return [...source].filter((i) => i.kind !== "audio" && i.kind !== "motion" && (i.kind !== "camera" || i.id === selected) && !itemHidden(p, i)).sort(stackCompare(p, t));
 }
 
 /**
@@ -871,9 +872,10 @@ export function Viewer() {
     const mx = d.cx - r.left - r.width / 2, my = d.cy - r.top - r.height / 2;
     if (board && cam) {
       // the board: the point under the fingers stays under them while they move and spread
-      const wx = cam.x + (mx - d.dx) / cam.z, wy = cam.y + (my - d.dy) / cam.z;
+      const anchor = viewportPointAt(cam, { x: mx - d.dx + wsize.w / 2, y: my - d.dy + wsize.h / 2 }, wsize);
       const nz = Math.min(4, Math.max(0.02, cam.z * d.scale));
-      setCam({ x: wx - mx / nz, y: wy - my / nz, z: nz });
+      const offset = viewportDeltaAt({ ...cam, z: nz }, mx, my);
+      setCam({ ...cam, x: anchor.x - offset.x, y: anchor.y - offset.y, z: nz });
       return;
     }
     const handOn = !!useStore.getState().ui.hand;
@@ -913,7 +915,7 @@ export function Viewer() {
     let lx = e.clientX, ly = e.clientY;
     const mv = (ev: PointerEvent) => {
       const dx = ev.clientX - lx, dy = ev.clientY - ly; lx = ev.clientX; ly = ev.clientY;
-      if (ui.view === "board") setCam((c) => (c ? { ...c, x: c.x - dx / c.z, y: c.y - dy / c.z } : c));
+      if (ui.view === "board") setCam((c) => { if (!c) return c; const delta = viewportDeltaAt(c, dx, dy); return { ...c, x: c.x - delta.x, y: c.y - delta.y }; });
       else setVz((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
     };
     const up = () => { el.classList.remove("grabbing"); removeEventListener("pointermove", mv); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); };
@@ -922,6 +924,21 @@ export function Viewer() {
   const cvs = canvases(rawProject);
   const live = cvs.find((c) => frameT >= c.start && frameT < c.end) ?? cvs[cvs.length - 1];
   const lpos = boardPos(rawProject, live);
+  const lscreen = cam ? boardPointAt(cam, lpos, wsize) : { x: 0, y: 0 };
+  const pointerDelta = (dx: number, dy: number) => {
+    if (!board) return { x: dx, y: dy };
+    const a = (-(boardRotation(rawProject, live) + (cam?.rotation ?? 0)) * Math.PI) / 180;
+    return { x: dx * Math.cos(a) - dy * Math.sin(a), y: dx * Math.sin(a) + dy * Math.cos(a) };
+  };
+  const canvasScreen = (x: number, y: number) => {
+    if (board && cam) {
+      const r = wrap.current!.getBoundingClientRect(), p = canvasToBoard(rawProject, live, { x, y });
+      const screen = boardPointAt(cam, p, wsize);
+      return { x: r.left + screen.x, y: r.top + screen.y };
+    }
+    const r = stageRef.current!.getBoundingClientRect();
+    return { x: r.left + x * k, y: r.top + y * k };
+  };
   useEffect(() => {
     if (!board) { if (cam) setCam(null); return; }
     if (!cam && wsize.w > 0) setCam(fitCam(rawProject, wsize.w, wsize.h));
@@ -933,13 +950,21 @@ export function Viewer() {
   const stills = useStills(rawProject, joins);
   const tl = ts ? transLayers(rawProject, ts) : null;
   const liveIsA = !!ts && frameT < ts.to.start;
-  const layerCss = (L: Layer, base: number): React.CSSProperties => ({
-    transform: `translate(${L.x * base + ((1 - L.scale) * rawProject.width * base) / 2}px, ${L.y * base + ((1 - L.scale) * rawProject.height * base) / 2}px) scale(${base * L.scale})`,
-    opacity: L.opacity, filter: L.blur > 0.1 ? `blur(${(L.blur * base).toFixed(1)}px)` : undefined,
-    clipPath: L.clip ? `inset(${L.clip[1] * 100}% ${(1 - L.clip[2]) * 100}% ${(1 - L.clip[3]) * 100}% ${L.clip[0] * 100}%)` : undefined,
-  });
+  const layerCss = (L: Layer, base: number): React.CSSProperties => {
+    const scale = base * L.scale, angle = (L.rotation * Math.PI) / 180;
+    const cx = rawProject.width / 2, cy = rawProject.height / 2;
+    const tx = L.x * base + cx * base - scale * (cx * Math.cos(angle) - cy * Math.sin(angle));
+    const ty = L.y * base + cy * base - scale * (cx * Math.sin(angle) + cy * Math.cos(angle));
+    return {
+      transform: `translate(${tx}px, ${ty}px) scale(${scale}) rotate(${L.rotation}deg)`,
+      opacity: L.opacity, filter: L.blur > 0.1 ? `blur(${(L.blur * base).toFixed(1)}px)` : undefined,
+      clipPath: L.clip ? `inset(${L.clip[1] * 100}% ${(1 - L.clip[2]) * 100}% ${(1 - L.clip[3]) * 100}% ${L.clip[0] * 100}%)` : undefined,
+    };
+  };
   const snapT = ts ? Math.round((liveIsA ? ts.tB : ts.tA) * 1000) / 1000 : 0;
   const snapUrl = ts ? stills.get(snapT) : undefined;
+  const boardSnapA = ts?.kind === "board" ? stills.get(Math.round((ts.to.start - 1e-3) * 1000) / 1000) : undefined;
+  const boardSnapB = ts?.kind === "board" ? stills.get(Math.round(ts.to.start * 1000) / 1000) : undefined;
   const [guides, setGuides] = useState<{ v?: number; h?: number }>({});
   const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   /** Items the box currently touches, outlined live while dragging. */
@@ -975,7 +1000,7 @@ export function Viewer() {
     return () => ro.disconnect();
   }, [project.width, project.height]);
 
-  const items = drawOrder(project, frameT, selected);
+  const items = drawOrder(project, frameT, selected, board ? live : undefined);
   // the camera: the view follows it (while you're adjusting the camera itself, you see its frame instead)
   const camNow = cameraAt(project, frameT);
   const vcam = camNow && camNow.id !== selected ? camNow : null;
@@ -1065,7 +1090,8 @@ export function Viewer() {
     if (!mbox) return;
     e.stopPropagation(); e.preventDefault();
     const sr = wrap.current!.querySelector(".stage")!.getBoundingClientRect();
-    const cx = sr.left + mbox.l + mbox.w / 2, cy = sr.top + mbox.t + mbox.h / 2;
+    const center = canvasScreen(mbox.l + mbox.w / 2, mbox.t + mbox.h / 2);
+    const cx = center.x, cy = center.y;
     const a0 = Math.atan2(e.clientY - cy, e.clientX - cx);
     // what turns: each selected item on its own, or the outermost group it sits in
     const sel = project.items.filter((i) => ui.multi.includes(i.id));
@@ -1198,7 +1224,8 @@ export function Viewer() {
     const c0 = g.center, proj = project;
     let near = numAt(item, "pathOffset", t - item.start), moved = false;
     const mv = (ev: PointerEvent) => {
-      const dx = (ev.clientX - sx) / (k * camZoom), dy = (ev.clientY - sy) / (k * camZoom);
+      const d = pointerDelta(ev.clientX - sx, ev.clientY - sy);
+      const dx = d.x / (k * camZoom), dy = d.y / (k * camZoom);
       if (!moved && Math.hypot(dx, dy) * k * camZoom < 3) return;
       if (!moved) { moved = true; checkpoint(); }
       const v = pathOffsetAt(proj, item, t, [c0.x + dx, c0.y + dy], near);
@@ -1231,7 +1258,8 @@ export function Viewer() {
     const movers = ids.map((id) => { const it = project.items.find((i) => i.id === id)!; return { id, x0: ownValue(it, "x", t), y0: ownValue(it, "y", t) }; });
     let moved = false;
     const mv = (ev: PointerEvent) => {
-      const dx = (ev.clientX - sx) / (k * camZoom), dy = (ev.clientY - sy) / (k * camZoom);
+      const d = pointerDelta(ev.clientX - sx, ev.clientY - sy);
+      const dx = d.x / (k * camZoom), dy = d.y / (k * camZoom);
       if (!moved && Math.hypot(dx, dy) * k * camZoom < 3) return;
       if (!moved) { moved = true; checkpoint(); }
       let x = x0 + dx, y = y0 + dy;
@@ -1274,8 +1302,9 @@ export function Viewer() {
     checkpoint();
     const mv = (ev: PointerEvent) => edit((p) => {
       const it = p.items.find((i) => i.id === item.id)!;
-      it.imgX = Math.round((x0 + (ev.clientX - sx) / pw) * 10) / 10;
-      it.imgY = Math.round((y0 + (ev.clientY - sy) / ph) * 10) / 10;
+      const d = pointerDelta(ev.clientX - sx, ev.clientY - sy);
+      it.imgX = Math.round((x0 + d.x / pw) * 10) / 10;
+      it.imgY = Math.round((y0 + d.y / ph) * 10) / 10;
     }, false);
     const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); };
     addEventListener("pointermove", mv); addEventListener("pointerup", up);
@@ -1325,7 +1354,8 @@ export function Viewer() {
     let started = false;
     const mv = (ev: PointerEvent) => {
       if (!started) { if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return; started = true; checkpoint(); }
-      onMove(ev, ev.clientX - sx, ev.clientY - sy);
+      const d = pointerDelta(ev.clientX - sx, ev.clientY - sy);
+      onMove(ev, d.x, d.y);
     };
     const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); onEnd?.(); };
     addEventListener("pointermove", mv); addEventListener("pointerup", up);
@@ -1429,8 +1459,8 @@ export function Viewer() {
   function startRotate(e: React.PointerEvent) {
     if (!sel || !selState) return;
     e.stopPropagation(); e.preventDefault();
-    const sr = (e.currentTarget as HTMLElement).closest(".stage")!.getBoundingClientRect();
-    const ox = sr.left + selState.x * k, oy = sr.top + selState.y * k;
+    const center = canvasScreen(selState.x, selState.y);
+    const ox = center.x, oy = center.y;
     const a0 = Math.atan2(e.clientY - oy, e.clientX - ox);
     const own0 = ownValue(sel, "rz", t);
     checkpoint();
@@ -1500,13 +1530,14 @@ export function Viewer() {
         return itemFxFilter(`fxi-${it.id}`, resolveItemFx(it, local), local);
       }).join("")}</defs>` }} />
       {project.items.filter((i) => i.kind === "audio" && i.src).map((i) => <AudioPlayer key={i.id} item={i} />)}
-      <div className={"stagewrap" + (board ? " board" : "") + (ui.hand ? " hand" : "")} ref={wrap}
+      <div className={"stagewrap" + (board ? ` board ${ui.boardMode === "content" ? "content-mode" : "canvas-mode"}` : "") + (ui.hand ? " hand" : "")} ref={wrap}
         onWheel={board && cam ? (e) => {
           const r = wrap.current!.getBoundingClientRect();
           const mx = e.clientX - r.left - r.width / 2, my = e.clientY - r.top - r.height / 2;
-          const wx = cam.x + mx / cam.z, wy = cam.y + my / cam.z;
+          const anchor = viewportPointAt(cam, { x: mx + wsize.w / 2, y: my + wsize.h / 2 }, wsize);
           const nz = Math.min(4, Math.max(0.02, cam.z * Math.exp(-e.deltaY * 0.0015)));
-          setCam({ x: wx - mx / nz, y: wy - my / nz, z: nz });
+          const offset = viewportDeltaAt({ ...cam, z: nz }, mx, my);
+          setCam({ ...cam, x: anchor.x - offset.x, y: anchor.y - offset.y, z: nz });
         } : undefined}>
         {board && cam && <BoardPlane project={rawProject} cam={cam} setCam={setCam} size={wsize} live={live} />}
         {/* the hand: a layer over the whole view that only moves and zooms it (nothing under it gets picked) */}
@@ -1522,18 +1553,25 @@ export function Viewer() {
           </div>
         )}
         {board && cam && (() => {
-          const l = (lpos.x - cam.x) * k + wsize.w / 2, tp = (lpos.y - cam.y) * k + wsize.h / 2, cw = project.width * k, ch = project.height * k;
+          const l = lscreen.x, tp = lscreen.y, cw = project.width * k, ch = project.height * k;
+          const hole = [[0, 0], [project.width, 0], [project.width, project.height], [0, project.height]].map(([x, y]) => {
+            const p = canvasToBoard(rawProject, live, { x, y });
+            const point = boardPointAt(cam, p, wsize);
+            return `${point.x} ${point.y}`;
+          });
+          const clip = `path(evenodd, "M0 0H${wsize.w}V${wsize.h}H0Z M${hole[0]}L${hole[1]}L${hole[2]}L${hole[3]}Z")`;
           return <>
-            <div className="bveil" style={{ clipPath: `path(evenodd, "M0 0H${wsize.w}V${wsize.h}H0Z M${l} ${tp}h${cw}v${ch}h${-cw}Z")` }} />
-            <div className="blive" style={{ left: l, top: tp, width: cw, height: ch }} />
+            <div className="bveil" style={{ clipPath: clip }} />
+            <div className="blive" style={{ left: l, top: tp, width: cw, height: ch, transform: `rotate(${cam.rotation + boardRotation(rawProject, live)}deg)` }} />
           </>;
         })()}
         <div
           className="stage" ref={stageRef}
           style={{
             width: project.width * k, height: project.height * k,
+            ...(ts?.kind === "board" ? { background: project.background } : {}),
             ...(zoomed ? { translate: `${vz.x}px ${vz.y}px` } : {}),
-            ...(board && cam ? { position: "absolute", left: (lpos.x - cam.x) * k + wsize.w / 2, top: (lpos.y - cam.y) * k + wsize.h / 2, overflow: "visible", zIndex: 1 } : {}),
+            ...(board && cam ? { position: "absolute", left: lscreen.x, top: lscreen.y, overflow: "visible", zIndex: 1, transform: `rotate(${cam.rotation + boardRotation(rawProject, live)}deg)`, transformOrigin: "center", pointerEvents: ui.boardMode === "content" ? "auto" : "none" } : {}),
           }}
           onDragOver={(e) => { if (e.dataTransfer.types.includes("moshion/asset")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
           onDrop={(e) => {
@@ -1541,8 +1579,15 @@ export function Viewer() {
             const a = project.assets?.find((x) => x.id === id);
             if (!a) return;
             e.preventDefault();
-            const r = e.currentTarget.getBoundingClientRect();
-            placeAsset(a, undefined, { x: Math.round((e.clientX - r.left) / k), y: Math.round((e.clientY - r.top) / k) });
+            if (board && cam) {
+              const r = wrap.current!.getBoundingClientRect();
+              const point = viewportPointAt(cam, { x: e.clientX - r.left, y: e.clientY - r.top }, wsize);
+              const local = boardToCanvas(rawProject, live, point);
+              placeAsset(a, undefined, { x: Math.round(local.x), y: Math.round(local.y) });
+            } else {
+              const r = e.currentTarget.getBoundingClientRect();
+              placeAsset(a, undefined, { x: Math.round((e.clientX - r.left) / k), y: Math.round((e.clientY - r.top) / k) });
+            }
           }}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
@@ -1622,6 +1667,12 @@ export function Viewer() {
             setUI({ wheel: null, ctx: { x: e.clientX, y: e.clientY, itemId: id } });
           }}
         >
+          {ts?.kind === "board" && <>
+            {boardSnapA && <img className="tsnap-underlay" src={boardSnapA} alt="" draggable={false}
+              style={{ width: project.width, height: project.height, opacity: 1 - ts.p, transform: `scale(${k})` }} />}
+            {boardSnapB && <img className="tsnap-underlay" src={boardSnapB} alt="" draggable={false}
+              style={{ width: project.width, height: project.height, opacity: ts.p, transform: `scale(${k})` }} />}
+          </>}
           <div
             className="world"
             style={{
@@ -1761,7 +1812,8 @@ export function Viewer() {
           {(() => {
             // every motion path on screen now (so its nodes can be picked like objects); the selected one in full
             const act = shownMotion(project, selected) ?? (ui.pathDraw ? project.items.find((i) => i.id === ui.pathDraw!.motionId) : undefined);
-            const all = project.items.filter((i) => i.kind === "motion" && (i.id === act?.id || (frameT >= i.start && frameT <= i.end && !itemHidden(project, i))));
+            const sceneItems = board ? itemsForCanvas(project, live) : project.items;
+            const all = sceneItems.filter((i) => i.kind === "motion" && (i.id === act?.id || (frameT >= i.start && frameT <= i.end && !itemHidden(project, i))));
             return all.length ? <div className="pathlayer" style={{ width: project.width, height: project.height, transform: `scale(${k})` }}>{all.map((mm) => <MotionOverlay key={mm.id} m={mm} k={k} t={frameT} active={mm.id === act?.id} />)}</div> : null;
           })()}
           {/* selection boxes: above the canvas's looks and screen effects (blur, tint, grain, lens blur never touch them),

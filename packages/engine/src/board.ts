@@ -26,12 +26,86 @@ export function canvases(p: Project): Background[] {
   const bgs = p.backgrounds?.length ? [...p.backgrounds] : [{ id: "", name: "Canvas", start: 0, end: p.duration, kind: "solid" as const, colors: [p.background], angle: 0, speed: 0 }];
   return bgs.sort((a, b) => a.start - b.start);
 }
+/** Items are scoped to their canvas interval, with Extend inheriting its source chain. */
+export function itemsForCanvas(p: Project, c: Background): Item[] {
+  const intervals = [c];
+  const seen = new Set([c.id]);
+  let sourceId = c.boardType === "extend" ? c.boardSource : undefined;
+  while (sourceId && !seen.has(sourceId)) {
+    seen.add(sourceId);
+    const source = p.backgrounds?.find((bg) => bg.id === sourceId);
+    if (!source) break;
+    intervals.push(source);
+    sourceId = source.boardType === "extend" ? source.boardSource : undefined;
+  }
+  return p.items.filter((item) => intervals.some((bg) => item.start >= bg.start - 1e-4 && item.start < bg.end - 1e-4));
+}
 const GAP = 0.18;
+export function boardCameraSource(p: Project, c: Background): Background {
+  const seen = new Set([c.id]);
+  let current = c;
+  while (current.boardType === "extend" && current.boardSource) {
+    const source = p.backgrounds?.find((bg) => bg.id === current.boardSource);
+    if (!source || seen.has(source.id)) break;
+    seen.add(source.id);
+    current = source;
+  }
+  return current;
+}
+export function sharesCamera(p: Project, a: Background, b: Background): boolean {
+  return boardCameraSource(p, a).id === boardCameraSource(p, b).id;
+}
 /** Where a canvas sits on the board (top-left, in video pixels). */
 export function boardPos(p: Project, c: Background): { x: number; y: number } {
-  if (c.board) return c.board;
-  const i = canvases(p).findIndex((q) => q.id === c.id);
+  const source = boardCameraSource(p, c);
+  if (source.board) return source.board;
+  const i = canvases(p).findIndex((q) => q.id === source.id);
   return { x: Math.max(0, i) * p.width * (1 + GAP), y: 0 };
+}
+export const boardRotation = (p: Project, c: Background) => boardCameraSource(p, c).boardRotation ?? 0;
+export const boardLocked = (p: Project, c: Background) => boardCameraSource(p, c).boardLocked ?? false;
+export function boardCenter(p: Project, c: Background, pos = boardPos(p, c)) {
+  return { x: pos.x + p.width / 2, y: pos.y + p.height / 2 };
+}
+/** The axis-aligned bounds of a canvas rotated around its centre. */
+export function boardBounds(p: Project, c: Background, pos = boardPos(p, c)) {
+  const a = (boardRotation(p, c) * Math.PI) / 180;
+  const w = (Math.abs(Math.cos(a)) * p.width + Math.abs(Math.sin(a)) * p.height) / 2;
+  const h = (Math.abs(Math.sin(a)) * p.width + Math.abs(Math.cos(a)) * p.height) / 2;
+  const center = boardCenter(p, c, pos);
+  return { left: center.x - w, right: center.x + w, top: center.y - h, bottom: center.y + h, center };
+}
+/** Move canvas-local coordinates (centres, in project pixels) into board coordinates. */
+export function canvasToBoard(p: Project, c: Background, point: { x: number; y: number }) {
+  const pos = boardPos(p, c), center = boardCenter(p, c, pos), a = (boardRotation(p, c) * Math.PI) / 180;
+  const x = point.x - p.width / 2, y = point.y - p.height / 2;
+  return { x: center.x + x * Math.cos(a) - y * Math.sin(a), y: center.y + x * Math.sin(a) + y * Math.cos(a) };
+}
+/** Move board coordinates back into a canvas's local coordinate space. */
+export function boardToCanvas(p: Project, c: Background, point: { x: number; y: number }) {
+  const center = boardCenter(p, c), a = (-boardRotation(p, c) * Math.PI) / 180;
+  const x = point.x - center.x, y = point.y - center.y;
+  return { x: x * Math.cos(a) - y * Math.sin(a) + p.width / 2, y: x * Math.sin(a) + y * Math.cos(a) + p.height / 2 };
+}
+/** Align rotated canvas edges or centers to another canvas within the supplied board-space tolerance. */
+export function snapBoardPosition(p: Project, id: string, pos: { x: number; y: number }, tolerance: number) {
+  const c = canvases(p).find((q) => q.id === id);
+  if (!c) return pos;
+  const own = boardBounds(p, c, pos);
+  let dx = 0, dy = 0, bestX = tolerance, bestY = tolerance;
+  for (const other of canvases(p)) {
+    if (sharesCamera(p, c, other)) continue;
+    const target = boardBounds(p, other);
+    for (const a of [own.left, own.center.x, own.right]) for (const b of [target.left, target.center.x, target.right]) {
+      const d = b - a;
+      if (Math.abs(d) < Math.abs(bestX)) { bestX = d; dx = d; }
+    }
+    for (const a of [own.top, own.center.y, own.bottom]) for (const b of [target.top, target.center.y, target.bottom]) {
+      const d = b - a;
+      if (Math.abs(d) < Math.abs(bestY)) { bestY = d; dy = d; }
+    }
+  }
+  return { x: Math.round(pos.x + dx), y: Math.round(pos.y + dy) };
 }
 
 export interface TransState {
@@ -56,9 +130,9 @@ export function transitionAt(p: Project, t: Seconds): TransState | null {
   return null;
 }
 
-/** How one side of a transition is drawn: moved (in video pixels), scaled about the centre, faded, blurred, clipped. */
-export interface Layer { x: number; y: number; scale: number; opacity: number; blur: number; clip?: [number, number, number, number] }
-const L = (o: Partial<Layer> = {}): Layer => ({ x: 0, y: 0, scale: 1, opacity: 1, blur: 0, ...o });
+/** How one side of a transition is drawn: moved (in video pixels), scaled, rotated, faded, blurred, clipped. */
+export interface Layer { x: number; y: number; scale: number; rotation: number; opacity: number; blur: number; clip?: [number, number, number, number] }
+const L = (o: Partial<Layer> = {}): Layer => ({ x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, blur: 0, ...o });
 /** Both sides of a transition at its progress. The incoming side (b) is drawn on top. */
 export function transLayers(p: Project, s: TransState): { a: Layer; b: Layer } {
   const W = p.width, H = p.height, q = s.p;
@@ -76,11 +150,25 @@ export function transLayers(p: Project, s: TransState): { a: Layer; b: Layer } {
     }
     case "magic": return { a: L(), b: L({ opacity: q }) }; // (drawn by magicFrame instead)
     case "board": {
-      // the camera travels across the board from one canvas to the next, pulling back a little on the way
-      const A = boardPos(p, s.from), B = boardPos(p, s.to);
-      const cx = A.x + (B.x - A.x) * q, cy = A.y + (B.y - A.y) * q;
-      const z = 1 - 0.3 * Math.sin(Math.PI * q);
-      return { a: L({ x: (A.x - cx) * z, y: (A.y - cy) * z, scale: z }), b: L({ x: (B.x - cx) * z, y: (B.y - cy) * z, scale: z }) };
+      // Follow the editable board path while rotating the view toward the incoming canvas.
+      const A = boardCenter(p, s.from), B = boardCenter(p, s.to);
+      const control = s.to.boardPath ?? { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 };
+      const u = 1 - q;
+      const cameraX = u * u * A.x + 2 * u * q * control.x + q * q * B.x;
+      const cameraY = u * u * A.y + 2 * u * q * control.y + q * q * B.y;
+      const fromRotation = boardRotation(p, s.from), toRotation = boardRotation(p, s.to);
+      const delta = ((toRotation - fromRotation + 540) % 360) - 180;
+      const cameraRotation = fromRotation + delta * q;
+      const angle = (cameraRotation * Math.PI) / 180;
+      const viewPoint = (point: { x: number; y: number }) => {
+        const x = point.x - cameraX, y = point.y - cameraY;
+        return { x: x * Math.cos(angle) + y * Math.sin(angle), y: -x * Math.sin(angle) + y * Math.cos(angle) };
+      };
+      const a = viewPoint(A), b = viewPoint(B);
+      return {
+        a: L({ ...a, rotation: fromRotation - cameraRotation }),
+        b: L({ ...b, rotation: toRotation - cameraRotation }),
+      };
     }
   }
 }
@@ -90,7 +178,7 @@ export function addCanvas(p: Project, id: string, len = 3): Background {
   if (!p.backgrounds?.length) p.backgrounds = [{ id: id + "a", name: "Canvas 1", start: 0, end: p.duration, kind: "solid", colors: [p.background], angle: 0, speed: 0 }];
   const last = canvases(p).at(-1)!;
   const pos = boardPos(p, last);
-  const c: Background = { id, name: `Canvas ${p.backgrounds.length + 1}`, start: last.end, end: last.end + len, kind: last.kind, colors: [...last.colors], angle: last.angle, speed: last.speed, board: { x: pos.x + p.width * (1 + GAP), y: pos.y }, trans: { kind: "fade", dur: 0.6 } };
+  const c: Background = { id, name: `Canvas ${p.backgrounds.length + 1}`, start: last.end, end: last.end + len, kind: last.kind, colors: [...last.colors], angle: last.angle, speed: last.speed, board: { x: pos.x + p.width * (1 + GAP), y: pos.y }, boardType: "detached", trans: { kind: "fade", dur: 0.6 } };
   p.backgrounds.push(c);
   if (p.autoLength === false) p.duration = Math.max(p.duration, c.end);
   return c;
@@ -116,17 +204,32 @@ function ensureParts(p: Project, id: string) {
 export function insertCanvasAfter(p: Project, afterId: string, id: string, len = 3, pos?: { x: number; y: number }): Background | null {
   ensureParts(p, afterId || id + "a");
   const src = canvases(p).find((c) => c.id === afterId) ?? canvases(p).at(-1)!;
-  const T = src.end, sp = boardPos(p, src);
+  const T = src.end, sp = boardPos(p, src), next = canvases(p).find((c) => c.start >= T);
   rippleShift(p, T, len);
-  const c: Background = { ...JSON.parse(JSON.stringify(src)), id, name: `Canvas ${p.backgrounds!.length + 1}`, start: T, end: T + len, board: pos ?? { x: sp.x + p.width * (1 + GAP), y: sp.y }, trans: { kind: "fade", dur: 0.6 } };
+  if (next) next.boardPath = undefined;
+  const c: Background = { ...JSON.parse(JSON.stringify(src)), id, name: `Canvas ${p.backgrounds!.length + 1}`, start: T, end: T + len, board: pos ?? { x: sp.x + p.width * (1 + GAP), y: sp.y }, boardRotation: boardRotation(p, src), boardType: "detached", boardSource: undefined, boardLocked: false, boardPath: undefined, trans: { kind: "fade", dur: 0.6 } };
   p.backgrounds!.push(c);
+  return c;
+}
+/** Add a timeline extension that keeps the source camera position and reuses its active items. */
+export function extendCanvas(p: Project, srcId: string, id: string, len: number): Background | null {
+  if (!p.backgrounds?.length) ensureParts(p, id + "a");
+  const src = canvases(p).find((c) => c.id === srcId) ?? (!srcId ? canvases(p)[0] : undefined);
+  if (!src) return null;
+  const c = insertCanvasAfter(p, src.id, id, len);
+  if (!c) return null;
+  c.boardType = "extend";
+  c.boardSource = src.id;
+  c.board = { ...boardPos(p, src) };
+  c.boardRotation = boardRotation(p, src);
+  delete c.trans;
   return c;
 }
 /** A copy of a canvas with everything on it, placed right after it in time and beside it on the board. */
 export function duplicateCanvas(p: Project, srcId: string, id: string, newItemId: () => string): Background | null {
   ensureParts(p, srcId || id + "a");
   const src = canvases(p).find((c) => c.id === srcId) ?? canvases(p)[0];
-  const len = src.end - src.start, T = src.end, sp = boardPos(p, src);
+  const len = src.end - src.start, T = src.end, sp = boardPos(p, src), next = canvases(p).find((c) => c.start >= T);
   const inside = p.items.filter((i) => i.start >= src.start - 1e-4 && i.start < src.end - 1e-4);
   const looks = p.effects.filter((f) => f.start >= src.start - 1e-4 && f.start < src.end - 1e-4);
   rippleShift(p, T, len);
@@ -141,7 +244,8 @@ export function duplicateCanvas(p: Project, srcId: string, id: string, newItemId
     p.items.push(c);
   }
   for (const f of looks) p.effects.push({ ...JSON.parse(JSON.stringify(f)), id: f.id + "c" + Math.random().toString(36).slice(2, 6), start: f.start + len, end: Math.min(f.end, src.end) + len, keys: undefined });
-  const c: Background = { ...JSON.parse(JSON.stringify(src)), id, name: `${src.name || "Canvas"} copy`, start: T, end: T + len, board: { x: sp.x + p.width * (1 + GAP), y: sp.y }, trans: src.trans ?? { kind: "fade", dur: 0.6 } };
+  const c: Background = { ...JSON.parse(JSON.stringify(src)), id, name: `${src.name || "Canvas"} copy`, start: T, end: T + len, board: { x: sp.x + p.width * (1 + GAP), y: sp.y }, boardRotation: boardRotation(p, src), boardType: "detached", boardSource: undefined, boardLocked: false, boardPath: undefined, trans: src.trans ?? { kind: "fade", dur: 0.6 } };
+  if (next) next.boardPath = undefined;
   p.backgrounds!.push(c);
   return c;
 }
@@ -150,7 +254,7 @@ export function deleteCanvas(p: Project, id: string): boolean {
   const cs = canvases(p);
   const c = cs.find((q) => q.id === id);
   if (!c || cs.length < 2) return false;
-  const len = c.end - c.start;
+  const len = c.end - c.start, next = cs.find((q) => q.start >= c.end);
   const gone = new Set(p.items.filter((i) => i.start >= c.start - 1e-4 && i.start < c.end - 1e-4).map((i) => i.id));
   p.items = p.items.filter((i) => !gone.has(i.id));
   for (const i of p.items) {
@@ -161,6 +265,7 @@ export function deleteCanvas(p: Project, id: string): boolean {
   p.effects = p.effects.filter((f) => !(f.start >= c.start - 1e-4 && f.start < c.end - 1e-4));
   p.backgrounds = p.backgrounds!.filter((b) => b.id !== id);
   rippleShift(p, c.end, -len);
+  if (next) next.boardPath = undefined;
   const first = canvases(p)[0]; if (first) delete first.trans;
   return true;
 }

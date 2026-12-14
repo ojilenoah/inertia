@@ -342,6 +342,16 @@ export interface Background {
   once?: boolean;
   /** Where this canvas sits on the board (top-left, video pixels). */
   board?: { x: number; y: number };
+  /** Rotation on the board, in degrees. */
+  boardRotation?: number;
+  /** Optional quadratic control point for the camera path entering this canvas. */
+  boardPath?: { x: number; y: number };
+  /** Board relationship; missing values keep legacy canvases independent. */
+  boardType?: "extend" | "detached";
+  /** Source canvas when this canvas extends another. */
+  boardSource?: string;
+  /** A locked canvas cannot be repositioned or rotated on the board. */
+  boardLocked?: boolean;
   /** Its look at the canvas keyframes (absolute times): colours, angle and movement change between them. */
   keys?: { t: Seconds; colors: string[]; angle: number; speed: number }[];
   /** The transition into this canvas from the one before. */
