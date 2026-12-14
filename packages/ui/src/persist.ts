@@ -1,4 +1,5 @@
 import type { Project } from "@moshion/engine";
+import { ensureCameraTransitionKeys } from "@moshion/engine";
 import { useStore } from "./store";
 import { packPictures } from "./imagestore";
 
@@ -115,6 +116,7 @@ export async function openProject(): Promise<"project" | "backup" | null> {
     const project: Project = data.project ?? data;
     if (!project?.items || !project?.tracks) throw new Error("not an Inertia project");
     project.effects ??= [];
+    ensureCameraTransitionKeys(project);
     useStore.setState({ project, savedProject: project, past: [], pastTimes: [], future: [], selected: null, t: 0 });
     s.toast(`Opened ${file.name}`);
     return "project";

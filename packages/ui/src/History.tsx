@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 import type { Project } from "@moshion/engine";
+import { ensureCameraTransitionKeys } from "@moshion/engine";
 import { useStore } from "./store";
 import { Icon } from "./Icon";
 
@@ -86,7 +87,7 @@ export function HistoryButton() {
           <div className="histlist">
             {versions.length ? versions.map((v) => (
               <button key={v.key} className="hrow" title="Bring back this version (Ctrl+Z undoes it)"
-                onClick={() => { s.checkpoint(); useStore.setState({ project: v.project }); s.toast(`Back to the version from ${ago(v.at)}`); setOpen(false); }}>
+                onClick={() => { s.checkpoint(); ensureCameraTransitionKeys(v.project); useStore.setState({ project: v.project }); s.toast(`Back to the version from ${ago(v.at)}`); setOpen(false); }}>
                 {new Date(v.at).toLocaleTimeString()}<span>{ago(v.at)}</span>
               </button>
             )) : null}
