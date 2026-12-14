@@ -38,6 +38,7 @@ const GRAPH_TOP = 12;
 type Row =
   | { kind: "track"; track: Track; h: number }
   | { kind: "audio"; h: number; collapsed: boolean }
+  | { kind: "camera"; h: number; collapsed: boolean }
   | { kind: "graph"; item: Item; h: number; group?: string }
   | { kind: "canvas"; h: number };
 
@@ -71,7 +72,7 @@ function isAudioTrack(p: Project, tr: Track) {
   return clips.length > 0 && clips.every((it) => it.kind === "audio");
 }
 
-function visibleRows(p: Project, selected: string | null, graph: boolean, selGroup: string | null = null, sort: TrackSort = "layer", audioCollapsed = false): Row[] {
+function visibleRows(p: Project, selected: string | null, graph: boolean, selGroup: string | null = null, sort: TrackSort = "layer", audioCollapsed = false, cameraCollapsed = false): Row[] {
   const sel = p.items.find((i) => i.id === selected);
   const rows: Row[] = [];
   const push = (tr: Track) => {
@@ -79,15 +80,18 @@ function visibleRows(p: Project, selected: string | null, graph: boolean, selGro
     for (let par = tr.parent, n = 0; par && n < 20; n++) { const g = p.tracks.find((x) => x.id === par); if (!g) break; if (!g.open) return; par = g.parent; }
     rows.push({ kind: "track", track: tr, h: tr.kind === "group" && ROW_H >= 30 ? 30 : ROW_H });
     if (graph && !sel && tr.kind === "group" && selGroup === tr.id && Object.values(tr.keys ?? {}).some((k) => k && k.length)) rows.push({ kind: "graph", item: groupAsItem(p, tr), h: GRAPH_H, group: tr.id });
-    if (graph && sel && sel.trackId === tr.id && sel.kind !== "audio" && (Object.values(sel.keys).some((k) => k && k.length) || !!sel.numKeys?.pathOffset?.length || !!sel.numKeys?.pathGap?.length)) rows.push({ kind: "graph", item: sel, h: GRAPH_H });
+    if (graph && sel && sel.trackId === tr.id && sel.kind !== "audio" && sel.kind !== "camera" && (Object.values(sel.keys).some((k) => k && k.length) || !!sel.numKeys?.pathOffset?.length || !!sel.numKeys?.pathGap?.length)) rows.push({ kind: "graph", item: sel, h: GRAPH_H });
   };
   const tracks = sortTracks(p, sort);
-  tracks.filter((tr) => !isAudioTrack(p, tr)).forEach(push);
+  const cameraItems = p.items.filter((it) => it.kind === "camera");
+  const cameraOnlyTracks = tracks.filter((tr) => {
+    const clips = p.items.filter((it) => it.trackId === tr.id);
+    return clips.length > 0 && clips.every((it) => it.kind === "camera");
+  });
+  tracks.filter((tr) => !isAudioTrack(p, tr) && !cameraOnlyTracks.includes(tr)).forEach(push);
+  if (cameraItems.length) rows.push({ kind: "camera", h: ROW_H, collapsed: cameraCollapsed });
   const audio = tracks.filter((tr) => isAudioTrack(p, tr));
-  if (audio.length) {
-    rows.push({ kind: "audio", h: ROW_H, collapsed: audioCollapsed });
-    if (!audioCollapsed) audio.forEach(push);
-  }
+  if (audio.length) rows.push({ kind: "audio", h: ROW_H, collapsed: audioCollapsed });
   return rows;
 }
 
@@ -147,7 +151,7 @@ export function Timeline() {
   // rows keep their size on screen at whatever interface size is really in effect
   const uiK = useAppliedUiScale();
   setRowSize(phone, uiK);
-  const rows = useMemo(() => visibleRows(project, selected, ui.graph, ui.selGroup, ui.trackSort, !!ui.audioCollapsed), [project, selected, ui.graph, ui.selGroup, ui.trackSort, ui.audioCollapsed, phone, uiK]);
+  const rows = useMemo(() => visibleRows(project, selected, ui.graph, ui.selGroup, ui.trackSort, !!ui.audioCollapsed, !!ui.cameraCollapsed), [project, selected, ui.graph, ui.selGroup, ui.trackSort, ui.audioCollapsed, ui.cameraCollapsed, phone, uiK]);
 
   // ruler
   const major = NICE_STEPS.find((n) => n * pps >= 90) ?? 600;
@@ -610,6 +614,60 @@ export function Timeline() {
   const dec = pps > 200000 ? 6 : pps > 20000 ? 5 : pps > 2000 ? 4 : 3;
   const tools: [typeof ui.tool, string, string][] = [["select", "cursor", "Select (V)"], ["blade", "scissors", "Blade: click an item to cut it there (B)"], ["ripple", "ripple", "Ripple: trims and deletes close the gap (R)"]];
 
+  function renderSectionClip(item: Item, index: number, count: number, label?: string) {
+    const left = x(item.start), w = (item.end - item.start) * pps;
+    if (left > W || left + w < 0) return null;
+    const laneHeight = (ROW_H - 2 * CLIP_PAD) / Math.max(1, count);
+    const top = CLIP_PAD + index * laneHeight;
+    const height = Math.max(3, laneHeight - 1);
+    return (
+      <div key={item.id} className={"clip section-track-clip" + (item.kind === "camera" ? " camera-summary" : " audio-clip") + (selected === item.id || ui.multi.includes(item.id) ? " sel" : "") + (itemHidden(project, item) ? " hid" : "") + (itemLocked(project, item) ? " lck" : "")}
+        data-item={item.id} title={label ?? item.name} style={{ left, width: Math.max(4, w), top, height, bottom: "auto", ["--c" as string]: `var(${item.tint})` }}
+        onPointerDown={(e) => clipDown(e, item)}
+        onPointerMove={(e) => {
+          if (ui.tool === "blade") return;
+          const r = e.currentTarget.getBoundingClientRect();
+          e.currentTarget.style.cursor = e.clientX - r.left < 8 || r.right - e.clientX < 8 ? "ew-resize" : "grab";
+        }}
+        onContextMenu={(e) => { e.preventDefault(); select(item.id); }}>
+        {item.kind === "audio" && item.src && <Wave item={item} w={w} />}
+        <i className="cedge l" title="Drag to change where it starts" onPointerDown={(e) => clipDown(e, item)} />
+        <i className="cedge r" title="Drag to change how long it lasts" onPointerDown={(e) => clipDown(e, item)} />
+        {label && <span>{label}</span>}
+        {renaming === item.id ? (
+          <input className="clipname" autoFocus defaultValue={item.name}
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur(); }}
+            onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== item.name) edit((p) => { p.items.find((x) => x.id === item.id)!.name = v; }); setRenaming(null); }} />
+        ) : <span className="cliphit" onDoubleClick={(e) => { e.stopPropagation(); setRenaming(item.id); }} title={item.name} />}
+        {item.locked && <button className="cliplock" title={`${item.name} is locked · click to unlock`}
+          onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); toggleLock([item.id]); }}><Icon name="lock" size={10} /></button>}
+        {keyTimes(item).map((kt) => (
+          <i key={kt} className={"kd" + (keyAt(keyTimes(item), t - item.start) === kt ? " now" : "")} data-t={kt} style={{ left: kt * pps }}
+            title={`Keyframe at ${fmtClock(item.start + kt)}`}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation(); e.preventDefault(); select(item.id); setT(item.start + kt);
+              const sx = e.clientX;
+              let current = kt, started = false;
+              const move = (ev: PointerEvent) => {
+                const next = Math.min(item.end - item.start, Math.max(0, kt + (ev.clientX - sx) / pps));
+                if (!started) { if (Math.abs(ev.clientX - sx) < 2) return; checkpoint(); started = true; }
+                edit((p) => {
+                  const target = p.items.find((it) => it.id === item.id);
+                  if (target) remapKeyTimes(target, (time) => Math.abs(time - current) < 1e-3 ? next : null);
+                }, false);
+                current = next;
+                setUI({ keySel: [{ itemId: item.id, times: [next] }] });
+              };
+              const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); };
+              addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
+            }} />
+        ))}
+      </div>
+    );
+  }
+
   return (
     <section className="card timeline" aria-label="Timeline" style={{ ["--rowh" as string]: `${ROW_H}px`, ["--cvh" as string]: `${CV_H}px`, ["--clippad" as string]: `${CLIP_PAD}px` }}>
       <AnimatePresence>{rmenu && (
@@ -672,6 +730,7 @@ export function Timeline() {
               ? <GraphHead key={"gh" + i} item={row.item} />
               : row.kind === "canvas" ? null
               : row.kind === "audio" ? <AudioSectionHead key="audio-section" h={row.h} collapsed={row.collapsed} />
+              : row.kind === "camera" ? <CameraSectionHead key="camera-section" h={row.h} collapsed={row.collapsed} />
               : <Fold key={row.track.id} h={row.h}><TrackHead track={row.track} alt={i % 2 === 1} selected={ui.selTracks.includes(row.track.id)} /></Fold>)}
             </AnimatePresence>
           </div>
@@ -766,21 +825,37 @@ export function Timeline() {
               : row.kind === "audio" ? (
                 <Fold key="audio-section" h={row.h} className="audio-fold">
                   <div className={"lrow audio-section" + (row.collapsed ? " collapsed" : "")} style={{ height: row.h }} data-track="audio-section" onPointerDown={startTlBox} data-nolongpress>
-                    {row.collapsed && <CombinedWave items={project.items.filter((it) => it.kind === "audio")} W={W} tOf={tOf} />}
+                    {row.collapsed
+                      ? <CombinedWave items={project.items.filter((it) => it.kind === "audio")} W={W} tOf={tOf} />
+                      : (() => {
+                        const audioItems = project.items.filter((it) => it.kind === "audio");
+                        const audioTracks = project.tracks.filter((tr) => isAudioTrack(project, tr)).map((tr) => tr.id);
+                        return audioItems.map((it) => renderSectionClip(it, Math.max(0, audioTracks.indexOf(it.trackId)), audioTracks.length));
+                      })()}
+                  </div>
+                </Fold>
+              )
+              : row.kind === "camera" ? (
+                <Fold key="camera-section" h={row.h} className="camera-fold">
+                  <div className={"lrow camera-section" + (row.collapsed ? " collapsed" : "")} style={{ height: row.h }} data-track="camera-section" onPointerDown={startTlBox} data-nolongpress>
+                    {(() => {
+                      const allCameras = project.items.filter((it) => it.kind === "camera").sort((a, b) => a.start - b.start);
+                      const cameras = row.collapsed ? allCameras.slice(0, 1) : allCameras;
+                      return cameras.map((it, index) => renderSectionClip(it, index, cameras.length, it.name === "Camera" ? "Main Camera" : it.name));
+                    })()}
                   </div>
                 </Fold>
               )
               : (
                 <Fold key={row.track.id} h={row.h}>
                 <div
-                  key={row.track.id}
                   className={"lrow" + (row.track.kind === "group" ? " grp" : row.track.parent ? " ch" : i % 2 ? " alt" : "") + (drop?.id === row.track.id ? (drop.ins ? " drop-" + drop.ins : drop.ok ? " drop-ok" : " drop-no") : "")}
                   style={{ height: row.h }} data-track={row.track.id}
                   onPointerDown={startTlBox} data-nolongpress
                 >
                   {row.track.kind === "group"
                     ? <GroupBar project={project} track={row.track} x={x} pps={pps} />
-                    : project.items.filter((it) => it.trackId === row.track.id).map((it) => {
+                    : project.items.filter((it) => it.trackId === row.track.id && it.kind !== "camera" && it.kind !== "audio").map((it) => {
                       const left = x(it.start), w = (it.end - it.start) * pps;
                       if (left > W || left + w < 0) return null;
                       return (
@@ -1181,6 +1256,20 @@ function AudioSectionHead({ h, collapsed }: { h: number; collapsed: boolean }) {
         onClick={(e) => { e.stopPropagation(); useStore.getState().setUI({ audioCollapsed: !collapsed }); }}><Icon name="chev" /></button>
       <Icon name="music" />
       <span className="nm">Audio</span>
+      <span className="badge">{count}</span>
+    </div>
+  );
+}
+
+function CameraSectionHead({ h, collapsed }: { h: number; collapsed: boolean }) {
+  const count = useStore((s) => s.project.items.filter((it) => it.kind === "camera").length);
+  return (
+    <div className={"th camera-section" + (collapsed ? " collapsed" : "")} style={{ height: h }} title={`${collapsed ? "Expand" : "Collapse"} camera tracks`}
+      onClick={() => useStore.getState().setUI({ cameraCollapsed: !collapsed })}>
+      <button className={"chev" + (collapsed ? "" : " open")} aria-label={collapsed ? "Expand camera tracks" : "Collapse camera tracks"}
+        onClick={(e) => { e.stopPropagation(); useStore.getState().setUI({ cameraCollapsed: !collapsed }); }}><Icon name="chev" /></button>
+      <Icon name="camera" />
+      <span className="nm">Camera</span>
       <span className="badge">{count}</span>
     </div>
   );

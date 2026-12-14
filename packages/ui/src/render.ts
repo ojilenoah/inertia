@@ -19,6 +19,7 @@ import { hollowParts } from "./shapeMorph";
 import { depthStep, lookShadows, maskItems, maskOutline, pathGlyphs, pathPlace, repeatCopies, textLetters, textMaskOf, type Glyph, type ItemPlace } from "./extras";
 import { chartProgress, chartSVG, particlesAt, magicFrame, blurTrail, cameraAt, lookAt, textShown, mediaTime, volumeAt, stackAt, stackCompare, lineShape, transLayers, transitionAt } from "@moshion/engine";
 import { paperTextureCanvas, PAPER_WASH_OPACITY } from "./paper";
+import { applyVideoLabLooks } from "./videoEffectsLab";
 
 /*
  * Draws one frame of a project onto a 2D canvas, the same way the editor shows it,
@@ -189,6 +190,11 @@ export interface RenderSession {
   /** The two sides of a canvas transition. */
   tA?: HTMLCanvasElement;
   tB?: HTMLCanvasElement;
+  /** Background and foreground passes for camera-path transitions. */
+  boardBgA?: HTMLCanvasElement;
+  boardBgB?: HTMLCanvasElement;
+  boardFgA?: HTMLCanvasElement;
+  boardFgB?: HTMLCanvasElement;
   /** The editor's grain texture. */
   grain: HTMLImageElement | null;
   /** Size of one editor screen pixel in project pixels (grain, scanlines and lens blur are drawn in screen pixels there). */
@@ -1359,23 +1365,55 @@ function overlays(ctx: Ctx, project: Project, t: number, rs: RenderSession) {
 
 /** Render the frame at time t into `out` (scaled to its size). */
 /** One frame of the video. Between canvases with a transition, both sides are drawn and blended. */
-export async function renderFrame(out: HTMLCanvasElement, project: Project, t: number, rs: RenderSession, trans = true) {
+export async function renderFrame(out: HTMLCanvasElement, project: Project, t: number, rs: RenderSession, trans = true, includeBackground = true, includeItems = true, includeOverlays = true) {
   const s = trans ? transitionAt(project, t) : null;
-  if (!s) return renderPlain(out, project, t, rs);
-  if (s.kind === "magic") return renderPlain(out, magicFrame(project, s, t, itemState), t, rs);
+  if (!s) {
+    await renderPlain(out, project, t, rs, includeBackground, includeItems, includeOverlays);
+    if (includeBackground && includeItems) applyVideoLabLooks(out, project, t, rs);
+    return;
+  }
+  if (s.kind === "magic") {
+    await renderPlain(out, magicFrame(project, s, t, itemState), t, rs);
+    applyVideoLabLooks(out, project, t, rs);
+    return;
+  }
   const mk = (c?: HTMLCanvasElement) => { if (!c || c.width !== out.width || c.height !== out.height) { c = document.createElement("canvas"); c.width = out.width; c.height = out.height; } return c; };
+  if (s.kind === "board") {
+    const bgA = rs.boardBgA = mk(rs.boardBgA), bgB = rs.boardBgB = mk(rs.boardBgB);
+    const fgA = rs.boardFgA = mk(rs.boardFgA), fgB = rs.boardFgB = mk(rs.boardFgB);
+    await renderPlain(bgA, project, s.tA, rs, true, false, false);
+    await renderPlain(bgB, project, s.tB, rs, true, false, false);
+    await renderPlain(fgA, project, s.tA, rs, false, true, false);
+    await renderPlain(fgB, project, s.tB, rs, false, true, false);
+    const g = out.getContext("2d")!, k = out.width / project.width, w = out.width, h = out.height;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h);
+    const blend = Math.max(0, Math.min(1, (s.p - 0.5) * 2));
+    g.globalAlpha = 1 - blend; g.drawImage(bgA, 0, 0, w, h);
+    g.globalCompositeOperation = "lighter";
+    g.globalAlpha = blend; g.drawImage(bgB, 0, 0, w, h);
+    g.globalCompositeOperation = "source-over";
+    g.globalAlpha = 1;
+    const { a, b } = transLayers(project, s);
+    for (const [img, L] of [[fgA, a], [fgB, b]] as const) {
+      g.save();
+      g.globalAlpha = Math.max(0, Math.min(1, L.opacity));
+      if (L.blur > 0.1) g.filter = `blur(${(L.blur * k).toFixed(2)}px)`;
+      g.translate(w / 2 + L.x * k, h / 2 + L.y * k); g.rotate((L.rotation * Math.PI) / 180); g.scale(L.scale, L.scale);
+      g.drawImage(img, -w / 2, -h / 2);
+      g.restore();
+    }
+    g.setTransform(k, 0, 0, k, 0, 0);
+    overlays(g, resolveScene(project, t), t, rs);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    applyVideoLabLooks(out, project, t, rs);
+    return;
+  }
   const A = (rs.tA = mk(rs.tA)), B = (rs.tB = mk(rs.tB));
   await renderPlain(A, project, s.tA, rs);
   await renderPlain(B, project, s.tB, rs);
   const g = out.getContext("2d")!, k = out.width / project.width, w = out.width, h = out.height;
   g.setTransform(1, 0, 0, 1, 0, 0);
-  if (s.kind === "board") {
-    g.clearRect(0, 0, w, h);
-    g.globalAlpha = 1 - s.p; g.drawImage(A, 0, 0, w, h);
-    g.globalAlpha = s.p; g.drawImage(B, 0, 0, w, h);
-  } else {
-    g.fillStyle = "#000"; g.fillRect(0, 0, w, h);
-  }
+  g.fillStyle = "#000"; g.fillRect(0, 0, w, h);
   g.globalAlpha = 1;
   const { a, b } = transLayers(project, s);
   for (const [img, L] of [[A, a], [B, b]] as const) {
@@ -1387,31 +1425,34 @@ export async function renderFrame(out: HTMLCanvasElement, project: Project, t: n
     g.drawImage(img, -w / 2, -h / 2);
     g.restore();
   }
+  applyVideoLabLooks(out, project, t, rs);
 }
 
-async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number, rs: RenderSession) {
+async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number, rs: RenderSession, includeBackground = true, includeItems = true, includeOverlays = true) {
   const project = resolveScene(projectIn, t);
   const W = project.width, H = project.height, k = out.width / W;
   const world = rs.world, w = world.getContext("2d")!;
   w.setTransform(1, 0, 0, 1, 0, 0); w.clearRect(0, 0, world.width, world.height);
   w.setTransform(k, 0, 0, k, 0, 0);
-  // background
-  const bg = activeBackground(project, t);
-  // the background is drawn by the browser's CSS engine, like in the editor (fallback: our own gradients)
-  const css = rs.transparent ? { background: "transparent", filter: undefined as string | undefined } : bg ? backgroundCSS(bg, t) : { background: project.background, filter: undefined as string | undefined };
-  const m0 = css.filter ? 80 : 0;
-  const bgImg = await cssImage(css.background, css.filter, W + m0 * 2, H + m0 * 2, k);
-  if (bgImg) { w.save(); w.setTransform(1, 0, 0, 1, 0, 0); w.drawImage(bgImg, -m0 * k, -m0 * k); w.restore(); }
-  else {
-    w.save(); if (css.filter) w.filter = scalePx(css.filter, k);
-    paintCSS(w, css.background, -m0, -m0, W + m0 * 2, H + m0 * 2);
-    w.restore();
+  if (includeBackground) {
+    const bg = activeBackground(project, t);
+    // the background is drawn by the browser's CSS engine, like in the editor (fallback: our own gradients)
+    const css = rs.transparent ? { background: "transparent", filter: undefined as string | undefined } : bg ? backgroundCSS(bg, t) : { background: project.background, filter: undefined as string | undefined };
+    const m0 = css.filter ? 80 : 0;
+    const bgImg = await cssImage(css.background, css.filter, W + m0 * 2, H + m0 * 2, k);
+    if (bgImg) { w.save(); w.setTransform(1, 0, 0, 1, 0, 0); w.drawImage(bgImg, -m0 * k, -m0 * k); w.restore(); }
+    else {
+      w.save(); if (css.filter) w.filter = scalePx(css.filter, k);
+      paintCSS(w, css.background, -m0, -m0, W + m0 * 2, H + m0 * 2);
+      w.restore();
+    }
+    const bf = bg?.kind === "video" && bg.src ? await videoAt(rs, bg.src, `bg:${bg.id}`, (dur) => bgVideoTime(bg, t, dur || bg.mediaDur)) : null;
+    if (bf) {
+      const vw = bf.w || W, vh = bf.h || H, s = Math.max(W / vw, H / vh); // cover the canvas
+      w.drawImage(bf.img, (W - vw * s) / 2, (H - vh * s) / 2, vw * s, vh * s);
+    }
   }
-  const bf = bg?.kind === "video" && bg.src ? await videoAt(rs, bg.src, `bg:${bg.id}`, (dur) => bgVideoTime(bg, t, dur || bg.mediaDur)) : null;
-  if (bf) {
-    const vw = bf.w || W, vh = bf.h || H, s = Math.max(W / vw, H / vh); // cover the canvas
-    w.drawImage(bf.img, (W - vw * s) / 2, (H - vh * s) / 2, vw * s, vh * s);
-  }
+  if (includeItems) {
   // items, lower tracks first
   const items = project.items.filter((i) => i.kind !== "audio" && i.kind !== "motion" && i.kind !== "camera" && !itemHidden(project, i)).sort(stackCompare(project, t));
   const masks = maskItems(project);
@@ -1473,6 +1514,7 @@ async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number
     w.restore();
   }
   w.restore();
+  }
   // effects on the whole frame (the canvas item's effects)
   const cvFx = itemFxFilter(`fxe-cv-${++fxCounter}`, resolveFx(project.canvasFx, t), t, k);
   if (cvFx) {
@@ -1487,14 +1529,16 @@ async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number
   const lt = looksTransform(project, t);
   const o = out.getContext("2d")!;
   o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, out.width, out.height);
-  if (!rs.transparent) { o.fillStyle = "#000"; o.fillRect(0, 0, out.width, out.height); }
+  if (!rs.transparent && includeBackground) { o.fillStyle = "#000"; o.fillRect(0, 0, out.width, out.height); }
   o.save();
   if (lt.filter) o.filter = scalePx(lt.filter, k);
   const tr = lt.transform?.match(/translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/);
   o.drawImage(world, tr ? +tr[1] * k : 0, tr ? +tr[2] * k : 0);
   o.restore();
-  o.setTransform(k, 0, 0, k, 0, 0);
-  overlays(o, project, t, rs);
+  if (includeOverlays) {
+    o.setTransform(k, 0, 0, k, 0, 0);
+    overlays(o, project, t, rs);
+  }
   o.setTransform(1, 0, 0, 1, 0, 0);
 }
 

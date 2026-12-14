@@ -33,6 +33,7 @@ import { useBrand } from "./brand";
 import { importBrandFont, pickFontFile } from "./fontfiles";
 import { RotationGimbal } from "./Gizmo";
 import { groupValues } from "@moshion/engine";
+import { VIDEO_LAB_EFFECTS } from "./videoEffectsLab";
 import { PARTICLE_DEFAULTS } from "@moshion/engine";
 import type { ParticleSpec } from "@moshion/engine";
 import { findBeats } from "./waveform";
@@ -1943,17 +1944,6 @@ const GRADIENT_KINDS = [
   ["prism", "Prism swirl"], ["bokeh", "Bokeh"],
 ] as const;
 
-const VIDEO_LOOK_PRESETS: { name: string; effects: [SceneEffectKind, number][] }[] = [
-  { name: "Bodycam", effects: [["camcorder", 0.75], ["grain", 0.35], ["vignette", 0.55]] },
-  { name: "Tilt-shift", effects: [["lensBlur", 0.65]] },
-  { name: "CRT TV", effects: [["vhs", 0.65], ["chroma", 0.35]] },
-  { name: "Screen texture", effects: [["vhs", 0.3], ["grain", 0.2]] },
-  { name: "Digital artifacts", effects: [["glitch", 0.65], ["chroma", 0.4]] },
-  { name: "Super 8 film", effects: [["film", 0.65], ["grain", 0.45], ["vignette", 0.35]] },
-  { name: "Anamorphic colour", effects: [["chroma", 0.55], ["vignette", 0.25]] },
-  { name: "Rainy lens", effects: [["lensBlur", 0.45], ["vignette", 0.3]] },
-];
-
 function SceneBody({ bgId }: { bgId?: string }) {
   const project = useStore((x) => x.project);
   const t = useStore((x) => x.t);
@@ -2031,15 +2021,6 @@ function SceneBody({ bgId }: { bgId?: string }) {
       strength: preset.strength,
     };
   });
-  const applyVideoPreset = (preset: (typeof VIDEO_LOOK_PRESETS)[number]) => edit((d) => {
-    const part = bgId ? d.backgrounds?.find((q) => q.id === bgId) : undefined;
-    const start = part?.start ?? 0, end = part?.end ?? d.duration;
-    for (const [kind, amount] of preset.effects) {
-      const exact = d.effects.find((f) => f.kind === kind && Math.abs(f.start - start) < 0.01 && Math.abs(f.end - end) < 0.01);
-      if (exact) { exact.amount = amount; continue; }
-      d.effects.push({ id: uid("fx"), kind, start, end, amount });
-    }
-  });
   const gradient = !!bg && !["solid", "video", "paper"].includes(bg.kind);
   const baseColour = bgNow && (bgNow.kind === "solid" || bgNow.kind === "paper") ? bgNow.colors[0] : baseColorAt(project, t);
   return (
@@ -2115,11 +2096,6 @@ function SceneBody({ bgId }: { bgId?: string }) {
 
       {tab === "fx" && <ItemFxSection canvas />}
       {tab === "looks" && <>
-      <div className="psub">Video look recipes</div>
-      <div className="lookhint">Quick starting points inspired by Video Effects Lab. Tune each effect below.</div>
-      <div className="lookrecipes">
-        {VIDEO_LOOK_PRESETS.map((preset) => <button key={preset.name} className="chip" onClick={() => applyVideoPreset(preset)}>{preset.name}</button>)}
-      </div>
       {(Object.keys(SCENE_EFFECTS) as SceneEffectKind[]).map((k) => {
         const part = bgId ? bgs.find((q) => q.id === bgId) : undefined;
         const f = project.effects.find((e) => e.kind === k && (!part || (e.start < part.end - 0.01 && e.end > part.start + 0.01)));
@@ -2146,7 +2122,7 @@ function SceneBody({ bgId }: { bgId?: string }) {
                     mottle: preset.mottle,
                     seed: 7,
                   } : undefined;
-                  d.effects.push({ id: uid("fx"), kind: k, start: s0, end: e0, amount: k === "grain" ? 0.22 : 0.6, opts });
+                  d.effects.push({ id: uid("fx"), kind: k, start: s0, end: e0, amount: k === "grain" ? 0.22 : VIDEO_LAB_EFFECTS.includes(k) ? 1 : 0.6, opts });
                 }
               })} />
             </div>
@@ -2160,7 +2136,11 @@ function SceneBody({ bgId }: { bgId?: string }) {
             </div>}
             {f && FX_OPTS[k]?.map((o) => (
               <Row key={o.key} label={o.label}>
-                {o.color
+                {o.options
+                  ? <select className="psel" value={fxOpt<string>(f, o.key)} onChange={(e) => edit((d) => { const effect = d.effects.find((q) => q.id === f.id); if (effect) effect.opts = { ...effect.opts, [o.key]: e.target.value }; }, false)}>
+                      {o.options.map((value) => <option key={value} value={value}>{value}</option>)}
+                    </select>
+                  : o.color
                   ? <Color value={fxOpt<string>(f, o.key)} onChange={(c) => edit((d) => { const effect = d.effects.find((e) => e.id === f.id); if (effect) effect.opts = { ...effect.opts, [o.key]: c ?? String(o.def) }; }, false)} />
                   : <Slider value={fxOpt<number>(f, o.key)} min={o.min!} max={o.max!} step={o.step} fmt={(v) => (o.unit === "×" ? `${v.toFixed(2)}×` : o.unit ? `${Math.round(v * 100) / 100}${o.unit}` : `${Math.round(v * 100)}%`)}
                       onChange={(v) => edit((d) => { const effect = d.effects.find((e) => e.id === f.id); if (effect) effect.opts = { ...effect.opts, [o.key]: v }; }, false)} />}

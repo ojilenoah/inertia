@@ -315,11 +315,20 @@ export interface Transition {
   kind: "morph";
 }
 
-export type SceneEffectKind = "grain" | "paper" | "vhs" | "vignette" | "lensBlur" | "camcorder" | "glitch" | "film" | "chroma";
-export type ItemSceneLookKind = Exclude<SceneEffectKind, "paper"> | "grayscale" | "fisheye";
+export type SceneEffectKind =
+  | "grain" | "paper" | "vhs" | "vignette" | "lensBlur" | "camcorder" | "glitch" | "film" | "chroma"
+  | "bodycam" | "tiltShift" | "anamorphicFlares" | "crtTv" | "screenTexture" | "digitalArtifacts"
+  | "frameEcho" | "halftone" | "super8" | "risograph" | "rainOnLens";
+export type ItemSceneLookKind = Exclude<SceneEffectKind,
+  | "paper" | "bodycam" | "tiltShift" | "anamorphicFlares" | "crtTv" | "screenTexture" | "digitalArtifacts"
+  | "frameEcho" | "halftone" | "super8" | "risograph" | "rainOnLens"
+> | "grayscale" | "fisheye";
 export const SCENE_EFFECTS: Record<SceneEffectKind, string> = {
   grain: "Film grain", paper: "Paper texture", vhs: "VHS scanlines", vignette: "Vignette", lensBlur: "Lens blur",
   camcorder: "Camcorder", glitch: "Glitch", film: "Old film", chroma: "RGB split",
+  bodycam: "Bodycam", tiltShift: "Tilt-shift", anamorphicFlares: "Anamorphic flares", crtTv: "CRT TV",
+  screenTexture: "Screen texture", digitalArtifacts: "Digital artifacts", frameEcho: "Frame echo",
+  halftone: "Halftone", super8: "Super 8 film", risograph: "Risograph", rainOnLens: "Rain on lens",
 };
 
 export type PaperTextureKind = "drawing" | "watercolor" | "kraft" | "parchment" | "rice" | "newsprint" | "blueprint" | "charcoal";
@@ -379,7 +388,7 @@ export interface ItemSceneLook {
   opts?: Record<string, number | string>;
 }
 
-export interface FxOpt { key: string; label: string; min?: number; max?: number; step?: number; def: number | string; unit?: string; color?: boolean }
+export interface FxOpt { key: string; label: string; min?: number; max?: number; step?: number; def: number | string; unit?: string; color?: boolean; options?: readonly string[] }
 /** The settings each screen look offers. */
 export const FX_OPTS: Partial<Record<SceneEffectKind | "grayscale" | "fisheye", FxOpt[]>> = {
   grain: [
@@ -412,6 +421,80 @@ export const FX_OPTS: Partial<Record<SceneEffectKind | "grayscale" | "fisheye", 
   lensBlur: [
     { key: "blur", label: "Blur", min: 2, max: 150, step: 1, def: 34, unit: "px" },
     { key: "clear", label: "Sharp centre", min: 5, max: 95, step: 1, def: 55, unit: "%" },
+  ],
+  bodycam: [
+    { key: "shake", label: "Handheld shake", min: 0, max: 12, step: 0.5, def: 4, unit: "px" },
+    { key: "hunt", label: "Focus hunting", min: 0, max: 1, step: 0.05, def: 0.4 },
+    { key: "noise", label: "Low-light noise", min: 0, max: 1, step: 0.05, def: 0.5 },
+    { key: "night", label: "Night vision", def: "Off", options: ["Off", "On"] },
+  ],
+  tiltShift: [
+    { key: "pos", label: "Focus position", min: 0, max: 1, step: 0.01, def: 0.62 },
+    { key: "band", label: "Focus band size", min: 0.05, max: 0.6, step: 0.01, def: 0.16 },
+    { key: "blur", label: "Blur strength", min: 2, max: 14, step: 1, def: 7 },
+    { key: "sat", label: "Saturation", min: 1, max: 2, step: 0.05, def: 1.4 },
+  ],
+  anamorphicFlares: [
+    { key: "thr", label: "Brightness threshold", min: 120, max: 250, step: 5, def: 205, unit: " luma" },
+    { key: "len", label: "Streak length", min: 20, max: 320, step: 5, def: 170, unit: "px" },
+    { key: "int", label: "Intensity", min: 0, max: 2, step: 0.05, def: 1 },
+    { key: "hue", label: "Streak color", min: 0, max: 360, step: 5, def: 205, unit: "°" },
+    { key: "bars", label: "Cinema bars", def: "On", options: ["Off", "On"] },
+  ],
+  crtTv: [
+    { key: "curve", label: "Screen curvature", min: 0, max: 0.5, step: 0.01, def: 0.18 },
+    { key: "scan", label: "Scanlines", min: 0, max: 1, step: 0.05, def: 0.5 },
+    { key: "rgb", label: "RGB split", min: 0, max: 4, step: 0.1, def: 1.2, unit: "px" },
+    { key: "roll", label: "Rolling bar", min: 0, max: 1, step: 0.05, def: 0.4 },
+    { key: "noise", label: "Static noise", min: 0, max: 1, step: 0.05, def: 0.25 },
+    { key: "flick", label: "Flicker", min: 0, max: 1, step: 0.05, def: 0.3 },
+  ],
+  screenTexture: [
+    { key: "grid", label: "Pixel grid", min: 0, max: 1, step: 0.05, def: 0.6 },
+    { key: "moire", label: "Moiré strength", min: 0, max: 1, step: 0.05, def: 0.5 },
+    { key: "rgb", label: "Subpixel color fringe", min: 0, max: 1, step: 0.05, def: 0.4 },
+    { key: "glare", label: "Glare", min: 0, max: 1, step: 0.05, def: 0.5 },
+    { key: "band", label: "Refresh banding", min: 0, max: 1, step: 0.05, def: 0.4 },
+  ],
+  digitalArtifacts: [
+    { key: "amt", label: "Glitch intensity", min: 0, max: 1, step: 0.05, def: 0.6 },
+    { key: "rate", label: "Glitches per second", min: 1, max: 20, step: 1, def: 8, unit: "/s" },
+    { key: "size", label: "Block size", min: 0.3, max: 2, step: 0.05, def: 1, unit: "×" },
+    { key: "freeze", label: "Freeze chance", min: 0, max: 1, step: 0.05, def: 0.25 },
+    { key: "rgb", label: "Color shift", min: 0, max: 12, step: 0.5, def: 4, unit: "px" },
+  ],
+  frameEcho: [
+    { key: "n", label: "Number of echoes", min: 1, max: 8, step: 1, def: 4 },
+    { key: "gap", label: "Frames between echoes", min: 1, max: 10, step: 1, def: 4 },
+    { key: "fade", label: "Opacity", min: 0.1, max: 1, step: 0.05, def: 0.55 },
+    { key: "mode", label: "Look", def: "Color trails", options: ["Soft ghost", "Color trails"] },
+  ],
+  halftone: [
+    { key: "cell", label: "Dot size", min: 4, max: 16, step: 1, def: 8, unit: "px" },
+    { key: "mode", label: "Style", def: "CMYK color", options: ["Newspaper", "CMYK color", "Single color"] },
+    { key: "con", label: "Contrast", min: 0.6, max: 2, step: 0.05, def: 1.2, unit: "×" },
+    { key: "reg", label: "Misregistration", min: 0, max: 4, step: 0.2, def: 1.2, unit: "px" },
+    { key: "paper", label: "Paper", def: "Newsprint", options: ["Newsprint", "White", "Cream"] },
+  ],
+  super8: [
+    { key: "flick", label: "Flicker", min: 0, max: 1, step: 0.05, def: 0.5 },
+    { key: "weave", label: "Gate weave", min: 0, max: 6, step: 0.25, def: 2, unit: "px" },
+    { key: "dust", label: "Dust and scratches", min: 0, max: 1, step: 0.05, def: 0.6 },
+    { key: "burn", label: "Burned edges", min: 0, max: 1, step: 0.05, def: 0.5 },
+    { key: "warm", label: "Warm fade", min: 0, max: 1, step: 0.05, def: 0.6 },
+  ],
+  risograph: [
+    { key: "c1", label: "Ink 1", def: "Pink", options: ["Pink", "Blue", "Yellow", "Green"] },
+    { key: "c2", label: "Ink 2", def: "Blue", options: ["Blue", "Pink", "Yellow", "Green"] },
+    { key: "con", label: "Contrast", min: 0.5, max: 3, step: 0.05, def: 1.6, unit: "×" },
+    { key: "reg", label: "Misregistration", min: 0, max: 10, step: 0.5, def: 4, unit: "px" },
+    { key: "grain", label: "Toner grain", min: 0, max: 1, step: 0.05, def: 0.5 },
+  ],
+  rainOnLens: [
+    { key: "n", label: "Drops", min: 5, max: 80, step: 1, def: 30 },
+    { key: "size", label: "Drop size", min: 4, max: 30, step: 1, def: 14, unit: "px" },
+    { key: "blur", label: "Background blur", min: 0, max: 1, step: 0.05, def: 0.3 },
+    { key: "rain", label: "Moving streaks", min: 0, max: 1, step: 0.05, def: 0.5 },
   ],
 };
 /** A look's setting, or its default. */

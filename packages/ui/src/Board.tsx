@@ -19,33 +19,33 @@ let queue: Promise<unknown> = Promise.resolve();
 const cache = new Map<string, string>();
 const keyOf = (p: Project) => `${p.width}x${p.height}|${p.items.map((i) => i.src ?? "").join(",")}`;
 
-async function still(project: Project, t: number): Promise<string> {
+async function still(project: Project, t: number, includeBackground = true, includeItems = true): Promise<string> {
   const w = Math.min(SNAP_W, project.width), h = Math.round((w * project.height) / project.width);
   const k = keyOf(project);
   if (!session || session.key !== k) session = { key: k, rs: await prepare(project, w, h) };
   const out = document.createElement("canvas"); out.width = w; out.height = h;
   const canvas = activeBackground(project, t);
-  await renderFrame(out, canvas ? { ...project, items: itemsForCanvas(project, canvas) } : project, t, session.rs, false);
-  return out.toDataURL("image/jpeg", 0.85);
+  await renderFrame(out, canvas ? { ...project, items: itemsForCanvas(project, canvas) } : project, t, session.rs, false, includeBackground, includeItems, false);
+  return includeBackground ? out.toDataURL("image/jpeg", 0.85) : out.toDataURL("image/png");
 }
 
 /** What a still at time t depends on. Unchanged items keep their identity, so editing one canvas doesn't redraw the others. */
 const objIds = new WeakMap<object, number>();
 let objCount = 0;
 const oid = (o: object | undefined) => { if (!o) return 0; let v = objIds.get(o); if (v == null) { v = ++objCount; objIds.set(o, v); } return v; };
-function stillKey(p: Project, t: number): string {
+function stillKey(p: Project, t: number, includeBackground: boolean, includeItems: boolean): string {
   const bg = activeBackground(p, t);
   const its = (bg ? itemsForCanvas(p, bg) : p.items).filter((i) => i.start <= t + 1e-3 && i.end > t - 1e-3).map((i) => oid(i)).join(".");
   const bgk = bg ? JSON.stringify({ ...bg, board: undefined, trans: undefined }) : p.background;
-  return `${p.width}x${p.height}|${t}|${its}|${bgk}|${oid(p.effects)}|${oid(p.canvasFx)}`;
+  return `${includeBackground ? "bg" : ""}${includeItems ? "items" : ""}|${p.width}x${p.height}|${t}|${its}|${bgk}|${oid(p.effects)}|${oid(p.canvasFx)}`;
 }
-const lastGood = new Map<number, string>();
+const lastGood = new Map<string, string>();
 
 /** Still frames of the project at the given times, made a moment after something on them changes. */
-export function useStills(project: Project, times: number[]): Map<number, string> {
+export function useStills(project: Project, times: number[], includeBackground = true, includeItems = true): Map<number, string> {
   const [, bump] = useState(0);
   const want = times.map((t) => Math.round(t * 1000) / 1000);
-  const keys = want.map((t) => stillKey(project, t));
+  const keys = want.map((t) => stillKey(project, t, includeBackground, includeItems));
   const sig = keys.join("~");
   useEffect(() => {
     if (!want.length || keys.every((k) => cache.has(k))) return;
@@ -56,7 +56,7 @@ export function useStills(project: Project, times: number[]): Map<number, string
           if (dead) return;
           if (cache.has(keys[i])) continue;
           try {
-            cache.set(keys[i], await still(useStore.getState().project, want[i]));
+            cache.set(keys[i], await still(useStore.getState().project, want[i], includeBackground, includeItems));
             if (cache.size > 80) cache.delete(cache.keys().next().value!);
             bump((n) => n + 1);
           } catch { /* skip this one */ }
@@ -68,8 +68,8 @@ export function useStills(project: Project, times: number[]): Map<number, string
   const out = new Map<number, string>();
   want.forEach((t, i) => {
     const url = cache.get(keys[i]);
-    if (url) lastGood.set(t, url);
-    const show = url ?? lastGood.get(t);
+    if (url) lastGood.set(keys[i], url);
+    const show = url ?? lastGood.get(keys[i]);
     if (show) out.set(t, show);
   });
   return out;
