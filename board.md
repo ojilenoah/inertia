@@ -91,8 +91,9 @@ Ask me about anything ambiguous instead of guessing.
 - Click a segment to set its transition type and duration.
 - Drag a point on the line to curve the path.
 - Board-move transitions follow that curve and turn the camera to the incoming
-  canvas without zooming out. The canvases blend beneath the motion so empty
-  board space is not exposed in preview or export.
+  canvas without zooming out. The canvas backgrounds crossfade into the
+  incoming design during the second half of the motion; foreground content
+  stays sharp and follows the camera path. Preview and export match.
 - Easing is edited in the existing graph editor.
 
 ## Overlapping detached canvases

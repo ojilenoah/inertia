@@ -27,6 +27,8 @@ import { placeAsset, useMediaSync, useMediaURL } from "./media";
 import { createModelViewport, MODEL_CANVAS_SCALE } from "./model3d";
 import { ExactFrame, useVideoSource } from "./videoview";
 import { videoSource } from "./videoengine";
+import { closeSession, prepare, renderFrame, type RenderSession } from "./render";
+import { hasActiveVideoLabEffect } from "./videoEffectsLab";
 import { GridButton, GridOverlay } from "./Grid";
 import { MotionOverlay, PathDrawLayer, shownMotion } from "./MotionPath";
 import { LineDrawLayer } from "./Shapes";
@@ -106,6 +108,66 @@ function AudioPlayer({ item }: { item: Item }) {
 }
 
 const STAR = "polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)";
+
+function VideoLabCanvasPreview({ project, t }: { project: Project; t: number }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const latest = useRef({ project, t });
+  const queueRef = useRef<() => void>(() => {});
+  const [ready, setReady] = useState(false);
+  latest.current = { project, t };
+  const signature = [
+    project.width, project.height,
+    ...project.items.map((item) => `${item.id}:${item.src ?? ""}:${item.fill.startsWith("url(") ? item.fill : ""}:${item.textFill?.src ?? ""}:${item.textFill?.url ?? ""}`),
+    ...(project.backgrounds ?? []).map((background) => `${background.id}:${background.src ?? ""}`),
+  ].join("|");
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const width = 640, height = Math.max(1, Math.round(width * project.height / project.width));
+    canvas.width = width; canvas.height = height;
+    let disposed = false, running = false, pending = false;
+    let session: RenderSession | null = null;
+    let renderTask: Promise<void> = Promise.resolve();
+    const queue = () => {
+      pending = true;
+      if (running || !session || disposed) return;
+      running = true;
+      renderTask = (async () => {
+        while (pending && !disposed && session) {
+          pending = false;
+          const current = latest.current;
+          await renderFrame(canvas, current.project, current.t, session);
+          if (!disposed) setReady(true);
+        }
+      })().catch((error: unknown) => {
+        if (!disposed) {
+          setReady(false);
+          console.error("Could not render the Video Effects Lab preview.", error);
+        }
+      }).finally(() => {
+        running = false;
+        if (pending && !disposed) queue();
+      });
+    };
+    queueRef.current = queue;
+    setReady(false);
+    prepare(project, width, height).then((prepared) => {
+      if (disposed) { void closeSession(prepared); return; }
+      session = prepared;
+      queue();
+    }).catch((error: unknown) => {
+      if (!disposed) console.error("Could not prepare the Video Effects Lab preview.", error);
+    });
+    return () => {
+      disposed = true; pending = false; queueRef.current = () => {};
+      void renderTask.then(() => session ? closeSession(session) : undefined);
+    };
+  }, [signature]);
+
+  useEffect(() => { queueRef.current(); }, [project, t]);
+  return <canvas ref={canvasRef} className="lab-look-preview" aria-hidden="true" style={{ opacity: ready ? 1 : 0 }} />;
+}
 
 /** Items back-to-front: lower tracks first, so upper tracks draw on top. */
 function drawOrder(p: Project, t: number, selected: string | null, canvas?: Background): Item[] {
@@ -948,6 +1010,8 @@ export function Viewer() {
   const ts = ts0?.kind === "magic" ? null : ts0;
   const joins = !board ? cvs.slice(1).filter((c) => (c.trans?.dur ?? 0) > 0).flatMap((c) => [c.start - 1e-3, c.start]) : [];
   const stills = useStills(rawProject, joins);
+  const boardBackgroundStills = useStills(rawProject, joins, true, false);
+  const boardForegroundStills = useStills(rawProject, joins, false, true);
   const tl = ts ? transLayers(rawProject, ts) : null;
   const liveIsA = !!ts && frameT < ts.to.start;
   const layerCss = (L: Layer, base: number): React.CSSProperties => {
@@ -963,8 +1027,14 @@ export function Viewer() {
   };
   const snapT = ts ? Math.round((liveIsA ? ts.tB : ts.tA) * 1000) / 1000 : 0;
   const snapUrl = ts ? stills.get(snapT) : undefined;
-  const boardSnapA = ts?.kind === "board" ? stills.get(Math.round((ts.to.start - 1e-3) * 1000) / 1000) : undefined;
-  const boardSnapB = ts?.kind === "board" ? stills.get(Math.round(ts.to.start * 1000) / 1000) : undefined;
+  const boardBeforeT = ts?.kind === "board" ? Math.round((ts.to.start - 1e-3) * 1000) / 1000 : 0;
+  const boardAfterT = ts?.kind === "board" ? Math.round(ts.to.start * 1000) / 1000 : 0;
+  const boardBgA = ts?.kind === "board" ? boardBackgroundStills.get(boardBeforeT) : undefined;
+  const boardBgB = ts?.kind === "board" ? boardBackgroundStills.get(boardAfterT) : undefined;
+  const boardFgA = ts?.kind === "board" ? boardForegroundStills.get(boardBeforeT) : undefined;
+  const boardFgB = ts?.kind === "board" ? boardForegroundStills.get(boardAfterT) : undefined;
+  const boardTransitionReady = !!(ts?.kind === "board" && tl && boardBgA && boardBgB && boardFgA && boardFgB);
+  const boardBackgroundBlend = ts?.kind === "board" ? Math.max(0, Math.min(1, (ts.p - 0.5) * 2)) : 0;
   const [guides, setGuides] = useState<{ v?: number; h?: number }>({});
   const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   /** Items the box currently touches, outlined live while dragging. */
@@ -1569,7 +1639,7 @@ export function Viewer() {
           className="stage" ref={stageRef}
           style={{
             width: project.width * k, height: project.height * k,
-            ...(ts?.kind === "board" ? { background: project.background } : {}),
+            background: boardTransitionReady ? "#000" : undefined,
             ...(zoomed ? { translate: `${vz.x}px ${vz.y}px` } : {}),
             ...(board && cam ? { position: "absolute", left: lscreen.x, top: lscreen.y, overflow: "visible", zIndex: 1, transform: `rotate(${cam.rotation + boardRotation(rawProject, live)}deg)`, transformOrigin: "center", pointerEvents: ui.boardMode === "content" ? "auto" : "none" } : {}),
           }}
@@ -1667,21 +1737,21 @@ export function Viewer() {
             setUI({ wheel: null, ctx: { x: e.clientX, y: e.clientY, itemId: id } });
           }}
         >
-          {ts?.kind === "board" && <>
-            {boardSnapA && <img className="tsnap-underlay" src={boardSnapA} alt="" draggable={false}
-              style={{ width: project.width, height: project.height, opacity: 1 - ts.p, transform: `scale(${k})` }} />}
-            {boardSnapB && <img className="tsnap-underlay" src={boardSnapB} alt="" draggable={false}
-              style={{ width: project.width, height: project.height, opacity: ts.p, transform: `scale(${k})` }} />}
+          {boardTransitionReady && ts?.kind === "board" && <>
+            <img className="tsnap-underlay" src={boardBgA} alt="" draggable={false}
+              style={{ width: project.width * k, height: project.height * k, opacity: 1 - boardBackgroundBlend }} />
+            <img className="tsnap-underlay incoming" src={boardBgB} alt="" draggable={false}
+              style={{ width: project.width * k, height: project.height * k, opacity: boardBackgroundBlend }} />
           </>}
           <div
             className="world"
             style={{
-              width: project.width, height: project.height, background: project.background,
+              width: project.width, height: project.height, background: boardTransitionReady ? "transparent" : project.background,
               transform: `scale(${k})`, ["--k" as string]: k,
-              ...(tl ? { ...layerCss(liveIsA ? tl.a : tl.b, k), zIndex: 1 } : {}),
+              ...(tl ? { ...layerCss(liveIsA ? tl.a : tl.b, k), zIndex: boardTransitionReady ? (liveIsA ? 1 : 2) : 1 } : {}),
             }}
           >
-           <BackgroundLayer project={project} t={frameT} />
+           {!boardTransitionReady && <BackgroundLayer project={project} t={frameT} />}
            <div style={{ position: "absolute", inset: 0, transformStyle: "flat", transform: innerTransform, filter: [project.canvasFx?.some((f) => !f.off && f.amount > 0) ? "url(#fxi-canvas)" : "", looksTransform(project, frameT).filter ?? ""].join(" ").trim() || undefined, transition: orbit ? "transform .5s cubic-bezier(.2,.8,.2,1)" : undefined }}>
             {stackAtTime(project, frameT, items).map(({ it, alpha, ghost }) => {
               const tt = ui.trimPreview != null ? frameT : preview?.itemId === it.id ? preview.t : blobPreview?.itemId === it.id ? blobPreview.t : frameT;
@@ -1760,9 +1830,17 @@ export function Viewer() {
                 </svg>
               );
             })()}
-            <LookOverlays project={project} t={frameT} />
+            {!boardTransitionReady && <LookOverlays project={project} t={frameT} />}
            </div>
           </div>
+          {boardTransitionReady && ts?.kind === "board" && tl && <>
+            <img className="tsnap board-foreground" src={liveIsA ? boardFgB : boardFgA} alt="" draggable={false}
+              style={{ width: project.width, height: project.height, zIndex: liveIsA ? 2 : 1, ...layerCss(liveIsA ? tl.b : tl.a, k) }} />
+            <div className="board-transition-overlays" style={{ width: project.width, height: project.height, transform: `scale(${k})` }}>
+              <LookOverlays project={project} t={frameT} />
+            </div>
+          </>}
+          {hasActiveVideoLabEffect(rawProject, frameT) && <VideoLabCanvasPreview project={rawProject} t={frameT} />}
           {mbox && !selGroupTrack && (
             <div className="gbox multi" style={{ left: mbox.l, top: mbox.t, width: mbox.w, height: mbox.h }}
               onPointerDown={(e) => { if (e.button !== 0 || ctrlPick(e)) return; const first = project.items.find((i) => i.id === ui.multi[0]); if (first) { e.stopPropagation(); startMove(e, first); } }}
@@ -1798,7 +1876,7 @@ export function Viewer() {
               </div>
             );
           })()}
-          {tl && snapUrl && <img className="tsnap" src={snapUrl} alt="" draggable={false}
+          {tl && snapUrl && (!boardTransitionReady || ts?.kind !== "board") && <img className="tsnap" src={snapUrl} alt="" draggable={false}
             style={{ width: project.width, height: project.height, zIndex: liveIsA ? 2 : 0, ...layerCss(liveIsA ? tl.b : tl.a, k) }} />}
           <PathDrawLayer k={k} stage={stageRef} />
           <LineDrawLayer k={k} stage={stageRef} />

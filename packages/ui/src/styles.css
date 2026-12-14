@@ -91,6 +91,7 @@ button.chip:hover { color: var(--ink); }
 .stagewrap { flex: 1; min-height: 0; display: grid; place-items: center; background-color: var(--panel-2); background-image: radial-gradient(circle, color-mix(in srgb, var(--ink) 16%, transparent) 1px, transparent 1.4px); background-size: 20px 20px; position: relative; overflow: hidden; }
 .stage { position: relative; overflow: visible; } /* the canvas itself (.world) clips its items; paths and handles may reach past it */
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.lab-look-preview { position: absolute; inset: 0; z-index: 30; width: 100%; height: 100%; pointer-events: none; }
 .vbar { height: 34px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 6px; flex: none; }
 .vbar .ib { width: 26px; height: 26px; }
 
@@ -523,8 +524,6 @@ input[type="range"]:focus-visible::-webkit-slider-thumb, input[type="range"]:foc
 .paperpresets button span { display: -webkit-box; overflow: hidden; color: var(--ink-2); font-size: 8.5px; line-height: 1.1; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .paperpresets button:hover { background: var(--panel-2); }
 .paperpresets button.on { background: var(--panel-3); box-shadow: 0 0 0 1.5px var(--ink); }
-.lookhint { margin: -2px 0 7px; color: var(--ink-3); font: 10px/1.4 var(--sans); }
-.lookrecipes { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
 .canvas-dim { color: var(--ink-3) !important; opacity: .72; background: transparent !important; border-color: transparent !important; box-shadow: none !important; cursor: default; pointer-events: none; }
 .bgcolor { display: flex; align-items: center; gap: 4px; }
 .bgcolor .ib { width: 22px; height: 22px; }
@@ -1058,6 +1057,9 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 .bveil { position: absolute; inset: 0; z-index: 2; pointer-events: none; box-shadow: 0 0 0 200000px rgba(18,18,21,.6); outline: 1px solid rgba(255,255,255,.28); }
 .tsnap, .tsnap-underlay { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
 .tsnap-underlay { z-index: 0; }
+.tsnap-underlay.incoming { mix-blend-mode: plus-lighter; }
+.board-foreground { pointer-events: none; }
+.board-transition-overlays { position: absolute; z-index: 4; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
 
 /* transitions between canvases */
 .lrow.canvas .trspan { position: absolute; top: 5px; height: 30px; z-index: 2; pointer-events: none; border-radius: 3px; background: repeating-linear-gradient(135deg, rgba(185,166,255,.35) 0 4px, transparent 4px 8px); }
@@ -1261,12 +1263,15 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 .clip .wave path { stroke: #fff; stroke-width: 1.4px; fill: none; }
 .audio-section .combined-wave { position: absolute; inset: 2px 0; width: 100%; height: calc(100% - 4px); pointer-events: none; opacity: .72; }
 .audio-section .combined-wave path { stroke: var(--ink-2); stroke-width: 1px; fill: none; }
-.th.audio-section { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; background: var(--panel-2); color: var(--ink); font-weight: 600; cursor: pointer; }
-.th.audio-section .chev { display: grid; place-items: center; width: 16px; transition: transform .15s; transform: rotate(-90deg); }
-.th.audio-section .chev.open { transform: none; }
-.th.audio-section .chev svg { width: 12px; height: 12px; }
-.th.audio-section > svg { width: 14px; height: 14px; color: var(--ink-3); }
-.th.audio-section .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.th.audio-section, .th.camera-section { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; background: var(--panel-2); color: var(--ink); font-weight: 600; cursor: pointer; }
+.th.audio-section .chev, .th.camera-section .chev { display: grid; place-items: center; width: 16px; transition: transform .15s; transform: rotate(-90deg); }
+.th.audio-section .chev.open, .th.camera-section .chev.open { transform: none; }
+.th.audio-section .chev svg, .th.camera-section .chev svg { width: 12px; height: 12px; }
+.th.audio-section > svg, .th.camera-section > svg { width: 14px; height: 14px; color: var(--ink-3); }
+.th.audio-section .nm, .th.camera-section .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lrow.camera-section { position: relative; }
+.clip.camera-summary { --flat: color-mix(in srgb, var(--c) 62%, var(--panel-3)); }
+.mo[data-theme="light"] .clip.camera-summary { --flat: color-mix(in srgb, var(--c) 58%, #9a9893); }
 
 .pin { width: 100%; min-width: 0; height: 26px; border: 0; outline: none; border-radius: 3px; padding: 0 6px; background: var(--panel-2); color: var(--ink); font: 500 11px var(--mono); }
 

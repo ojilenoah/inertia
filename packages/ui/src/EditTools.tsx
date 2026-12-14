@@ -9,6 +9,7 @@ import { pickImageFile } from "./persist";
 import { Icon } from "./Icon";
 import { scrub as scrubNum } from "./scrub";
 import { maskFollowers } from "./extras";
+import { VIDEO_LAB_EFFECTS } from "./videoEffectsLab";
 
 /* ============================================================================
  * The gimbal: right-click anything. The inner ring picks a kind of edit; the
@@ -186,7 +187,11 @@ function groupSegs(g: Track): Seg[] {
 
 function sceneSegs(project: Project): Seg[] {
   const { edit } = st();
-  const icons: Record<SceneEffectKind, string> = { grain: "sparkle", paper: "image", vhs: "grid", vignette: "ellipse", lensBlur: "drop", camcorder: "image", glitch: "scissors", film: "frame", chroma: "sparkle" };
+  const icons: Record<SceneEffectKind, string> = {
+    grain: "sparkle", paper: "image", vhs: "grid", vignette: "ellipse", lensBlur: "drop", camcorder: "image", glitch: "scissors", film: "frame", chroma: "sparkle",
+    bodycam: "image", tiltShift: "drop", anamorphicFlares: "sparkle", crtTv: "grid", screenTexture: "grid", digitalArtifacts: "scissors",
+    frameEcho: "frame", halftone: "grid", super8: "frame", risograph: "image", rainOnLens: "drop",
+  };
   const segs: Seg[] = (Object.keys(SCENE_EFFECTS) as SceneEffectKind[]).map((k) => {
     const f = project.effects.find((e) => e.kind === k);
     return {
@@ -195,7 +200,7 @@ function sceneSegs(project: Project): Seg[] {
         { kind: "toggle", id: k + "on", label: f ? "On" : "Off", on: !!f, run: () => edit((d) => {
           const cur = d.effects.find((e) => e.kind === k);
           if (cur) d.effects = d.effects.filter((e) => e !== cur);
-          else d.effects.push({ id: uid("fx"), kind: k, start: 0, end: d.duration, amount: k === "grain" ? 0.22 : 0.6 });
+          else d.effects.push({ id: uid("fx"), kind: k, start: 0, end: d.duration, amount: k === "grain" ? 0.22 : VIDEO_LAB_EFFECTS.includes(k) ? 1 : 0.6 });
         }) },
         ...(f ? [scrub(k + "amt", "Amt", 0.004, {
           get: () => st().project.effects.find((e) => e.kind === k)?.amount ?? 0,

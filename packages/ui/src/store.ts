@@ -19,6 +19,8 @@ export const pickedOn = (ks: KeyPick | null | undefined, id: string) => ks?.find
 /** How many keyframes are picked in all. */
 export const pickedCount = (ks: KeyPick | null | undefined) => (ks ?? []).reduce((n, q) => n + q.times.length, 0);
 
+const canvasEnd = (project: Project) => project.backgrounds?.length ? Math.max(...project.backgrounds.map((bg) => bg.end)) : project.duration;
+
 export interface UIState {
   view: View;
   /** Board view interaction mode. */
@@ -52,6 +54,8 @@ export interface UIState {
   trackSort: TrackSort;
   /** Audio tracks are grouped above the background row; collapsed shows their combined waveform. */
   audioCollapsed?: boolean;
+  /** Camera items are grouped into a dedicated section in the timeline. */
+  cameraCollapsed?: boolean;
   /** Media panel open. */
   assets: boolean;
   /** Selected track headers (for grouping). */
@@ -174,7 +178,7 @@ function makeStore() {
     ui: {
       view: inProjectAtLoad() ? "edit" : "home", side: "left", theme: prefersDark ? "dark" : "light",
       pps: 100, viewStart: 0, snap: true, grid: false, gridOpts: { style: "dots", size: 90, color: "blue", opacity: 0.45, snap: true, thirds: false }, tool: "select",
-      graph: true, graphProp: "pos", graphMode: "value", hdrW: 64, uiScale: 1, phoneVid: null, orbit: false, viewK: 1, trackSort: "layer", audioCollapsed: false, assets: false, selTracks: [], mode3d: false, bentoRegion: null, multi: [], selGroup: null, inGroup: null, cropping: null, panel: null, ctx: null, editingText: null, wheel: null, modal: null, animPreview: null, trimPreview: null, exporting: false, onion: false, loop: null, leaveAsk: false, pathDraw: null, lineTool: null, toast: null, canvasResizeLocked: false,
+      graph: true, graphProp: "pos", graphMode: "value", hdrW: 64, uiScale: 1, phoneVid: null, orbit: false, viewK: 1, trackSort: "layer", audioCollapsed: false, cameraCollapsed: false, assets: false, selTracks: [], mode3d: false, bentoRegion: null, multi: [], selGroup: null, inGroup: null, cropping: null, panel: null, ctx: null, editingText: null, wheel: null, modal: null, animPreview: null, trimPreview: null, exporting: false, onion: false, loop: null, leaveAsk: false, pathDraw: null, lineTool: null, toast: null, canvasResizeLocked: false,
     },
     setT: (t) => set((s) => { s.t = Math.max(0, Math.min(s.project.duration, t)); }),
     togglePlay: () => set((s) => { s.playing = !s.playing; if (s.playing && s.t >= s.project.duration - 1e-3) s.t = 0; }),
@@ -190,10 +194,19 @@ function makeStore() {
     edit: (fn, commit = true) => {
       if (commit) get().checkpoint();
       set((s) => {
+        const previousCanvasEnd = canvasEnd(s.project);
+        const fullLengthCameras = new Set(s.project.items.filter((i) => i.kind === "camera" && i.start <= 1e-4 && Math.abs(i.end - previousCanvasEnd) <= 1e-4).map((i) => i.id));
         fn(s.project);
         if (hasLanes(s.project)) flattenLanes(s.project);
         if (s.project.tracks.some((t) => t.kind === "audio")) unifyTracks(s.project);
         fitLength(s.project); if (s.t > s.project.duration) s.t = s.project.duration;
+        const currentCanvasEnd = canvasEnd(s.project);
+        if (currentCanvasEnd > previousCanvasEnd) {
+          for (const id of fullLengthCameras) {
+            const camera = s.project.items.find((i) => i.id === id);
+            if (camera && Math.abs(camera.end - previousCanvasEnd) <= 1e-4) camera.end = currentCanvasEnd;
+          }
+        }
         dropMaskParents(s.project); // masks aren't parents (that was tried and taken back): clear any links it made
         if (s.project.items.some((i) => i.kind === "motion" && !i.pathV2)) upgradePaths(s.project);
         fixPathPivots(s.project); // a turned / tilted / sized path keeps its turning point while its nodes are edited
@@ -268,7 +281,7 @@ export function openPanelAt(e: { clientX: number; clientY: number }, target: { s
 /* remember interface choices; the desktop app starts in 2D */
 const UI_KEY = "moshion.ui.v1";
 const desktopApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-type Prefs = Pick<UIState, "mode3d" | "side" | "theme" | "hdrW" | "uiScale" | "phoneVid" | "viewK" | "canvasResizeLocked" | "trackSort" | "audioCollapsed" | "graph" | "graphMode" | "snap" | "grid" | "assets" | "gridOpts">;
+type Prefs = Pick<UIState, "mode3d" | "side" | "theme" | "hdrW" | "uiScale" | "phoneVid" | "viewK" | "canvasResizeLocked" | "trackSort" | "audioCollapsed" | "cameraCollapsed" | "graph" | "graphMode" | "snap" | "grid" | "assets" | "gridOpts">;
 if (firstLoad) try {
   const saved = JSON.parse(localStorage.getItem(UI_KEY) ?? "null") as Partial<Prefs> | null;
   if (saved && desktopApp) delete saved.mode3d;
@@ -281,8 +294,8 @@ if (firstLoad) useStore.subscribe((s) => {
 });
 let lastPrefs = "";
 if (firstLoad) useStore.subscribe((s) => {
-  const { mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, canvasResizeLocked, trackSort, audioCollapsed, graph, graphMode, snap, grid, assets, gridOpts } = s.ui;
-  const next = JSON.stringify({ mode3d: desktopApp ? false : mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, canvasResizeLocked, trackSort, audioCollapsed, graph, graphMode, snap, grid, assets, gridOpts } satisfies Prefs);
+  const { mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, canvasResizeLocked, trackSort, audioCollapsed, cameraCollapsed, graph, graphMode, snap, grid, assets, gridOpts } = s.ui;
+  const next = JSON.stringify({ mode3d: desktopApp ? false : mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, canvasResizeLocked, trackSort, audioCollapsed, cameraCollapsed, graph, graphMode, snap, grid, assets, gridOpts } satisfies Prefs);
   if (next !== lastPrefs) { lastPrefs = next; try { localStorage.setItem(UI_KEY, next); } catch { /* ignore */ } }
 });
 
