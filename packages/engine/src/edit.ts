@@ -4,6 +4,8 @@ import { bentoAt } from "./bento";
 // Pure-ish edit helpers. They mutate the draft they are given (use with immer).
 import { itemsInGroup, ownValue, parentState } from "./evaluate";
 import { splitMotionAt } from "./motion";
+import { canvases } from "./board";
+import { splitEaseForInsertedKey } from "./easing";
 import type { ItemKind, Ease, Item, Keyframe, Project, Prop, Seconds, Track } from "./types";
 
 export const uid = (p = "id") => `${p}_${Math.random().toString(36).slice(2, 9)}`;
@@ -52,7 +54,7 @@ export function setValue(item: Item, prop: Prop, t: Seconds, v: number) {
   addKey(item, prop, local, v);
 }
 
-export function addKey(item: Item, prop: Prop, local: Seconds, v?: number, ease: Ease = "ease") {
+export function addKey(item: Item, prop: Prop, local: Seconds, v?: number, ease?: Ease) {
   // a path: a new node goes where the motion already is (and cuts its line there), so nothing moves
   if (item.kind === "motion" && (prop === "x" || prop === "y") && !item.keys[prop]?.some((k) => Math.abs(k.t - local) < EPS)) {
     splitMotionAt(item, local);
@@ -63,8 +65,37 @@ export function addKey(item: Item, prop: Prop, local: Seconds, v?: number, ease:
   const value = v ?? ownValue(item, prop, item.start + local);
   const hit = keys.find((k) => Math.abs(k.t - local) < EPS);
   if (hit) { hit.v = value; return; }
-  keys.push({ t: local, v: value, ease });
+  const insertedEase = ease ?? splitEaseForInsertedKey(keys, local);
+  keys.push({ t: local, v: value, ease: insertedEase });
   keys.sort((a, b) => a.t - b.t);
+}
+
+/** Seed camera transform keys at the boundaries of each canvas transition so its speed graph is editable. */
+export function ensureCameraTransitionKeys(project: Project): boolean {
+  const transitions = canvases(project).slice(1).flatMap((canvas) => {
+    const duration = canvas.trans?.dur ?? 0;
+    return duration > 0 ? [{ start: canvas.start - duration / 2, end: canvas.start + duration / 2 }] : [];
+  });
+  if (!transitions.length) return false;
+  const props: Prop[] = ["x", "y", "rz", "scale"];
+  let changed = false;
+  for (const camera of project.items) {
+    if (camera.kind !== "camera") continue;
+    for (const transition of transitions) {
+      const start = Math.max(camera.start, transition.start);
+      const end = Math.min(camera.end, transition.end);
+      if (end - start < EPS) continue;
+      for (const time of [start, end]) {
+        const local = time - camera.start;
+        for (const prop of props) {
+          if (camera.keys[prop]?.some((key) => Math.abs(key.t - local) < EPS)) continue;
+          addKey(camera, prop, local);
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
 }
 
 export function removeKey(item: Item, prop: Prop, local: Seconds) {
@@ -400,6 +431,7 @@ export function normalizeProject(project: Project) {
   if (hasLanes(project)) flattenLanes(project);
   fitLength(project);
   repairCanvas(project);
+  ensureCameraTransitionKeys(project);
   upgradePaths(project);
   dropMaskParents(project);
 }

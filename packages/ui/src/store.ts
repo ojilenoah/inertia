@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import type { Project, Prop } from "@moshion/engine";
-import { dropEmptyTracks, dropMaskParents, fitLength, fixPathPivots, upgradePaths, flattenLanes, hasLanes, normalizeProject, sampleProject, unifyTracks } from "@moshion/engine";
+import { dropEmptyTracks, dropMaskParents, ensureCameraTransitionKeys, fitLength, fixPathPivots, upgradePaths, flattenLanes, hasLanes, normalizeProject, sampleProject, unifyTracks } from "@moshion/engine";
 import type { TrackSort } from "@moshion/engine";
 import { loadAutosave } from "./persist";
 
@@ -207,6 +207,7 @@ function makeStore() {
             if (camera && Math.abs(camera.end - previousCanvasEnd) <= 1e-4) camera.end = currentCanvasEnd;
           }
         }
+        ensureCameraTransitionKeys(s.project);
         dropMaskParents(s.project); // masks aren't parents (that was tried and taken back): clear any links it made
         if (s.project.items.some((i) => i.kind === "motion" && !i.pathV2)) upgradePaths(s.project);
         fixPathPivots(s.project); // a turned / tilted / sized path keeps its turning point while its nodes are edited
@@ -220,11 +221,11 @@ function makeStore() {
     }),
     undo: () => set((s) => {
       const prev = s.past.pop(); s.pastTimes.pop();
-      if (prev) { s.future.push(get().project); s.project = prev; }
+      if (prev) { s.future.push(get().project); s.project = prev; ensureCameraTransitionKeys(s.project); }
     }),
     redo: () => set((s) => {
       const next = s.future.pop();
-      if (next) { s.past.push(get().project); s.pastTimes.push(Date.now()); s.project = next; }
+      if (next) { s.past.push(get().project); s.pastTimes.push(Date.now()); s.project = next; ensureCameraTransitionKeys(s.project); }
     }),
     setUI: (patch) => set((s) => {
       if (typeof patch === "function") patch(s.ui); else Object.assign(s.ui, patch);

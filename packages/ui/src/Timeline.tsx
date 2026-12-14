@@ -5,7 +5,7 @@ const topLayer = () => (document.querySelector(".mo") as HTMLElement | null) ?? 
 import type { Bezier, Item, Keyframe, Project, Prop, Track, TrackSort } from "@moshion/engine";
 import {
   EASE_PRESETS, sampleKeys, remapKeyTimes, smoothValue, backgroundCSS, TRACK_SORTS, sortTracks, deleteTrack, insertRow, insertTrackAfter, rowFree, TRANSITIONS, addCanvasKey, splitBackground, moveCanvasKey, removeCanvasKey, contentEnd, itemHidden, itemLocked, keyAt, keySnap, loopLabel, stepLabel, uid, NICE_STEPS, PROP_LABEL, PROPS, SCENE_EFFECTS, addKey, fmtClock, fmtStep, fmtTick, groupTracks, keyTimes,
-  ownValue, removeKey, removeLookAndTextKeys, ripple, shiftLookAndTextKeys, snap, snapTargets, splitItem, toBezier, ungroupTrack,
+  ownValue, removeKey, removeLookAndTextKeys, ripple, shiftLookAndTextKeys, sliceEaseAt, snap, snapTargets, splitEaseForInsertedKey, splitItem, toBezier, ungroupTrack,
 } from "@moshion/engine";
 import type { NumKey } from "@moshion/engine";
 import { itemsInGroup, orderTracks, addCanvas, canvases, insertCanvasAfter } from "@moshion/engine";
@@ -1643,7 +1643,7 @@ export function addChannelKey(it: Item, c: Channel, local: number): boolean {
   const nk = NUMCH[c];
   if (!nk) return false;
   const ks = ((it.numKeys ??= {})[nk] ??= []);
-  if (!ks.some((k) => near(k.t, local))) { ks.push({ t: local, v: numAtE(it, nk, local), ease: ks[0]?.ease ?? "ease" }); ks.sort((a, b) => a.t - b.t); }
+  if (!ks.some((k) => near(k.t, local))) { const ease = splitEaseForInsertedKey(ks, local, ks[0]?.ease ?? "ease"); ks.push({ t: local, v: numAtE(it, nk, local), ease }); ks.sort((a, b) => a.t - b.t); }
   return true;
 }
 function channels(item: Item): Channel[] {
@@ -1686,7 +1686,7 @@ function GraphHead({ item }: { item: Item }) {
   const focus = chs.includes(graphProp) ? graphProp : chs[0];
   const [channelMenu, setChannelMenu] = useState<{ left: number; top: number } | null>(null);
   const channelMenuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => setChannelMenu(null), [item.id, focus, narrow]);
+  useEffect(() => setChannelMenu(null), [item.id, focus, narrow, graphMode]);
   useEffect(() => {
     if (!channelMenu) return;
     const off = (e: PointerEvent) => {
@@ -1711,13 +1711,13 @@ function GraphHead({ item }: { item: Item }) {
           <span className="gmode-short">{graphMode === "value" ? "V" : "T"}</span>
         </button>
         {narrow && chs.length ? (
-          <button className="gchannel-trigger" aria-haspopup="menu" aria-expanded={!!channelMenu}
+          <button className="gchannel-trigger" aria-haspopup="menu" aria-expanded={!!channelMenu} disabled={graphMode === "timing"}
             title={`Graph channel: ${chLabel(focus)}`}
             onClick={openChannelMenu}>
             <b className="gchannel-current" style={{ color: PCOL[focus] }}>{CH_ABBR[focus]}</b>
           </button>
         ) : chs.length ? chs.map((c) => (
-          <button key={c} className={focus === c ? "on" : ""} onClick={() => setUI({ graphProp: c })} title={c === "pos" ? "Position as a whole: the curve shows how far it has travelled" : c === "along" ? "Where the text is round the path (%): shape this curve to make it speed up, slow down or glide" : `Edit the ${chLabel(c)} curve`}>
+          <button key={c} className={focus === c ? "on" : ""} disabled={graphMode === "timing"} onClick={() => setUI({ graphProp: c })} title={c === "pos" ? "Position as a whole: the curve shows how far it has travelled" : c === "along" ? "Where the text is round the path (%): shape this curve to make it speed up, slow down or glide" : `Edit the ${chLabel(c)} curve`}>
             <i style={{ background: PCOL[c] }} />{CH_SHORT[c] ?? chLabel(c)}<span className="sp" /><span className="mono" style={{ fontSize: 10, color: "var(--ink-3)" }}>{chKeys(item, c).length}</span>
           </button>
         )) : <span className="hint">No keyframes yet</span>}
@@ -1736,8 +1736,7 @@ function GraphHead({ item }: { item: Item }) {
 
 /**
  * The selected item's keyframes, on the same time axis as the tracks.
- * Position is one curve (distance travelled); other properties each get their own.
- * The focused curve gets bezier handles. Click any curve or diamond to focus it.
+ * Value mode shows property curves; timing mode shows one normalized curve per keyframe interval.
  */
 function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: number; x: (t: number) => number; tOf: (px: number) => number }) {
   const graphProp = useStore((s) => s.ui.graphProp);
@@ -1771,6 +1770,20 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
     const first = real[0].t, last = real[real.length - 1].t, span = last - first;
     keysOf[c] = real.map((k) => ({ ...k, v: span > 0 ? (k.t - first) / span : 0 }));
   }
+  const timingTimes = [...new Set(chs.flatMap((c) => (realKeysOf[c] ?? []).map((k) => Math.round(k.t * 1e4) / 1e4)))].sort((a, b) => a - b);
+  const timingKeys = timingTimes.map((t, i) => {
+    const end = timingTimes[i + 1];
+    if (end == null) return { t, v: 0, ease: "ease" as const };
+    const segments = chs.flatMap((c) => {
+      const ks = realKeysOf[c] ?? [];
+      return ks.slice(0, -1).flatMap((a, j) => {
+        const b = ks[j + 1];
+        if (a.t > t || b.t < end || b.t <= a.t) return [];
+        return [{ span: b.t - a.t, ease: sliceEaseAt(a.ease, (t - a.t) / (b.t - a.t), (end - a.t) / (b.t - a.t)) }];
+      });
+    }).sort((a, b) => a.span - b.span);
+    return { t, v: 0, ease: segments[0]?.ease ?? "ease" };
+  });
   const range = (c: Channel): [number, number] => {
     if (graphMode === "timing") return [-0.15, 1.15];
     const vs = keysOf[c]!.map((k) => k.v);
@@ -1796,19 +1809,20 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
     return dd;
   }
 
-  const fk = keysOf[focus]!;
+  const fk = graphMode === "timing" ? timingKeys : keysOf[focus]!;
   const handles: { seg: number; end: 1 | 2; hx: number; hy: number; kx: number; ky: number }[] = [];
   for (let i = 0; i < fk.length - 1; i++) {
     const a = fk[i], b = fk[i + 1], bz = toBezier(a.ease);
-    if (!bz || a.v === b.v || !segSel.includes(i)) continue;
-    const dt = b.t - a.t, dv = dvOf(focus, a, b);
-    handles.push({ seg: i, end: 1, hx: ax(a.t + bz[0] * dt), hy: yv(focus, a.v + bz[1] * dv), kx: ax(a.t), ky: yv(focus, a.v) });
-    handles.push({ seg: i, end: 2, hx: ax(a.t + bz[2] * dt), hy: yv(focus, a.v + bz[3] * dv), kx: ax(b.t), ky: yv(focus, b.v) });
+    if (!bz || (graphMode !== "timing" && a.v === b.v) || !segSel.includes(i)) continue;
+    const dt = b.t - a.t, dv = graphMode === "timing" ? 1 : dvOf(focus, a, b);
+    const startV = graphMode === "timing" ? 0 : a.v, endV = graphMode === "timing" ? 1 : b.v;
+    handles.push({ seg: i, end: 1, hx: ax(a.t + bz[0] * dt), hy: yv(focus, startV + bz[1] * dv), kx: ax(a.t), ky: yv(focus, startV) });
+    handles.push({ seg: i, end: 2, hx: ax(a.t + bz[2] * dt), hy: yv(focus, startV + bz[3] * dv), kx: ax(b.t), ky: yv(focus, endV) });
   }
 
   function drag(e: React.PointerEvent, c: Channel, onMove: (local: number, v: number) => void, onTap?: () => void) {
     e.stopPropagation(); e.preventDefault();
-    if (c !== graphProp) setUI({ graphProp: c });
+    if (graphMode !== "timing" && c !== graphProp) setUI({ graphProp: c });
     const r = ref.current!.getBoundingClientRect();
     const [lo0, hi0] = range(c); // freeze the scale while dragging
     let started = false;
@@ -1829,6 +1843,22 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
       if (!keys) return;
       for (const p of c === "pos" ? POS : [c as Prop]) { const ks = keys[p]; const k = ks?.find((kk) => near(kk.t, at)); if (ks && k) fn(k, ks); }
     }, false);
+  /** Apply shared timing edits to every property key at the same local time. */
+  const onAllRealKeys = (at: number, fn: (k: Keyframe, ks: Keyframe[]) => void) =>
+    edit((dd) => {
+      const keys = group ? dd.tracks.find((q) => q.id === group)?.keys : dd.items.find((q) => q.id === item.id)?.keys;
+      if (keys) for (const p of PROPS) {
+        const ks = keys[p], k = ks?.find((kk) => near(kk.t, group ? item.start + at : at));
+        if (ks && k) fn(k, ks);
+      }
+      if (!group) {
+        const it = dd.items.find((q) => q.id === item.id);
+        for (const ks of Object.values(it?.numKeys ?? {})) {
+          const k = ks?.find((kk) => near(kk.t, at));
+          if (ks && k) fn(k, ks);
+        }
+      }
+    }, false);
   /** Delete a keyframe from one curve (the last one of a path number leaves its value as it was). */
   const deleteChannelKey = (c: Channel, at: number) => {
     const nk = NUMCH[c];
@@ -1843,16 +1873,17 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
   };
 
   function segPath(a: Keyframe, b: Keyframe) {
-    const dt = b.t - a.t, dv = dvOf(focus, a, b), bz = toBezier(a.ease);
-    const start = `M ${ax(a.t)} ${yv(focus, a.v)}`;
-    if (a.ease === "smooth") {
+    const dt = b.t - a.t, dv = graphMode === "timing" ? 1 : dvOf(focus, a, b), bz = toBezier(a.ease);
+    const startV = graphMode === "timing" ? 0 : a.v, endV = graphMode === "timing" ? 1 : b.v;
+    const start = `M ${ax(a.t)} ${yv(focus, startV)}`;
+    if (graphMode !== "timing" && a.ease === "smooth") {
       // drawn from the real curve through the neighbouring keyframes
       const i = fk.indexOf(a);
       return start + Array.from({ length: 24 }, (_, j) => { const tt = a.t + (dt * (j + 1)) / 24; return ` L ${ax(tt)} ${yv(focus, smoothValue(fk, i, tt))}`; }).join("");
     }
-    if (!bz) return `${start} L ${ax(b.t)} ${yv(focus, a.v)} L ${ax(b.t)} ${yv(focus, b.v)}`;
-    if (a.v === b.v) return `${start} L ${ax(b.t)} ${yv(focus, b.v)}`;
-    return `${start} C ${ax(a.t + bz[0] * dt)} ${yv(focus, a.v + bz[1] * dv)}, ${ax(a.t + bz[2] * dt)} ${yv(focus, a.v + bz[3] * dv)}, ${ax(b.t)} ${yv(focus, b.v)}`;
+    if (!bz) return `${start} L ${ax(b.t)} ${yv(focus, startV)} L ${ax(b.t)} ${yv(focus, endV)}`;
+    if (graphMode !== "timing" && a.v === b.v) return `${start} L ${ax(b.t)} ${yv(focus, endV)}`;
+    return `${start} C ${ax(a.t + bz[0] * dt)} ${yv(focus, startV + bz[1] * dv)}, ${ax(a.t + bz[2] * dt)} ${yv(focus, startV + bz[3] * dv)}, ${ax(b.t)} ${yv(focus, endV)}`;
   }
   /** A new keyframe on the focused curve at `local`, holding the value the curve already has there. */
   const addNodeAt = (local: number) => {
@@ -1861,20 +1892,73 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
         const g = p.tracks.find((q) => q.id === group);
         if (!g) return;
         const keys = (g.keys ??= {});
+        if (graphMode === "timing") {
+          const at = item.start + local;
+          for (const pp of PROPS) {
+            const ks = keys[pp];
+            if (!ks?.length || ks.some((k) => near(k.t, at))) continue;
+            const def = g.base?.[pp] ?? (pp === "scale" || pp === "opacity" ? 1 : 0);
+            const v = sampleKeys(ks, at, def);
+            const ease = splitEaseForInsertedKey(ks, at, ks[0]?.ease ?? "ease");
+            ks.push({ t: at, v, ease });
+            ks.sort((a, b) => a.t - b.t);
+          }
+          return;
+        }
         for (const pp of channelProps(item, focus)) {
           const ks = (keys[pp] ??= []), def = g.base?.[pp] ?? (pp === "scale" || pp === "opacity" ? 1 : 0);
           if (ks.some((k) => Math.abs(k.t - (item.start + local)) < 1e-3)) continue;
-          ks.push({ t: item.start + local, v: sampleKeys(ks, item.start + local, def), ease: ks[0]?.ease ?? "ease" }); ks.sort((q1, q2) => q1.t - q2.t);
+          const at = item.start + local, v = sampleKeys(ks, at, def);
+          const ease = splitEaseForInsertedKey(ks, at, ks[0]?.ease ?? "ease");
+          ks.push({ t: at, v, ease }); ks.sort((q1, q2) => q1.t - q2.t);
         }
         return;
       }
       const it = p.items.find((q) => q.id === item.id);
+      if (it && graphMode === "timing") {
+        for (const pp of PROPS) if (it.keys[pp]?.length) addKey(it, pp, local);
+        for (const [nk, ks] of Object.entries(it.numKeys ?? {}) as [NumKey, Keyframe[]][]) {
+          if (!ks.length || ks.some((k) => near(k.t, local))) continue;
+          const v = numAtE(it, nk, local);
+          const ease = splitEaseForInsertedKey(ks, local, ks[0]?.ease ?? "ease");
+          ks.push({ t: local, v, ease });
+          ks.sort((a, b) => a.t - b.t);
+        }
+        return;
+      }
       if (it && !addChannelKey(it, focus, local)) for (const pp of channelProps(it, focus)) addKey(it, pp, local);
     });
     useStore.getState().setT(item.start + local);
   };
+  const deleteTimeKey = (local: number) => {
+    edit((p) => {
+      if (group) {
+        const g = p.tracks.find((q) => q.id === group);
+        if (!g?.keys) return;
+        const at = item.start + local;
+        for (const pp of PROPS) {
+          const ks = g.keys[pp], i = ks?.findIndex((k) => near(k.t, at)) ?? -1;
+          if (!ks || i < 0) continue;
+          const [k] = ks.splice(i, 1);
+          if (!ks.length) { (g.base ??= {})[pp] = k.v; delete g.keys[pp]; }
+        }
+        return;
+      }
+      const it = p.items.find((q) => q.id === item.id);
+      if (!it) return;
+      for (const pp of PROPS) removeKey(it, pp, local);
+      for (const [nk, ks] of Object.entries(it.numKeys ?? {}) as [NumKey, Keyframe[]][]) {
+        const i = ks.findIndex((k) => near(k.t, local));
+        if (i < 0) continue;
+        const [k] = ks.splice(i, 1);
+        if (!ks.length) { (it as unknown as Record<string, number>)[nk] = k.v; delete it.numKeys![nk]; }
+      }
+    });
+    useStore.getState().toast("Keyframe deleted · Ctrl+Z brings it back");
+  };
   const [flo, fhi] = range(focus);
   const fmtC = (c: Channel, v: number) => graphMode === "timing" ? `${Math.round(v * 100)}%` : fmtCh(c, v);
+  const graphStroke = graphMode === "timing" ? "var(--ink)" : PCOL[focus];
 
   return (
     <div ref={ref} className="lrow" style={{ height: H, minHeight: H, maxHeight: H, flex: "0 0 auto", background: "var(--panel)" }}>
@@ -1887,7 +1971,7 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
             <text x={6} y={yv(focus, v) - 4} fontFamily="Geist Mono" fontSize={9.5} fill={PCOL[focus]}>{fmtC(focus, v)}</text>
           </g>
         ))}
-        {chs.filter((c) => c !== focus).map((c) => (
+        {graphMode !== "timing" && chs.filter((c) => c !== focus).map((c) => (
           <path key={c} d={pathOf(c)} fill="none" stroke={PCOL[c]} strokeWidth={1.5} opacity={0.45} style={{ cursor: "pointer" }} onPointerDown={(e) => { e.stopPropagation(); setUI({ graphProp: c }); }} />
         ))}
         {fk.slice(0, -1).map((a, i) => {
@@ -1905,7 +1989,7 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
             }}>
               <title>{`Section ${i + 1}: ${fmtClock(item.start + a.t)} → ${fmtClock(item.start + b.t)}`}</title>
               <path d={segD} fill="none" stroke="transparent" strokeWidth={16} />
-              <path className={on ? "segon" : "segoff"} d={segD} fill="none" stroke={on ? "var(--accent)" : PCOL[focus]} strokeWidth={on ? 3 : 1.6} opacity={on ? 1 : 0.4} />
+              <path className={on ? "segon" : "segoff"} d={segD} fill="none" stroke={on ? "var(--accent)" : graphStroke} strokeWidth={on ? 3 : 1.6} opacity={on ? 1 : 0.7} />
             </g>
           );
         })}
@@ -1914,15 +1998,36 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
             <line x1={h.kx} y1={h.ky} x2={h.hx} y2={h.hy} stroke="var(--ink-3)" />
             <circle className="hdl" cx={h.hx} cy={h.hy} r={4.5} fill="var(--panel)" stroke={PCOL[focus]} strokeWidth={1.5}
               onPointerDown={(e) => drag(e, focus, (local, v) => {
-                const a = fk[h.seg], b = fk[h.seg + 1], dt = b.t - a.t, dv = dvOf(focus, a, b);
+                const a = fk[h.seg], b = fk[h.seg + 1], dt = b.t - a.t, dv = graphMode === "timing" ? 1 : dvOf(focus, a, b);
                 const bz = [...(toBezier(a.ease) ?? EASE_PRESETS.ease)] as Bezier;
                 const fx = Math.min(Math.max((local - a.t) / dt, 0), 1), fy = (v - a.v) / dv;
                 if (h.end === 1) { bz[0] = fx; bz[1] = fy; } else { bz[2] = fx; bz[3] = fy; }
-                onRealKeys(focus, a.t, (k) => { k.ease = [...bz] as Bezier; });
+                if (graphMode === "timing") onAllRealKeys(a.t, (k) => { k.ease = [...bz] as Bezier; });
+                else onRealKeys(focus, a.t, (k) => { k.ease = [...bz] as Bezier; });
               })} />
           </g>
         ))}
-        {chs.flatMap((c) => keysOf[c]!.map((k, i) => {
+        {graphMode === "timing" ? timingKeys.map((k, i) => {
+          const cy = yv(focus, 0.5), sz = keyAt(timingKeys.map((q) => q.t), now - item.start) === k.t ? 12 : 10;
+          let at = k.t;
+          return (
+            <rect key={`time${i}`} className="hdl" x={ax(k.t) - sz / 2} y={cy - sz / 2} width={sz} height={sz} rx={1.5}
+              onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); askConfirm(e, "Delete this keyframe across all animated properties?", () => deleteTimeKey(k.t)); }}
+              transform={`translate(${ax(k.t)} ${cy}) scale(.74 1) rotate(45) translate(${-ax(k.t)} ${-cy})`}
+              fill={sz === 12 ? "var(--accent)" : "var(--panel)"} stroke={sz === 12 ? "#A07B00" : "var(--ink)"} strokeWidth={1.5}
+              onPointerDown={(e) => drag(e, focus, (local) => {
+                const prev = timingKeys[i - 1], next = timingKeys[i + 1];
+                const nt = Math.min(Math.max(local, prev ? prev.t + 0.01 : 0), next ? next.t - 0.01 : item.end - item.start);
+                onAllRealKeys(at, (rk, rks) => {
+                  rk.t = group ? item.start + nt : nt;
+                  rks.sort((a2, b2) => a2.t - b2.t);
+                });
+                at = nt;
+              }, () => useStore.getState().setT(item.start + k.t))}>
+              <title>{`Keyframe at ${fmtClock(item.start + k.t)} · drag sideways to retime all animated properties`}</title>
+            </rect>
+          );
+        }) : chs.flatMap((c) => keysOf[c]!.map((k, i) => {
           const on = c === focus, hot = keyAt(keysOf[c]!.map((q) => q.t), now - item.start) === k.t, sz = hot ? 12 : on ? 10 : 7, cx = ax(k.t), cy = yv(c, k.v);
           const ks = keysOf[c]!;
           return (
@@ -1936,16 +2041,14 @@ function GraphRow({ item, group, W, x, tOf }: { item: Item; group?: string; W: n
                   const nt = Math.min(Math.max(local, prev ? prev.t + 0.01 : 0), next ? next.t - 0.01 : item.end - item.start);
                   onRealKeys(c, at, (rk, rks) => {
                     rk.t = nt;
-                    if (graphMode !== "timing" && c !== "pos") rk.v = c === "opacity" ? Math.min(Math.max(v, 0), 1) : NUMCH[c] ? Math.round(v * 10) / 10 : v;
+                    if (c !== "pos") rk.v = c === "opacity" ? Math.min(Math.max(v, 0), 1) : NUMCH[c] ? Math.round(v * 10) / 10 : v;
                     rks.sort((a2, b2) => a2.t - b2.t);
                   });
                   at = nt;
                 }, () => useStore.getState().setT(item.start + k.t)); // a click jumps the playhead to the keyframe
               }}>
-              <title>{graphMode === "timing"
-                ? `Timing progress ${Math.round(k.v * 100)}% at ${fmtClock(item.start + k.t)} · sideways to retime`
-                : c === "pos" ? `Position key at ${fmtClock(item.start + k.t)} `
-                  : `${chLabel(c)} ${fmtCh(c, realKeysOf[c]![i].v)} at ${fmtClock(item.start + k.t)} · drag up/down to change it, sideways to retime`}</title>
+              <title>{c === "pos" ? `Position key at ${fmtClock(item.start + k.t)} `
+                : `${chLabel(c)} ${fmtCh(c, realKeysOf[c]![i].v)} at ${fmtClock(item.start + k.t)} · drag up/down to change it, sideways to retime`}</title>
             </rect>
           );
         }))}

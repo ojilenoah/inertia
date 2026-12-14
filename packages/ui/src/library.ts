@@ -1,5 +1,5 @@
 import type { Project } from "@moshion/engine";
-import { normalizeProject, sampleProject } from "@moshion/engine";
+import { ensureCameraTransitionKeys, normalizeProject, sampleProject } from "@moshion/engine";
 import { useStore } from "./store";
 import { deleteProjectFile, diskReady, readAllProjects, readMedia, writeMedia, writeProject } from "./disk";
 import { hasPictureRefs, unpackPictures } from "./imagestore";
@@ -104,6 +104,7 @@ export async function restorePictures() {
   const { json } = await unpackPictures(text);
   if (useStore.getState().project !== s.project) return;
   const p = JSON.parse(json) as Project;
+  ensureCameraTransitionKeys(p);
   useStore.setState({ project: p, savedProject: p });
 }
 
