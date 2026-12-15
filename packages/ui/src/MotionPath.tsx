@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Item, Project, Pt } from "@moshion/engine";
-import { canvases, insertRow, placeItem, nodeIsSmooth, setNodeSmooth } from "@moshion/engine";
+import { canvases, placeItem, nodeIsSmooth, setNodeSmooth } from "@moshion/engine";
 import { blockLine, motionBlocks, motionNodes, motionShown, movePath, nodePos, pathPivot, pathTransform, pathUntransform, penAddNode, penDeleteNode, penInsertNode, penSplitLine, sampleKeys, segPts, setSegHandles, setStroke, strokeFor, uid, newMotionItem } from "@moshion/engine";
 import { useStore } from "./store";
 import { askConfirm } from "./Confirm";
@@ -22,15 +22,25 @@ export function addMotion() {
 
 /** A camera for the whole video: its frame is what's shown. Keyframe it to pan, zoom (make the frame smaller) and turn. */
 export function addCamera() {
-  const { project, t, edit, select, toast } = useStore.getState();
+  const { project, edit, select, toast } = useStore.getState();
+  const existing = project.items.find((item) => item.kind === "camera");
+  if (existing) {
+    select(existing.id);
+    toast("Main camera selected");
+    return;
+  }
   const id = uid("camera"), start = 0, end = canvases(project).at(-1)!.end;
   edit((p: Project) => {
-    const trackId = p.tracks.find((tr) => tr.kind !== "group" && !tr.parent) ? insertRow(p, p.tracks.find((tr) => tr.kind !== "group" && !tr.parent)!.id, false) : (p.tracks.unshift({ id: uid("V"), name: "Camera", kind: "video" }), p.tracks[0].id);
+    let trackId = p.tracks.find((tr) => tr.kind === "video" && !tr.parent)?.id;
+    if (!trackId) {
+      trackId = uid("V");
+      p.tracks.unshift({ id: trackId, name: "Camera", kind: "video" });
+    }
     p.items.push({ id, name: "Camera", kind: "camera", trackId, start, end, w: p.width, h: p.height, fill: "transparent", tint: "--gray",
       base: { x: p.width / 2, y: p.height / 2, z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 }, keys: {} } as Item);
   });
   select(id);
-  toast(`Camera added${t ? "" : ""}`);
+  toast("Main camera added");
 }
 
 /** The motion whose path should be shown: the selected motion, or the one the selected item follows. */

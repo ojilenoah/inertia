@@ -284,6 +284,7 @@ export function addItem(spec: Partial<Item>) {
 
 export function Rail() {
   const assetsOn = useStore((s) => s.ui.assets);
+  const hasCamera = useStore((s) => s.project.items.some((item) => item.kind === "camera"));
   const wide = useStore((s) => !isVertical(s.project));
   const stacked = useStacked();
   const touch = useTouch();
@@ -305,7 +306,7 @@ export function Rail() {
         <button key={k} className="ib" title={`Add ${label}`} aria-label={`Add ${label}`} onClick={() => addItem(SHAPES[k])}><Icon name={ic} /></button>
       ))}
       <button className="ib" title="Motion path" aria-label="Add motion path" onClick={() => addMotion()}><Icon name="motion" /></button>
-      <button className="ib" title="Camera" aria-label="Add camera" onClick={() => addCamera()}><Icon name="camera" /></button>
+      <button className="ib" title={hasCamera ? "Select main camera" : "Add main camera"} aria-label={hasCamera ? "Select main camera" : "Add main camera"} onClick={() => addCamera()}><Icon name="camera" /></button>
       <hr />
       {(!wide || stacked) && <button className={"ib" + (assetsOn ? " on" : "")} title="Media: imported pictures, videos and audio" aria-label="Media" onClick={() => useStore.getState().setUI({ assets: !assetsOn })}><Icon name="image" /></button>}
       {/* phones: importing is in Media (its + button) */}

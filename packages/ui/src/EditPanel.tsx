@@ -616,6 +616,24 @@ function RunAlong({ item }: { item: Item }) {
   const t = useStore((x) => x.t);
   const { edit } = st();
   const setF = (fn: (it: Item) => void, commit = true) => edit((d) => { const it = d.items.find((q) => q.id === item.id); if (it) fn(it); }, commit);
+  const chainHas = (id: string, target: string): boolean => {
+    let cur = project.items.find((i) => i.id === id);
+    for (let n = 0; cur && n < 20; n++) {
+      if (cur.id === target) return true;
+      cur = project.items.find((i) => i.id === cur!.parentLink?.id);
+    }
+    return false;
+  };
+  const followable = project.items.filter((i) => i.id !== item.id && i.kind !== "audio" && !chainHas(i.id, item.id));
+  const setFollowObject = (id: string) => edit((d) => {
+    const it = d.items.find((q) => q.id === item.id);
+    if (!it) return;
+    if (!id) { delete it.parentLink; return; }
+    const target = project.items.find((q) => q.id === id);
+    if (!target) return;
+    const P = parentState(project, target, t, it);
+    it.parentLink = { id: target.id, x0: P.x, y0: P.y, rz0: P.rz, s0: P.scale };
+  });
   const target = project.items.find((i) => i.id === item.onPath);
   const closed = !!target && target.kind !== "line" && target.kind !== "motion";
   const pt = item.pathText ?? {};
@@ -655,6 +673,13 @@ function RunAlong({ item }: { item: Item }) {
   }
   return (
     <>
+      <Row label="Follow object">
+        <select className="psel" value={item.parentLink?.id ?? ""} onChange={(e) => setFollowObject(e.target.value)}>
+          <option value="">Nothing</option>
+          {followable.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+        </select>
+      </Row>
+      <div className="psub">Keeps this text’s position, size and turn relative to the selected item.</div>
       <Row label="Run along">
         <select className="psel" value={item.onPath ?? ""} onChange={(e) => choose(e.target.value)}>
           <option value="">Nothing (normal text)</option>
