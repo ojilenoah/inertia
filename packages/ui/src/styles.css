@@ -1265,10 +1265,11 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 .clip .wave path { stroke: #fff; stroke-width: 1.4px; fill: none; }
 .audio-section .combined-wave { position: absolute; inset: 2px 0; width: 100%; height: calc(100% - 4px); pointer-events: none; opacity: .72; }
 .audio-section .combined-wave path { stroke: var(--ink-2); stroke-width: 1px; fill: none; }
-.th.audio-section, .th.camera-section { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; background: var(--panel-2); color: var(--ink); font-weight: 600; cursor: pointer; }
-.th.audio-section .chev, .th.camera-section .chev { display: grid; place-items: center; width: 16px; transition: transform .15s; transform: rotate(-90deg); }
-.th.audio-section .chev.open, .th.camera-section .chev.open { transform: none; }
-.th.audio-section .chev svg, .th.camera-section .chev svg { width: 12px; height: 12px; }
+.th.audio-section, .th.camera-section { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; background: var(--panel-2); color: var(--ink); font-weight: 600; }
+.th.audio-section { cursor: pointer; }
+.th.audio-section .chev { display: grid; place-items: center; width: 16px; transition: transform .15s; transform: rotate(-90deg); }
+.th.audio-section .chev.open { transform: none; }
+.th.audio-section .chev svg { width: 12px; height: 12px; }
 .th.audio-section > svg, .th.camera-section > svg { width: 14px; height: 14px; color: var(--ink-3); }
 .th.audio-section .nm, .th.camera-section .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lrow.camera-section { position: relative; }

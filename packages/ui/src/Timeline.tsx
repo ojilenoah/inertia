@@ -38,7 +38,7 @@ const GRAPH_TOP = 12;
 type Row =
   | { kind: "track"; track: Track; h: number }
   | { kind: "audio"; h: number; collapsed: boolean }
-  | { kind: "camera"; h: number; collapsed: boolean }
+  | { kind: "camera"; h: number }
   | { kind: "graph"; item: Item; h: number; group?: string }
   | { kind: "canvas"; h: number };
 
@@ -72,7 +72,7 @@ function isAudioTrack(p: Project, tr: Track) {
   return clips.length > 0 && clips.every((it) => it.kind === "audio");
 }
 
-function visibleRows(p: Project, selected: string | null, graph: boolean, selGroup: string | null = null, sort: TrackSort = "layer", audioCollapsed = false, cameraCollapsed = false): Row[] {
+function visibleRows(p: Project, selected: string | null, graph: boolean, selGroup: string | null = null, sort: TrackSort = "layer", audioCollapsed = false): Row[] {
   const sel = p.items.find((i) => i.id === selected);
   const rows: Row[] = [];
   const push = (tr: Track) => {
@@ -84,12 +84,16 @@ function visibleRows(p: Project, selected: string | null, graph: boolean, selGro
   };
   const tracks = sortTracks(p, sort);
   const cameraItems = p.items.filter((it) => it.kind === "camera");
+  const selectedCamera = sel?.kind === "camera" ? sel : null;
   const cameraOnlyTracks = tracks.filter((tr) => {
     const clips = p.items.filter((it) => it.trackId === tr.id);
     return clips.length > 0 && clips.every((it) => it.kind === "camera");
   });
   tracks.filter((tr) => !isAudioTrack(p, tr) && !cameraOnlyTracks.includes(tr)).forEach(push);
-  if (cameraItems.length) rows.push({ kind: "camera", h: ROW_H, collapsed: cameraCollapsed });
+  if (cameraItems.length) rows.push({ kind: "camera", h: ROW_H });
+  if (graph && selectedCamera && (Object.values(selectedCamera.keys).some((k) => k && k.length) || !!selectedCamera.numKeys?.pathOffset?.length || !!selectedCamera.numKeys?.pathGap?.length)) {
+    rows.push({ kind: "graph", item: selectedCamera, h: GRAPH_H });
+  }
   const audio = tracks.filter((tr) => isAudioTrack(p, tr));
   if (audio.length) rows.push({ kind: "audio", h: ROW_H, collapsed: audioCollapsed });
   return rows;
@@ -151,7 +155,7 @@ export function Timeline() {
   // rows keep their size on screen at whatever interface size is really in effect
   const uiK = useAppliedUiScale();
   setRowSize(phone, uiK);
-  const rows = useMemo(() => visibleRows(project, selected, ui.graph, ui.selGroup, ui.trackSort, !!ui.audioCollapsed, !!ui.cameraCollapsed), [project, selected, ui.graph, ui.selGroup, ui.trackSort, ui.audioCollapsed, ui.cameraCollapsed, phone, uiK]);
+  const rows = useMemo(() => visibleRows(project, selected, ui.graph, ui.selGroup, ui.trackSort, !!ui.audioCollapsed), [project, selected, ui.graph, ui.selGroup, ui.trackSort, ui.audioCollapsed, phone, uiK]);
 
   // ruler
   const major = NICE_STEPS.find((n) => n * pps >= 90) ?? 600;
@@ -623,16 +627,24 @@ export function Timeline() {
     return (
       <div key={item.id} className={"clip section-track-clip" + (item.kind === "camera" ? " camera-summary" : " audio-clip") + (selected === item.id || ui.multi.includes(item.id) ? " sel" : "") + (itemHidden(project, item) ? " hid" : "") + (itemLocked(project, item) ? " lck" : "")}
         data-item={item.id} title={label ?? item.name} style={{ left, width: Math.max(4, w), top, height, bottom: "auto", ["--c" as string]: `var(${item.tint})` }}
-        onPointerDown={(e) => clipDown(e, item)}
+        onPointerDown={(e) => {
+          if (item.kind === "camera") {
+            if (e.button !== 0) return;
+            e.stopPropagation();
+            select(item.id);
+          } else clipDown(e, item);
+        }}
         onPointerMove={(e) => {
           if (ui.tool === "blade") return;
           const r = e.currentTarget.getBoundingClientRect();
-          e.currentTarget.style.cursor = e.clientX - r.left < 8 || r.right - e.clientX < 8 ? "ew-resize" : "grab";
+          e.currentTarget.style.cursor = item.kind === "camera" ? "pointer" : e.clientX - r.left < 8 || r.right - e.clientX < 8 ? "ew-resize" : "grab";
         }}
         onContextMenu={(e) => { e.preventDefault(); select(item.id); }}>
         {item.kind === "audio" && item.src && <Wave item={item} w={w} />}
-        <i className="cedge l" title="Drag to change where it starts" onPointerDown={(e) => clipDown(e, item)} />
-        <i className="cedge r" title="Drag to change how long it lasts" onPointerDown={(e) => clipDown(e, item)} />
+        {item.kind !== "camera" && <>
+          <i className="cedge l" title="Drag to change where it starts" onPointerDown={(e) => clipDown(e, item)} />
+          <i className="cedge r" title="Drag to change how long it lasts" onPointerDown={(e) => clipDown(e, item)} />
+        </>}
         {label && <span>{label}</span>}
         {renaming === item.id ? (
           <input className="clipname" autoFocus defaultValue={item.name}
@@ -730,7 +742,7 @@ export function Timeline() {
               ? <GraphHead key={"gh" + i} item={row.item} />
               : row.kind === "canvas" ? null
               : row.kind === "audio" ? <AudioSectionHead key="audio-section" h={row.h} collapsed={row.collapsed} />
-              : row.kind === "camera" ? <CameraSectionHead key="camera-section" h={row.h} collapsed={row.collapsed} />
+              : row.kind === "camera" ? <CameraSectionHead key="camera-section" h={row.h} />
               : <Fold key={row.track.id} h={row.h}><TrackHead track={row.track} alt={i % 2 === 1} selected={ui.selTracks.includes(row.track.id)} /></Fold>)}
             </AnimatePresence>
           </div>
@@ -836,15 +848,10 @@ export function Timeline() {
                 </Fold>
               )
               : row.kind === "camera" ? (
-                <Fold key="camera-section" h={row.h} className="camera-fold">
-                  <div className={"lrow camera-section" + (row.collapsed ? " collapsed" : "")} style={{ height: row.h }} data-track="camera-section" onPointerDown={startTlBox} data-nolongpress>
-                    {(() => {
-                      const allCameras = project.items.filter((it) => it.kind === "camera").sort((a, b) => a.start - b.start);
-                      const cameras = row.collapsed ? allCameras.slice(0, 1) : allCameras;
-                      return cameras.map((it, index) => renderSectionClip(it, index, cameras.length, it.name === "Camera" ? "Main Camera" : it.name));
-                    })()}
-                  </div>
-                </Fold>
+                <div key="camera-section" className="lrow camera-section" style={{ height: row.h }} data-track="camera-section" onPointerDown={startTlBox} data-nolongpress>
+                  {project.items.filter((it) => it.kind === "camera").sort((a, b) => a.start - b.start)
+                    .map((it, index, cameras) => renderSectionClip(it, index, cameras.length, "Main Camera"))}
+                </div>
               )
               : (
                 <Fold key={row.track.id} h={row.h}>
@@ -1261,15 +1268,12 @@ function AudioSectionHead({ h, collapsed }: { h: number; collapsed: boolean }) {
   );
 }
 
-function CameraSectionHead({ h, collapsed }: { h: number; collapsed: boolean }) {
+function CameraSectionHead({ h }: { h: number }) {
   const count = useStore((s) => s.project.items.filter((it) => it.kind === "camera").length);
   return (
-    <div className={"th camera-section" + (collapsed ? " collapsed" : "")} style={{ height: h }} title={`${collapsed ? "Expand" : "Collapse"} camera tracks`}
-      onClick={() => useStore.getState().setUI({ cameraCollapsed: !collapsed })}>
-      <button className={"chev" + (collapsed ? "" : " open")} aria-label={collapsed ? "Expand camera tracks" : "Collapse camera tracks"}
-        onClick={(e) => { e.stopPropagation(); useStore.getState().setUI({ cameraCollapsed: !collapsed }); }}><Icon name="chev" /></button>
+    <div className="th camera-section" style={{ height: h }} title="Main camera · keyframes control the view across the timeline">
       <Icon name="camera" />
-      <span className="nm">Camera</span>
+      <span className="nm">Main camera</span>
       <span className="badge">{count}</span>
     </div>
   );
