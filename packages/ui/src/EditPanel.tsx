@@ -45,11 +45,10 @@ import { useStacked } from "./layout";
 
 const st = () => useStore.getState();
 const GLASS_PRESETS = [
-  ["clear", "Clear lens", { refr: 45, bevel: 45, frost: 0, aberration: 0.04, tint: 0, magnify: 1, rimLight: 0.12, highlight: 0.7, edge: 0.3 }],
-  ["frosted", "Frosted pane", { refr: 20, bevel: 30, frost: 3, aberration: 0, tint: 0.12, magnify: 1, rimLight: 0.1, highlight: 0.5, edge: 0.25 }],
-  ["liquid", "Liquid glass", { refr: 65, bevel: 60, frost: 0.6, aberration: 0.06, tint: 0.04, magnify: 1, rimLight: 0.14, highlight: 0.8, edge: 0.35 }],
-  ["concave", "Concave", { refr: -50, bevel: 50, frost: 0, aberration: 0.04, tint: 0, magnify: 1, rimLight: 0.1, highlight: 0.6, edge: 0.3 }],
-  ["magnifier", "Magnifier", { refr: 25, bevel: 70, frost: 0, aberration: 0.03, tint: 0, magnify: 1.8, rimLight: 0.12, highlight: 0.8, edge: 0.45 }],
+  ["clear", "Clear lens", { refr: 45, bevel: 45, aberration: 0.04, tint: 0, magnify: 1, rimLight: 0.12, highlight: 0.7, edge: 0.3 }],
+  ["liquid", "Liquid glass", { refr: 65, bevel: 60, aberration: 0.06, tint: 0.04, magnify: 1, rimLight: 0.14, highlight: 0.8, edge: 0.35 }],
+  ["concave", "Concave", { refr: -50, bevel: 50, aberration: 0.04, tint: 0, magnify: 1, rimLight: 0.1, highlight: 0.6, edge: 0.3 }],
+  ["magnifier", "Magnifier", { refr: 25, bevel: 70, aberration: 0.03, tint: 0, magnify: 1.8, rimLight: 0.12, highlight: 0.8, edge: 0.45 }],
 ] as const;
 export const FONTS = [
   "Geist", "Inter", "Manrope", "Sora", "Poppins", "Montserrat", "Space Grotesk", "Unbounded", "Syne",
@@ -1717,7 +1716,7 @@ export function EditPanel() {
                     if (!it) return;
                     it.fx = JSON.parse(JSON.stringify(it.fx ?? []));
                     it.fx = it.fx!.filter((f) => f.kind !== "glass");
-                    it.fx.push({ id: uid("fx"), kind: "glass", amount: 0.8, opts: { ...GLASS_PRESETS[2][2], tintColor: "#ffffff" } });
+                    it.fx.push({ id: uid("fx"), kind: "glass", amount: 0.8, opts: { ...GLASS_PRESETS[1][2], tintColor: "#ffffff" } });
                   });
                   add();
                 }}>Add Liquid glass</button>

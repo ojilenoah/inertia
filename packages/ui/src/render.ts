@@ -1,5 +1,5 @@
 import type { Item, ItemState, Project } from "@moshion/engine";
-import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, amountAt, hexA, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE } from "@moshion/engine";
+import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, amountAt, hexA, shapeAt, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE } from "@moshion/engine";
 import type { MorphChar } from "@moshion/engine";
 import { pinHAt, pinMap, pinMatrix } from "@moshion/engine";
 import { morphLayout } from "./textmorph";
@@ -1433,9 +1433,23 @@ export async function renderFrame(out: HTMLCanvasElement, project: Project, t: n
   applyVideoLabLooks(out, project, t, rs);
 }
 
+export function glassAnalytic(item: Item, local = 0): { ellipse: boolean; radius: number } | null {
+  if (item.kind === "ellipse") return { ellipse: true, radius: 0 };
+  if (item.kind === "text" || item.kind === "star") return null;
+  if (item.kind === "shape") {
+    const shape = shapeAt(item, local);
+    if (shape.to) return null;
+    if (shape.spec.type === "ellipse") return { ellipse: true, radius: 0 };
+    if (shape.spec.type === "rect" && !shape.spec.round) return { ellipse: false, radius: 0 };
+    return null;
+  }
+  return { ellipse: false, radius: item.radius ?? 0 };
+}
+
 export function applyGlassBelow(world: HTMLCanvasElement, item: Item, state: ItemState, project: Project, cam: ReturnType<typeof cameraAt>, k: number, local: number, shapeMask: HTMLCanvasElement | undefined, renderer: GlassCompositor, updateBackdrop = true): HTMLCanvasElement {
   const glassFx = resolveItemFx(item, local)?.find((f) => f.kind === "glass" && !f.off);
   if (!glassFx) return world;
+  const analytic = glassAnalytic(item, local);
   const scale = k * state.scale / (cam?.scale ?? 1);
   const amount = Math.max(0, Math.min(1, glassFx.amount * state.opacity));
   if (amount <= 0) return world;
@@ -1452,11 +1466,10 @@ export function applyGlassBelow(world: HTMLCanvasElement, item: Item, state: Ite
     width: item.w * scale,
     height: item.h * scale,
     rotation: (state.rz * Math.PI) / 180 - camRz,
-    radius: (item.radius ?? 0) * scale,
-    ellipse: item.kind === "ellipse",
+    radius: (analytic?.radius ?? 0) * scale,
+    ellipse: analytic?.ellipse ?? false,
     refraction: itemFxOpt<number>(glassFx, "refr") * scale,
     bevel: itemFxOpt<number>(glassFx, "bevel") * scale,
-    frost: itemFxOpt<number>(glassFx, "frost"),
     aberration: itemFxOpt<number>(glassFx, "aberration"),
     tintAmount: itemFxOpt<number>(glassFx, "tint"),
     tint: itemFxOpt<string>(glassFx, "tintColor"),
@@ -1464,7 +1477,7 @@ export function applyGlassBelow(world: HTMLCanvasElement, item: Item, state: Ite
     rimLight: itemFxOpt<number>(glassFx, "rimLight"),
     highlight: itemFxOpt<number>(glassFx, "highlight"),
     edge: itemFxOpt<number>(glassFx, "edge"),
-    mask: shapeMask,
+    mask: analytic ? undefined : shapeMask,
     amount,
   };
   return renderer.render(world, shape, updateBackdrop);
@@ -1511,7 +1524,7 @@ async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number
     const glassFx = resolveItemFx(it, t - it.start)?.find((f) => f.kind === "glass" && !f.off);
     if (glassFx?.amount) {
       let mask: HTMLCanvasElement | undefined;
-      if (["shape", "star", "text"].includes(it.kind)) {
+      if (!glassAnalytic(it, t - it.start)) {
         mask = document.createElement("canvas");
         mask.width = world.width; mask.height = world.height;
         const mg = mask.getContext("2d");

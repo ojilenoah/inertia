@@ -27,7 +27,7 @@ import { placeAsset, useMediaSync, useMediaURL } from "./media";
 import { createModelViewport, MODEL_CANVAS_SCALE } from "./model3d";
 import { ExactFrame, useVideoSource } from "./videoview";
 import { videoSource } from "./videoengine";
-import { applyGlassBelow, closeSession, prepare, renderFrame, type RenderSession } from "./render";
+import { applyGlassBelow, closeSession, glassAnalytic, prepare, renderFrame, type RenderSession } from "./render";
 import { GlassCompositor } from "./glass";
 import { hasActiveVideoLabEffect } from "./videoEffectsLab";
 import { GridButton, GridOverlay } from "./Grid";
@@ -956,7 +956,7 @@ function previewObjectId(value: object) {
   return id;
 }
 
-function LiveGlassOverlay({ project, t, k, item }: { project: Project; t: number; k: number; item: Item }) {
+function LiveGlassOverlay({ project, sourceProject, t, k, item }: { project: Project; sourceProject: Project; t: number; k: number; item: Item }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const queueRef = useRef<(scene: boolean) => void>(() => {});
   const latest = useRef({ project, t, k, item });
@@ -967,9 +967,9 @@ function LiveGlassOverlay({ project, t, k, item }: { project: Project; t: number
   const itemIndex = ordered.findIndex((it) => it.id === item.id);
   const lowerItems = itemIndex < 0 ? [] : ordered.slice(0, itemIndex);
   const sourceSignature = [
-    project.width, project.height, project.background, previewObjectId(project.tracks),
-    project.backgrounds ? previewObjectId(project.backgrounds) : 0,
-    ...project.tracks.map(previewObjectId),
+    sourceProject.width, sourceProject.height, sourceProject.background, previewObjectId(sourceProject.tracks),
+    sourceProject.backgrounds ? previewObjectId(sourceProject.backgrounds) : 0,
+    ...sourceProject.tracks.map(previewObjectId),
     ...lowerItems.map(previewObjectId),
   ].join(":");
   useEffect(() => {
@@ -980,6 +980,8 @@ function LiveGlassOverlay({ project, t, k, item }: { project: Project; t: number
     const sceneCanvas = document.createElement("canvas");
     sceneCanvas.width = width;
     sceneCanvas.height = height;
+    let maskCanvas: HTMLCanvasElement | undefined;
+    let maskSignature = "";
     let renderer: GlassCompositor;
     try {
       renderer = new GlassCompositor(canvas);
@@ -1016,15 +1018,28 @@ function LiveGlassOverlay({ project, t, k, item }: { project: Project; t: number
           if (disposed) break;
           current = latest.current;
           const lowerProject = { ...current.project, canvasFx: undefined, effects: [] };
-          let maskCanvas: HTMLCanvasElement | undefined;
-          if (["shape", "star", "text"].includes(current.item.kind)) {
-            maskCanvas = document.createElement("canvas");
-            maskCanvas.width = width; maskCanvas.height = height;
-            const maskItem: Item = { ...current.item, fill: "#fff", color: "#fff", textFill: undefined, textGradient: undefined, textBg: undefined, textShadow: undefined, stroke: undefined, look: undefined, fx: undefined };
-            await renderFrame(maskCanvas, { ...lowerProject, items: [maskItem] }, current.t, session, false, false, true, false);
+          const local = current.t - current.item.start;
+          if (!glassAnalytic(current.item, local)) {
+            maskCanvas ??= document.createElement("canvas");
+            if (maskCanvas.width !== width || maskCanvas.height !== height) {
+              maskCanvas.width = width;
+              maskCanvas.height = height;
+              maskSignature = "";
+            }
+            const state = itemState(current.project, current.item, current.t);
+            const maskKey = [
+              previewObjectId(current.item), state.x, state.y, state.scale, state.rz, current.item.w, current.item.h,
+              current.item.kind === "text" ? current.t : "",
+              current.item.kind === "shape" ? JSON.stringify(shapeAt(current.item, local)) : "",
+            ].join(":");
+            if (maskKey !== maskSignature) {
+              const maskItem: Item = { ...current.item, fill: "#fff", color: "#fff", textFill: undefined, textGradient: undefined, textBg: undefined, textShadow: undefined, stroke: undefined, look: undefined, fx: undefined };
+              await renderFrame(maskCanvas, { ...lowerProject, items: [maskItem] }, current.t, session, false, false, true, false);
+              maskSignature = maskKey;
+            }
             if (disposed) break;
           }
-          applyGlassBelow(sceneCanvas, current.item, itemState(current.project, current.item, current.t), lowerProject, null, width / current.project.width, current.t - current.item.start, maskCanvas, renderer, redrawScene);
+          applyGlassBelow(sceneCanvas, current.item, itemState(current.project, current.item, current.t), lowerProject, null, width / current.project.width, local, maskCanvas, renderer, redrawScene);
         }
       })().catch((error: unknown) => {
         if (!disposed) console.error("Could not render the Liquid Glass preview.", error);
@@ -1052,7 +1067,7 @@ function LiveGlassOverlay({ project, t, k, item }: { project: Project; t: number
     };
   }, [sourceSignature, k, item.id]);
   useEffect(() => { queueRef.current(true); }, [sourceSignature, t, k]);
-  useEffect(() => { queueRef.current(false); }, [project, t, k, item]);
+  useEffect(() => { queueRef.current(false); }, [item]);
   return <canvas ref={canvasRef} aria-hidden="true" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }} />;
 }
 
@@ -1927,7 +1942,7 @@ export function Viewer() {
                     <ItemView key={`${it.id}~mb${b.i}`} item={{ ...it, id: `${it.id}~mb${b.i}` }} s={{ ...b.s, opacity: b.s.opacity * alpha * b.a }} local={b.t - it.start} editing={false} cropping={false} extra={{ clipPath: maskClipPath(project, it, b.s, b.t), pointerEvents: "none" }} />
                   ))}
                   {ui.onion && maskOf(project, it) && <ItemView key={`${it.id}~whole`} item={{ ...it, id: `${it.id}~whole` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ opacity: 0.22, pointerEvents: "none" }} />}
-                  {["shape", "rect", "ellipse", "star", "text"].includes(it.kind) && resolveItemFx(it, tt - it.start)?.some((f) => f.kind === "glass" && !f.off && f.amount > 0) && <LiveGlassOverlay project={project} t={tt} k={k} item={it} />}
+                  {["shape", "rect", "ellipse", "star", "text"].includes(it.kind) && resolveItemFx(it, tt - it.start)?.some((f) => f.kind === "glass" && !f.off && f.amount > 0) && <LiveGlassOverlay project={project} sourceProject={rawProject} t={tt} k={k} item={it} />}
                   <TextMaskDefs project={project} item={it} s={s} t={tt} />
                   <ItemView item={it} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} selected={it.id === selected && ui.multi.length < 2} extra={{ clipPath: clip, ...(textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
                   {path && <>

@@ -72,6 +72,10 @@ export function ScreenColorPickerButton({ onPick, className = "" }: { onPick: (c
 
   const pick = async () => {
     try {
+      if (isTauri()) {
+        setCapture(await captureScreen());
+        return;
+      }
       const EyeDropper = eyeDropperConstructor();
       if (EyeDropper) {
         const { sRGBHex } = await new EyeDropper().open();
