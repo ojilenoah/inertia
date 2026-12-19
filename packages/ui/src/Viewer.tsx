@@ -27,7 +27,8 @@ import { placeAsset, useMediaSync, useMediaURL } from "./media";
 import { createModelViewport, MODEL_CANVAS_SCALE } from "./model3d";
 import { ExactFrame, useVideoSource } from "./videoview";
 import { videoSource } from "./videoengine";
-import { closeSession, prepare, renderFrame, type RenderSession } from "./render";
+import { applyGlassBelow, closeSession, prepare, renderFrame, type RenderSession } from "./render";
+import { GlassCompositor } from "./glass";
 import { hasActiveVideoLabEffect } from "./videoEffectsLab";
 import { GridButton, GridOverlay } from "./Grid";
 import { ViewSwitcher } from "./Panels";
@@ -577,12 +578,15 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
   })();
   const maskLayers = [wipeMask, extra?.maskImage].filter((mask): mask is string => typeof mask === "string");
   const combinedMask = maskLayers.length ? maskLayers.join(", ") : undefined;
+  const glass = resolveItemFx(item, local)?.find((f) => f.kind === "glass" && !f.off);
+  const glassAmount = glass?.amount ?? 0;
+  const glassLens = glassAmount > 0 && ["shape", "rect", "ellipse", "star", "text"].includes(item.kind);
   // corner pin: the item warps in perspective onto its four corners (applied in its own frame, before it turns)
   const pinH = raw.kind === "line" || raw.kind === "motion" || (raw.pinMode === "shape" && RESHAPABLE(raw)) ? null : pinHAt(raw, local);
   const style: React.CSSProperties = {
     left: s.x - item.w / 2, top: s.y - item.h / 2, width: item.w, height: item.h,
     // flat items get a 2D transform (and no 3D layer), so their edges stay crisp however big they get
-    transform: (isFlat(s) ? `rotate(${s.rz}deg) scale(${s.scale})` : xf(s)) + (pinH ? ` ${pinCSS(pinH)}` : ""), opacity: s.opacity, borderRadius: item.kind === "ellipse" ? "50%" : item.radius ?? 0,
+    transform: (isFlat(s) ? `rotate(${s.rz}deg) scale(${s.scale})` : xf(s)) + (pinH ? ` ${pinCSS(pinH)}` : ""), opacity: glassLens && item.kind === "text" ? 0 : s.opacity,
     ...(isFlat(s) ? { transformStyle: "flat", ["--bf" as string]: "visible", ["--backd" as string]: "none" } : {}),
     filter: [item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "", lookFilter(item), mediaFilter, s.blur ? `blur(${s.blur}px)` : "", flashOverlay ? `url(#white-flash-${item.id})` : glowOverlay ? `url(#glow-flash-${item.id})` : ""].filter(Boolean).join(" ") || undefined, mixBlendMode: item.blend && item.blend !== "normal" ? item.blend : undefined,
     ...extra,
@@ -704,7 +708,7 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
   return (
     <div className="obj" data-id={item.id} style={style}>
       {cropping && isImg && <div className="imgghost" style={imgLayer} />}
-      <div className="face" style={{ background: isImg ? keyedMedia ? "transparent" : "#d9d7d2" : item.fill, backgroundSize: item.fit ?? "cover", backgroundRepeat: "no-repeat", backgroundPosition: "center", ...cut, outline: item.stroke?.width && !sd && !hol && borderDraw >= 0.999 && borderFrom <= 0.001 ? `${item.stroke.width}px solid ${item.stroke.color}` : undefined, outlineOffset: item.stroke?.width && !sd && !hol ? -item.stroke.width : undefined, boxShadow: extrusion(item, item.look?.extrude ?? 0, /^#/.test(item.fill) ? item.fill : "#555"), overflow: item.look?.extrude ? "visible" : undefined }}>
+      <div className="face" style={{ background: glassLens ? "transparent" : isImg ? keyedMedia ? "transparent" : "#d9d7d2" : item.fill, backgroundSize: item.fit ?? "cover", backgroundRepeat: "no-repeat", backgroundPosition: "center", ...cut, outline: item.stroke?.width && !sd && !hol && borderDraw >= 0.999 && borderFrom <= 0.001 ? `${item.stroke.width}px solid ${item.stroke.color}` : undefined, outlineOffset: item.stroke?.width && !sd && !hol ? -item.stroke.width : undefined, boxShadow: extrusion(item, item.look?.extrude ?? 0, /^#/.test(item.fill) ? item.fill : "#555"), overflow: item.look?.extrude ? "visible" : undefined }}>
         {isImg && <div style={imgLayer} />}
         {item.kind === "image" && <MediaLookOverlays item={item} local={local} showOverlays={!keyedMedia && !flashOverlay && !glowOverlay} />}
         {item.stroke?.width && (sd || hol || borderDraw < 0.999 || borderFrom > 0.001) ? (
@@ -903,6 +907,114 @@ function Mountains({ sun }: { sun?: boolean }) {
       <div style={{ position: "absolute", inset: 0, background: sun ? "#2A2347" : "#0F1736", clipPath: "polygon(0 74%,18% 56%,30% 68%,48% 44%,64% 64%,78% 52%,100% 70%,100% 100%,0 100%)" }} />
     </>
   );
+}
+
+const previewObjectIds = new WeakMap<object, number>();
+let nextPreviewObjectId = 1;
+function previewObjectId(value: object) {
+  let id = previewObjectIds.get(value);
+  if (!id) { id = nextPreviewObjectId++; previewObjectIds.set(value, id); }
+  return id;
+}
+
+function LiveGlassOverlay({ project, t, k, item }: { project: Project; t: number; k: number; item: Item }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const queueRef = useRef<(scene: boolean) => void>(() => {});
+  const latest = useRef({ project, t, k, item });
+  latest.current = { project, t, k, item };
+  const ordered = [...project.items]
+    .filter((it) => it.kind !== "audio" && it.kind !== "motion" && it.kind !== "camera" && it.kind !== "effect" && !itemHidden(project, it))
+    .sort(stackCompare(project, t));
+  const itemIndex = ordered.findIndex((it) => it.id === item.id);
+  const lowerItems = itemIndex < 0 ? [] : ordered.slice(0, itemIndex);
+  const sourceSignature = [
+    project.width, project.height, project.background, previewObjectId(project.tracks),
+    project.backgrounds ? previewObjectId(project.backgrounds) : 0,
+    ...project.tracks.map(previewObjectId),
+    ...lowerItems.map(previewObjectId),
+  ].join(":");
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const width = Math.max(2, Math.round(project.width * k));
+    const height = Math.max(2, Math.round(project.height * k));
+    const sceneCanvas = document.createElement("canvas");
+    sceneCanvas.width = width;
+    sceneCanvas.height = height;
+    let renderer: GlassCompositor;
+    try {
+      renderer = new GlassCompositor(canvas);
+    } catch (error) {
+      console.error("Could not initialize the Liquid Glass GPU preview.", error);
+      return;
+    }
+    let disposed = false, running = false, pending = false;
+    let pendingScene = false, sceneReady = false;
+    let session: RenderSession | null = null;
+    let renderTask: Promise<void> = Promise.resolve();
+    const queue = (scene: boolean) => {
+      pending = true;
+      pendingScene ||= scene;
+      if (running || !session || disposed) return;
+      running = true;
+      renderTask = (async () => {
+        while (pending && !disposed && session) {
+          pending = false;
+          const redrawScene = pendingScene || !sceneReady;
+          pendingScene = false;
+          let current = latest.current;
+          if (redrawScene) {
+            const visibleItems = current.project.items
+              .filter((it) => it.kind !== "audio" && it.kind !== "motion" && it.kind !== "camera" && it.kind !== "effect" && !itemHidden(current.project, it))
+              .sort(stackCompare(current.project, current.t));
+            const index = visibleItems.findIndex((it) => it.id === current.item.id);
+            if (index < 0) continue;
+            const lower = visibleItems.slice(0, index);
+            const lowerProject = { ...current.project, items: lower, canvasFx: undefined, effects: [] };
+            await renderFrame(sceneCanvas, lowerProject, current.t, session, false, true, true, false);
+            sceneReady = true;
+          }
+          if (disposed) break;
+          current = latest.current;
+          const lowerProject = { ...current.project, canvasFx: undefined, effects: [] };
+          let maskCanvas: HTMLCanvasElement | undefined;
+          if (["shape", "star", "text"].includes(current.item.kind)) {
+            maskCanvas = document.createElement("canvas");
+            maskCanvas.width = width; maskCanvas.height = height;
+            const maskItem: Item = { ...current.item, fill: "#fff", color: "#fff", textFill: undefined, textGradient: undefined, textBg: undefined, textShadow: undefined, stroke: undefined, look: undefined, fx: undefined };
+            await renderFrame(maskCanvas, { ...lowerProject, items: [maskItem] }, current.t, session, false, false, true, false);
+            if (disposed) break;
+          }
+          applyGlassBelow(sceneCanvas, current.item, itemState(current.project, current.item, current.t), lowerProject, null, width / current.project.width, current.t - current.item.start, maskCanvas, renderer, redrawScene);
+        }
+      })().catch((error: unknown) => {
+        if (!disposed) console.error("Could not render the Liquid Glass preview.", error);
+      }).finally(() => {
+        running = false;
+        if (pending && !disposed) queue(pendingScene);
+      });
+    };
+    queueRef.current = queue;
+    prepare(project, width, height).then((prepared) => {
+      if (disposed) { void closeSession(prepared); return; }
+      session = prepared;
+      queue(true);
+    }).catch((error: unknown) => {
+      if (!disposed) console.error("Could not prepare the Liquid Glass preview.", error);
+    });
+    return () => {
+      disposed = true;
+      pending = false;
+      queueRef.current = () => {};
+      void renderTask.then(async () => {
+        if (session) await closeSession(session);
+        renderer.dispose();
+      });
+    };
+  }, [sourceSignature, k, item.id]);
+  useEffect(() => { queueRef.current(true); }, [sourceSignature, t, k]);
+  useEffect(() => { queueRef.current(false); }, [project, t, k, item]);
+  return <canvas ref={canvasRef} aria-hidden="true" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }} />;
 }
 
 export function Viewer() {
@@ -1599,7 +1711,8 @@ export function Viewer() {
       {/* item effects: one SVG filter per item, rebuilt for the current moment (they can animate) */}
       <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", [...resolveFx(project.canvasFx, frameT) ?? [], ...activeTrackFx], frameT) ?? ""}${items.filter((it) => it.fx?.length).map((it) => {
         const local = (ui.trimPreview != null ? frameT : preview?.itemId === it.id ? preview.t : frameT) - it.start;
-        return itemFxFilter(`fxi-${it.id}`, resolveItemFx(it, local), local);
+        const fx = resolveItemFx(it, local)?.filter((effect) => effect.kind !== "glass");
+        return itemFxFilter(`fxi-${it.id}`, fx, local);
       }).join("")}</defs>` }} />
       {project.items.filter((i) => i.kind === "audio" && i.src).map((i) => <AudioPlayer key={i.id} item={i} />)}
       <div className={"stagewrap" + (board ? ` board ${ui.boardMode === "content" ? "content-mode" : "canvas-mode"}` : "") + (ui.hand ? " hand" : "")} ref={wrap}
@@ -1781,6 +1894,7 @@ export function Viewer() {
                     <ItemView key={`${it.id}~mb${b.i}`} item={{ ...it, id: `${it.id}~mb${b.i}` }} s={{ ...b.s, opacity: b.s.opacity * alpha * b.a }} local={b.t - it.start} editing={false} cropping={false} extra={{ clipPath: maskClipPath(project, it, b.s, b.t), pointerEvents: "none" }} />
                   ))}
                   {ui.onion && maskOf(project, it) && <ItemView key={`${it.id}~whole`} item={{ ...it, id: `${it.id}~whole` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ opacity: 0.22, pointerEvents: "none" }} />}
+                  {["shape", "rect", "ellipse", "star", "text"].includes(it.kind) && resolveItemFx(it, tt - it.start)?.some((f) => f.kind === "glass" && !f.off && f.amount > 0) && <LiveGlassOverlay project={project} t={tt} k={k} item={it} />}
                   <TextMaskDefs project={project} item={it} s={s} t={tt} />
                   <ItemView item={it} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} selected={it.id === selected && ui.multi.length < 2} extra={{ clipPath: clip, ...(textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
                   {path && <>

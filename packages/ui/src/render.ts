@@ -13,13 +13,14 @@ import { Reader, videoSource, type VideoSource } from "./videoengine";
 import { drawParticles } from "./newitems";
 import { createModelViewport, MODEL_CANVAS_SCALE } from "./model3d";
 import type { ModelViewport } from "./model3d";
-import { itemFxFilter, itemHidden, letterColors, letterFonts, resolveFx, resolveItem, resolveItemFx, resolveScene, wipeArea } from "@moshion/engine";
+import { itemFxFilter, itemFxOpt, itemHidden, letterColors, letterFonts, resolveFx, resolveItem, resolveItemFx, resolveScene, wipeArea } from "@moshion/engine";
 import { itemShapeD } from "./shapeMorph";
 import { hollowParts } from "./shapeMorph";
 import { depthStep, lookShadows, maskItems, maskOutline, pathGlyphs, pathPlace, repeatCopies, textLetters, textMaskOf, type Glyph, type ItemPlace } from "./extras";
 import { chartProgress, chartSVG, particlesAt, magicFrame, blurTrail, cameraAt, lookAt, textShown, mediaTime, volumeAt, stackAt, stackCompare, lineShape, transLayers, transitionAt } from "@moshion/engine";
 import { paperTextureCanvas, PAPER_WASH_OPACITY } from "./paper";
-import { applyVideoLabLooks } from "./videoEffectsLab";
+import { applyVideoLabLooks, disposeVideoLabLooks } from "./videoEffectsLab";
+import { GlassCompositor, type GlassShape } from "./glass";
 
 /*
  * Draws one frame of a project onto a 2D canvas, the same way the editor shows it,
@@ -185,6 +186,7 @@ export interface RenderSession {
   fxTmp: HTMLCanvasElement;
   flash: HTMLCanvasElement;
   glow: HTMLCanvasElement;
+  glassRenderer?: GlassCompositor;
   /** Leave the background see-through (PNG frames). */
   transparent?: boolean;
   /** The two sides of a canvas transition. */
@@ -257,10 +259,13 @@ async function videoAt(rs: RenderSession, src: string, use: string, mt: (dur: nu
 }
 /** Let go of the decoders a render used. */
 export async function closeSession(rs: RenderSession) {
+  disposeVideoLabLooks(rs);
   for (const r of rs.readers.values()) await r.close();
   rs.readers.clear();
   for (const view of rs.modelViewports.values()) view.dispose();
   rs.modelViewports.clear();
+  rs.glassRenderer?.dispose();
+  rs.glassRenderer = undefined;
 }
 
 async function seek(v: HTMLVideoElement, t: number) {
@@ -1178,7 +1183,7 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
   f.setTransform(1, 0, 0, 1, 0, 0); f.filter = "none";
   // item effects (shiny edges, glass, glitch…): the editor's SVG filter, applied to the flat item
   const fxId = `fxe-${++fxCounter}`;
-  const fxMarkup = itemFxFilter(fxId, resolveItemFx(raw, t - raw.start), t - raw.start, q);
+  const fxMarkup = itemFxFilter(fxId, resolveItemFx(raw, t - raw.start)?.filter((effect) => effect.kind !== "glass"), t - raw.start, q);
   if (fxMarkup) {
     const defs = fxDefs();
     defs.innerHTML = `<defs>${fxMarkup}</defs>`;
@@ -1428,6 +1433,43 @@ export async function renderFrame(out: HTMLCanvasElement, project: Project, t: n
   applyVideoLabLooks(out, project, t, rs);
 }
 
+export function applyGlassBelow(world: HTMLCanvasElement, item: Item, state: ItemState, project: Project, cam: ReturnType<typeof cameraAt>, k: number, local: number, shapeMask: HTMLCanvasElement | undefined, renderer: GlassCompositor, updateBackdrop = true): HTMLCanvasElement {
+  const glassFx = resolveItemFx(item, local)?.find((f) => f.kind === "glass" && !f.off);
+  if (!glassFx) return world;
+  const scale = k * state.scale / (cam?.scale ?? 1);
+  const amount = Math.max(0, Math.min(1, glassFx.amount * state.opacity));
+  if (amount <= 0) return world;
+  const W = world.width, H = world.height;
+  const camScale = cam?.scale ?? 1;
+  const camRz = ((cam?.rz ?? 0) * Math.PI) / 180;
+  const dx = (state.x - (cam?.x ?? project.width / 2)) * k / camScale;
+  const dy = (state.y - (cam?.y ?? project.height / 2)) * k / camScale;
+  const cx = W / 2 + Math.cos(camRz) * dx - Math.sin(camRz) * dy;
+  const cy = H / 2 + Math.sin(camRz) * dx + Math.cos(camRz) * dy;
+  const shape: GlassShape = {
+    x: cx,
+    y: cy,
+    width: item.w * scale,
+    height: item.h * scale,
+    rotation: (state.rz * Math.PI) / 180 - camRz,
+    radius: (item.radius ?? 0) * scale,
+    ellipse: item.kind === "ellipse",
+    refraction: itemFxOpt<number>(glassFx, "refr") * scale,
+    bevel: itemFxOpt<number>(glassFx, "bevel") * scale,
+    frost: itemFxOpt<number>(glassFx, "frost"),
+    aberration: itemFxOpt<number>(glassFx, "aberration"),
+    tintAmount: itemFxOpt<number>(glassFx, "tint"),
+    tint: itemFxOpt<string>(glassFx, "tintColor"),
+    magnify: itemFxOpt<number>(glassFx, "magnify"),
+    rimLight: itemFxOpt<number>(glassFx, "rimLight"),
+    highlight: itemFxOpt<number>(glassFx, "highlight"),
+    edge: itemFxOpt<number>(glassFx, "edge"),
+    mask: shapeMask,
+    amount,
+  };
+  return renderer.render(world, shape, updateBackdrop);
+}
+
 async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number, rs: RenderSession, includeBackground = true, includeItems = true, includeOverlays = true) {
   const project = resolveScene(projectIn, t);
   const W = project.width, H = project.height, k = out.width / W;
@@ -1466,6 +1508,31 @@ async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number
     if (!s0.visible) continue;
     // an item changing layer is drawn at both places for a moment, crossfading
     const s = alpha < 1 ? { ...s0, opacity: s0.opacity * alpha } : s0;
+    const glassFx = resolveItemFx(it, t - it.start)?.find((f) => f.kind === "glass" && !f.off);
+    if (glassFx?.amount) {
+      let mask: HTMLCanvasElement | undefined;
+      if (["shape", "star", "text"].includes(it.kind)) {
+        mask = document.createElement("canvas");
+        mask.width = world.width; mask.height = world.height;
+        const mg = mask.getContext("2d");
+        if (!mg) throw new Error("Could not create the Liquid Glass item mask.");
+        mg.setTransform(w.getTransform());
+        const maskItem: Item = { ...it, fill: "#fff", color: "#fff", textFill: undefined, textGradient: undefined, textBg: undefined, textShadow: undefined, stroke: undefined, look: undefined, fx: undefined };
+        await drawItem(mg, maskItem, { ...s, opacity: 1 }, t, rs);
+      }
+      rs.glassRenderer ??= new GlassCompositor();
+      const refracted = applyGlassBelow(world, it, s, project, cam, k, t - it.start, mask, rs.glassRenderer, true);
+      w.save();
+      w.setTransform(1, 0, 0, 1, 0, 0);
+      const bounds = rs.glassRenderer.bounds;
+      if (bounds) {
+        w.beginPath();
+        w.rect(bounds.x, bounds.y, bounds.width, bounds.height);
+        w.clip();
+        w.drawImage(refracted, 0, 0);
+      }
+      w.restore();
+    }
     // mask: clip to (or around) another item's shape, on the canvas
     const tmk = textMaskOf(project, it, t);
     const mo = tmk ? null : maskOutline(project, it, t);
@@ -1477,11 +1544,13 @@ async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number
       w.clip(p, mo.invert ? "evenodd" : "nonzero");
     }
     const drawAll = async (g: Ctx) => {
-      for (const c of repeatCopies(project, it, t)) await drawItem(g, it, c.s, c.t, rs);
-      for (const b of blurTrail(project, it, t)) await drawItem(g, it, { ...b.s, opacity: b.s.opacity * alpha * b.a }, b.t, rs);
+      const lens = !!glassFx && glassFx.amount > 0 && ["shape", "rect", "ellipse", "star", "text"].includes(it.kind);
+      const lensItem = lens ? { ...it, fill: "transparent", color: "transparent", textFill: undefined, textGradient: undefined, textBg: undefined, textShadow: undefined, stroke: undefined } : it;
+      for (const c of repeatCopies(project, it, t)) await drawItem(g, lensItem, c.s, c.t, rs);
+      for (const b of blurTrail(project, it, t)) await drawItem(g, lensItem, { ...b.s, opacity: b.s.opacity * alpha * b.a }, b.t, rs);
       const path = it.kind === "text" && (it.onPath || it.follow) ? pathGlyphs(project, resolveItem(it, t - it.start), t, rs.sans) : null;
       if (path) await drawPathTextItem(g, resolveItem(it, t - it.start), s, path, t - it.start, rs);
-      else await drawItem(g, it, s, t, rs, it.onPath ? pathPlace(project, it, t) : null);
+      else await drawItem(g, lensItem, s, t, rs, it.onPath ? pathPlace(project, it, t) : null);
     };
     if (tmk) {
       // a text mask: draw the item on its own sheet, then keep it only inside (or outside) the letters

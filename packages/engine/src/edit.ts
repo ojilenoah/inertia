@@ -439,6 +439,25 @@ export function ensureMainCamera(project: Project) {
     camera.start = 0;
     camera.end = project.duration;
   }
+  // Main Camera is permanent and contains no normal scene items.
+  for (const misplaced of project.items.filter((it) => it.trackId === track!.id && it.kind !== "camera")) {
+    let target = project.tracks.find((tr) =>
+      tr.id !== track!.id &&
+      tr.name !== "Camera Shots" &&
+      tr.name !== "Audio" &&
+      tr.kind !== "group" &&
+      tr.kind !== "audio" &&
+      rowFree(project, tr.id, misplaced.start, misplaced.end, misplaced.id)
+    );
+    if (!target) {
+      let n = 1;
+      while (project.tracks.some((tr) => tr.id === `V${n}`)) n++;
+      target = { id: `V${n}`, name: `Track ${n}`, kind: "video" };
+      const cameraIndex = project.tracks.indexOf(track!);
+      project.tracks.splice(cameraIndex + 1, 0, target);
+    }
+    misplaced.trackId = target.id;
+  }
 }
 
 /** Audio clips stay in separate tracks, grouped under one collapsible Audio header at the bottom. */
@@ -682,9 +701,15 @@ export function placeItem(project: Project, _kind: "video" | "audio", s: Seconds
     return { trackId: tr.id, lane: 0 };
   }
   // any track takes any item (sounds included)
-  const pref = preferTrackId ? project.tracks.find((t) => t.id === preferTrackId && t.kind !== "group") : undefined;
+  const reservedTrack = (t: Track) =>
+    t.name !== "Camera" &&
+    t.name !== "Camera Shots" &&
+    t.name !== "Audio" &&
+    t.kind !== "group" &&
+    t.kind !== "audio";
+  const pref = preferTrackId ? project.tracks.find((t) => t.id === preferTrackId && reservedTrack(t)) : undefined;
   if (pref && rowFree(project, pref.id, s, e)) return { trackId: pref.id, lane: 0 };
-  const rows = project.tracks.filter((t) => t.kind !== "group" && !t.parent);
+  const rows = project.tracks.filter((t) => reservedTrack(t) && !t.parent);
   const free = rows.find((t) => rowFree(project, t.id, s, e));
   if (free) return { trackId: free.id, lane: 0 };
   if (rows.length) return { trackId: insertRow(project, rows[0].id, false), lane: 0 };

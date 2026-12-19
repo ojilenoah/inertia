@@ -44,6 +44,13 @@ import { Fader } from "./Fader";
 import { useStacked } from "./layout";
 
 const st = () => useStore.getState();
+const GLASS_PRESETS = [
+  ["clear", "Clear lens", { refr: 45, bevel: 45, frost: 0, aberration: 0.04, tint: 0, magnify: 1, rimLight: 0.12, highlight: 0.7, edge: 0.3 }],
+  ["frosted", "Frosted pane", { refr: 20, bevel: 30, frost: 3, aberration: 0, tint: 0.12, magnify: 1, rimLight: 0.1, highlight: 0.5, edge: 0.25 }],
+  ["liquid", "Liquid glass", { refr: 65, bevel: 60, frost: 0.6, aberration: 0.06, tint: 0.04, magnify: 1, rimLight: 0.14, highlight: 0.8, edge: 0.35 }],
+  ["concave", "Concave", { refr: -50, bevel: 50, frost: 0, aberration: 0.04, tint: 0, magnify: 1, rimLight: 0.1, highlight: 0.6, edge: 0.3 }],
+  ["magnifier", "Magnifier", { refr: 25, bevel: 70, frost: 0, aberration: 0.03, tint: 0, magnify: 1.8, rimLight: 0.12, highlight: 0.8, edge: 0.45 }],
+] as const;
 export const FONTS = [
   "Geist", "Inter", "Manrope", "Sora", "Poppins", "Montserrat", "Space Grotesk", "Unbounded", "Syne",
   "Archivo Black", "Anton", "Bebas Neue", "Oswald", "Righteous",
@@ -360,6 +367,7 @@ function ItemFxSection({ item, canvas }: { item?: Item; canvas?: boolean }) {
       <div className="psub">{canvas ? "Effects on the whole frame" : "Item effects"}</div>
       <div className="fxgrid">
         {ITEM_FX.map((x) => {
+          if (x.kind === "glass" && (canvas || !item || !["text", "shape", "rect", "ellipse", "star"].includes(item.kind))) return null;
           const on = list.some((f) => f.kind === x.kind);
           return (
             <button key={x.kind} className={on ? "on" : ""} title={x.hint}
@@ -400,6 +408,13 @@ function ItemFxSection({ item, canvas }: { item?: Item; canvas?: boolean }) {
               <button title={f.off ? "Turn on" : "Turn off"} onClick={() => upd((g) => { g.off = !g.off; }, true)}>{f.off ? "Off" : "On"}</button>
               <button title="Remove" onClick={() => setFx((fx) => { fx.splice(i, 1); })}>×</button>
             </div>
+            {f.kind === "glass" && (
+              <div className="glasspresets" role="group" aria-label="Liquid glass presets">
+                {GLASS_PRESETS.map(([id, label, opts]) => (
+                  <button key={id} title={label} onClick={() => upd((g) => { g.opts = { ...g.opts, ...opts }; }, true)}>{label}</button>
+                ))}
+              </div>
+            )}
             <Row label={f.keys?.length ? "Amount here" : "Amount"}><Slider value={item && !canvas ? fxAmountAt(f, st().t - item.start) : canvas ? amountAt(f, st().t) : f.amount} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`}
               onChange={(v) => { if (canvas) { edit((d) => setCanvasFxAmount(d, f.id, st().t, v), false); return; } if (!item) { upd((g) => { g.amount = v; }); return; } edit((d) => {
                 const ui = st().ui;
@@ -993,7 +1008,7 @@ export function EditPanel() {
   const [textTab, setTextTab] = useState<"type" | "fonts" | "colour" | "box" | "tricks">("type");
   // Position card: position & size | 3D · Effects card: effects | opacity & blend
   const [posTab, setPosTab] = useState<"pos" | "3d" | "pin">("pos");
-  const [fxTab, setFxTab] = useState<"fx" | "blend">("fx");
+  const [fxTab, setFxTab] = useState<"fx" | "blend">(panel?.section === "opacity" ? "blend" : "fx");
   // opened straight on the part asked for (the old Rotate and Opacity cards open their tab)
   useEffect(() => {
     if (panel?.section === "rotate") setPosTab("3d"); else if (panel?.section === "transform") setPosTab("pos");
@@ -1679,6 +1694,7 @@ export function EditPanel() {
         const L = (k: keyof typeof NO_LOOK, label: string, max: number) => (
           <Row label={label}><Slider value={lookAt(item, t - item.start)[k]} min={0} max={max} step={k === "blur" ? 0.5 : 1} onChange={(v) => setF((it) => { setLook(it, k, st().t, v); }, false)} /></Row>
         );
+        const glass = item.fx?.find((f) => f.kind === "glass");
         return (
           <>
             <div className="atabs2" role="tablist">
@@ -1693,6 +1709,48 @@ export function EditPanel() {
             </>}
             {fxTab === "blend" && <>
             <Row label="Opacity" kf={kf(["opacity"])}><Slider value={P("opacity").get()} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => P("opacity").set(v)} /></Row>
+            {["text", "shape", "rect", "ellipse", "star"].includes(item.kind) && (
+              <div className="glasspresets" role="group" aria-label="Liquid glass">
+                <button onClick={() => {
+                  const add = () => edit((d) => {
+                    const it = d.items.find((q) => q.id === item.id);
+                    if (!it) return;
+                    it.fx = JSON.parse(JSON.stringify(it.fx ?? []));
+                    it.fx = it.fx!.filter((f) => f.kind !== "glass");
+                    it.fx.push({ id: uid("fx"), kind: "glass", amount: 0.8, opts: { ...GLASS_PRESETS[2][2], tintColor: "#ffffff" } });
+                  });
+                  add();
+                }}>Add Liquid glass</button>
+                {glass && GLASS_PRESETS.map(([id, label, opts]) => (
+                  <button key={id} title={label} onClick={() => setF((it) => {
+                    const fx = it.fx?.find((entry) => entry.id === glass.id);
+                    if (fx) fx.opts = { ...fx.opts, ...opts };
+                  }, true)}>{label}</button>
+                ))}
+              </div>
+            )}
+            {glass && <div className="fxcard glassblend">
+              <div className="fxhead"><b>Liquid glass</b></div>
+              <Row label={glass.keys?.length ? "Amount here" : "Amount"}>
+                <Slider value={fxAmountAt(glass, t - item.start)} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => setF((it) => setFxAmount(it, glass.id, t - it.start, v), false)} />
+              </Row>
+              {ITEM_FX.find((effect) => effect.kind === "glass")!.opts.map((option) => (
+                <Row key={option.key} label={option.label}>
+                  {option.color
+                    ? <Color value={itemFxOpt<string>(glass, option.key)} onChange={(color) => color && setF((it) => {
+                      const fx = it.fx?.find((entry) => entry.id === glass.id);
+                      if (fx) fx.opts = { ...fx.opts, [option.key]: color };
+                    }, false)} />
+                    : <Slider value={itemFxOpt<number>(glass, option.key)} min={option.min!} max={option.max!} step={option.step}
+                      fmt={(v) => option.unit ? `${Math.round(v * 100) / 100}${option.unit}` : `${Math.round(v * 1000) / 1000}`}
+                      onChange={(value) => setF((it) => {
+                        const fx = it.fx?.find((entry) => entry.id === glass.id);
+                        if (fx) fx.opts = { ...fx.opts, [option.key]: value };
+                      }, false)} />}
+                </Row>
+              ))}
+            </div>}
             <div className="psub">Blend · how it mixes with what's under it</div>
             <div className="blends">
               {BLEND_GROUPS.map(([g, modes]) => (
