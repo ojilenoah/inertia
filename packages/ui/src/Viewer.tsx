@@ -130,14 +130,15 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
 function VideoFace({ item, time }: { item: Item; time: number }) {
   const url = useMediaURL(item.src);
   const ref = useRef<HTMLVideoElement>(null);
-  const src = useVideoSource(item.src);
   const playing = useStore((s) => s.playing);
-  const exact = !!src && (!playing || !!item.reverse);
-  useMediaSync(ref, item, url, !!src, time);
+  const exactWanted = !playing || !!item.reverse;
+  const src = useVideoSource(item.src, exactWanted);
+  const exact = !!src && exactWanted;
+  useMediaSync(ref, item, url, exact, time);
   const look: React.CSSProperties = { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: item.fit === "contain" ? "contain" : "cover", transform: `translate(${item.imgX ?? 0}%, ${item.imgY ?? 0}%) scale(${item.imgZoom ?? 1})` };
   if (!url) return <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#888", font: "500 28px var(--mono)" }}>Loading video…</div>;
   return <>
-    <video ref={ref} src={url} playsInline preload="auto" style={look} />
+    <video ref={ref} src={url} playsInline preload="metadata" style={look} />
     {src && <ExactFrame src={src} time={mediaTime(item, time - item.start, src.dur)} active={exact} style={look} />}
   </>;
 }
@@ -514,7 +515,7 @@ function useVideoFrame(src: string | undefined, item: Item, time: number): { url
   const v = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     if (!url) return;
-    const el = document.createElement("video"); el.muted = true; el.playsInline = true; el.preload = "auto"; el.src = url; v.current = el;
+    const el = document.createElement("video"); el.muted = true; el.playsInline = true; el.preload = "metadata"; el.src = url; v.current = el;
     return () => { el.removeAttribute("src"); el.load(); v.current = null; };
   }, [url]);
   useEffect(() => {
@@ -624,6 +625,9 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
   const pinH = raw.kind === "line" || raw.kind === "motion" || (raw.pinMode === "shape" && RESHAPABLE(raw)) ? null : pinHAt(raw, local);
   const style: React.CSSProperties = {
     left: s.x - item.w / 2, top: s.y - item.h / 2, width: item.w, height: item.h,
+    borderRadius: item.kind === "rect" || item.kind === "image" || item.kind === "video"
+      ? Math.min(item.radius ?? 0, item.w / 2, item.h / 2)
+      : undefined,
     // flat items get a 2D transform (and no 3D layer), so their edges stay crisp however big they get
     transform: (isFlat(s) ? `rotate(${s.rz}deg) scale(${s.scale})` : xf(s)) + (pinH ? ` ${pinCSS(pinH)}` : ""), opacity: glassLens && item.kind === "text" ? 0 : s.opacity,
     ...(isFlat(s) ? { transformStyle: "flat", ["--bf" as string]: "visible", ["--backd" as string]: "none" } : {}),

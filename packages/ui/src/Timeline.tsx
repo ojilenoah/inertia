@@ -2136,22 +2136,38 @@ function Filmstrip({ item, w, h }: { item: Item; w: number; h: number }) {
   const len = item.end - item.start;
   useEffect(() => {
     let live = true;
-    const run = setTimeout(async () => {
-      const src = await videoSource(item.src);
-      const c = ref.current;
-      if (!src || !c || !live || w < 4 || h < 4) return;
-      const dpr = Math.min(2, devicePixelRatio || 1), cw = Math.max(8, h * (src.w / src.h));
-      const vis = Math.min(w, 6000); // very long clips: only the first stretch (it's off screen past that anyway)
-      c.width = Math.round(vis * dpr); c.height = Math.round(h * dpr);
-      const g = c.getContext("2d")!;
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const n = Math.ceil(vis / cw);
-      const slots = Array.from({ length: n }, (_, i) => thumbTime(mediaTimeE(item, Math.min(len, ((i + 0.5) * cw * len) / w), src.dur)));
-      await thumbs(item.src!, slots, Math.round(h * dpr), (tt, f) => {
-        slots.forEach((s2, i) => { if (s2 === tt) g.drawImage(f.img, i * cw, 0, cw, h); });
-      }, () => live);
-    }, 180);
-    return () => { live = false; clearTimeout(run); };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let observer: IntersectionObserver | undefined;
+    const start = () => {
+      timer = setTimeout(async () => {
+        const src = await videoSource(item.src);
+        const c = ref.current;
+        if (!src || !c || !live || w < 4 || h < 4) return;
+        const dpr = Math.min(2, devicePixelRatio || 1);
+        const vis = Math.min(w, 6000);
+        c.width = Math.round(vis * dpr); c.height = Math.round(h * dpr);
+        const g = c.getContext("2d")!;
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+        const count = Math.min(mobile ? 24 : 48, Math.max(1, Math.ceil(vis / Math.max(8, h * (src.w / src.h)))));
+        const cellWidth = vis / count;
+        const slots = Array.from({ length: count }, (_, i) => thumbTime(mediaTimeE(item, Math.min(len, ((i + 0.5) * len) / count), src.dur)));
+        await thumbs(item.src!, slots, Math.round(h * dpr), (tt, f) => {
+          slots.forEach((slot, i) => { if (slot === tt) g.drawImage(f.img, i * cellWidth, 0, cellWidth, h); });
+        }, () => live);
+      }, 180);
+    };
+    const canvas = ref.current;
+    if (canvas && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer?.disconnect();
+          start();
+        }
+      }, { rootMargin: "160px" });
+      observer.observe(canvas);
+    } else start();
+    return () => { live = false; observer?.disconnect(); if (timer) clearTimeout(timer); };
   }, [item.src, w, h, len, item.mediaOffset, item.speed, item.reverse]);
   return <canvas ref={ref} className="film" style={{ width: Math.min(w, 6000), height: h }} aria-hidden="true" />;
 }

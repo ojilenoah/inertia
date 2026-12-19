@@ -52,7 +52,7 @@ export class VideoSource {
     if (!s) { s = new CanvasSink(this.track, { width: w, height: h, fit: "fill" }); this.sinks.set(key, s); }
     return s;
   }
-  cache(maxSide: number, max = 36): FrameCache {
+  cache(maxSide: number, max = 8): FrameCache {
     const [w, h] = this.size(maxSide), key = `${w}x${h}`;
     let c = this.caches.get(key);
     if (!c) { c = new FrameCache(max); this.caches.set(key, c); }
@@ -101,11 +101,13 @@ export function videoSource(id: string | undefined): Promise<VideoSource | null>
  */
 export class FrameLane {
   private pending: number | null = null;
+  private wanted: number | null = null;
   private running = false;
   private dead = false;
   constructor(private src: VideoSource, private maxSide: number, private deliver: (f: Frame, wanted: number) => void) {}
   request(t: number) {
     if (this.dead) return;
+    this.wanted = t;
     const hit = this.src.cache(this.maxSide).get(this.src.clamp(t));
     if (hit) { this.pending = null; this.deliver(hit, t); return; }
     this.pending = t;
@@ -116,11 +118,15 @@ export class FrameLane {
     while (this.pending != null && !this.dead) {
       const t = this.pending; this.pending = null;
       const f = await this.src.frameAt(t, this.maxSide);
-      if (f && !this.dead && (this.pending == null || covers(f, this.src.clamp(this.pending)))) this.deliver(f, t);
+      const wanted = this.wanted;
+      if (f && !this.dead && wanted != null) {
+        if (covers(f, this.src.clamp(wanted))) this.deliver(f, wanted);
+        else if (this.pending == null && !this.src.cache(this.maxSide).get(this.src.clamp(wanted))) this.pending = wanted;
+      }
     }
     this.running = false;
   }
-  stop() { this.dead = true; this.pending = null; }
+  stop() { this.dead = true; this.pending = null; this.wanted = null; }
 }
 
 /**
@@ -161,6 +167,7 @@ export class Reader {
 
 /* ---------------- filmstrip thumbnails ---------------- */
 const thumbCache = new Map<string, Frame>();
+const MAX_THUMB_CACHE = 600;
 const THUMB_STEP = 0.25; // thumbnails are kept for every quarter second of the file
 /**
  * Small frames (height `h`) for each time in `times` (seconds into the file), decoded in one sorted pass.
@@ -173,7 +180,11 @@ export async function thumbs(id: string, times: number[], h: number, got: (t: nu
   const key = (t: number) => `${id}|${maxSide}|${t}`;
   const want = [...new Set(times.map((t) => Math.round(src.clamp(t) / THUMB_STEP) * THUMB_STEP))].sort((a, b) => a - b);
   const todo: number[] = [];
-  for (const t of want) { const f = thumbCache.get(key(t)); if (f) got(t, f); else todo.push(t); }
+  for (const t of want) {
+    const f = thumbCache.get(key(t));
+    if (f) { thumbCache.delete(key(t)); thumbCache.set(key(t), f); got(t, f); }
+    else todo.push(t);
+  }
   if (!todo.length) return true;
   const sink = src.sink(maxSide);
   let i = 0;
@@ -183,9 +194,9 @@ export async function thumbs(id: string, times: number[], h: number, got: (t: nu
     if (!c) continue;
     const f = toFrame(c);
     thumbCache.set(key(t), f);
+    while (thumbCache.size > MAX_THUMB_CACHE) thumbCache.delete(thumbCache.keys().next().value!);
     got(t, f);
   }
-  if (thumbCache.size > 1500) { const ks = [...thumbCache.keys()].slice(0, 500); ks.forEach((k) => thumbCache.delete(k)); }
   return true;
 }
 export const thumbTime = (t: number) => Math.round(t / THUMB_STEP) * THUMB_STEP;
