@@ -16,7 +16,7 @@ import { PinEditor } from "./PinEdit";
 import { TrackOverlay } from "./TrackOverlay";
 import { measurer, morphLayout } from "./textmorph";
 import { groupOf, groupValues, itemState, itemsInGroup, ownValue, pieceFx, setValue, splitPieces, textAnimOf, textUnit } from "@moshion/engine";
-import { prop } from "./EditTools";
+import { pickedProp, prop } from "./EditTools";
 import { useStore } from "./store";
 import { Icon } from "./Icon";
 import { Gizmo3D, RotationGimbal } from "./Gizmo";
@@ -43,6 +43,9 @@ import { depthStep, itemOutline, lookShadows, maskClipPath, maskFollowers, maskI
  * A video clip. Playing forwards, the <video> element plays it (with its sound); paused, scrubbing or playing
  * backwards, the video engine draws the exact frame for the playhead over it (the same frame the export uses).
  */
+const modelPixelRatio = (scale: number) =>
+  Math.min(2, Math.max(1, window.devicePixelRatio || 1) * Math.sqrt(Math.max(1, Math.abs(scale))));
+
 function ModelItemView({ item, state, style, selected }: { item: Item; state: ItemState; style: React.CSSProperties; selected?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const viewport = useRef<Awaited<ReturnType<typeof createModelViewport>> | null>(null);
@@ -50,7 +53,6 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
   const [error, setError] = useState<string | null>(null);
   latest.current = { item, state, selected };
   const signature = item.model ? `${item.model.format}:${item.model.files.map((file) => file.id).join("|")}` : "";
-
   useEffect(() => {
     let cancelled = false;
     const target = canvas.current;
@@ -61,7 +63,7 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
       if (cancelled) { view.dispose(); return; }
       viewport.current = view;
       const current = latest.current;
-      view.render(current.item, current.state, Math.min(2, window.devicePixelRatio || 1), current.selected);
+      view.render(current.item, current.state, modelPixelRatio(current.state.scale), current.selected);
     }).catch((e: unknown) => {
       if (!cancelled) setError(e instanceof Error ? e.message : String(e));
     });
@@ -69,8 +71,35 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
   }, [item.id, signature]);
 
   useEffect(() => {
-    viewport.current?.render(item, state, Math.min(2, window.devicePixelRatio || 1), selected);
+    viewport.current?.render(item, state, modelPixelRatio(state.scale), selected);
   }, [item, state.x, state.y, state.z, state.rx, state.ry, state.rz, state.scale, state.opacity, item.w, item.h, selected]);
+
+  const startScale = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!selected || e.button !== 0) return;
+    const handle = viewport.current?.scaleDragAt(e.clientX, e.clientY);
+    if (!handle) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const scale = pickedProp(item.id, undefined, "scale");
+    const initialScale = scale.get();
+    const startX = e.clientX, startY = e.clientY, pointerId = e.pointerId;
+    useStore.getState().checkpoint();
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const progress = ((ev.clientX - startX) * handle.directionX + (ev.clientY - startY) * handle.directionY) / handle.radius;
+      const factor = Math.max(0.02, 1 + progress * (ev.shiftKey ? 0.2 : 1));
+      scale.set(Math.sign(initialScale || 1) * Math.max(0.02, Math.abs(initialScale) * factor));
+    };
+    const finish = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
 
   const margin = `${(1 - MODEL_CANVAS_SCALE) * 50}%`;
   const canvasSize = `${MODEL_CANVAS_SCALE * 100}%`;
@@ -82,7 +111,11 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
       borderRadius: 0,
       overflow: "visible",
     }}>
-      <canvas ref={canvas} style={{ position: "absolute", left: margin, top: margin, display: "block", width: canvasSize, height: canvasSize, pointerEvents: "auto" }} />
+      <canvas ref={canvas} aria-label="3D model viewport; drag a blue bounds edge to scale"
+        onPointerDown={startScale}
+        onPointerMove={(e) => { if (!e.buttons) e.currentTarget.style.cursor = selected && viewport.current?.scaleDragAt(e.clientX, e.clientY) ? "nwse-resize" : ""; }}
+        onPointerLeave={(e) => { if (!e.buttons) e.currentTarget.style.cursor = ""; }}
+        style={{ position: "absolute", left: margin, top: margin, display: "block", width: canvasSize, height: canvasSize, pointerEvents: "auto" }} />
       {error && <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", padding: 8, color: "#b42318", background: "#ffffffdd", fontSize: 12, textAlign: "center" }}>{error}</span>}
     </div>
   );
@@ -2028,8 +2061,10 @@ export function Viewer() {
               const next = cur === "2d" ? "3d" : cur === "3d" ? (PINNABLE(sel) ? "pin" : "2d") : "2d";
               const tip = { "2d": "Back to 2D", "3d": "Switch to 3D: rotate on every axis with the gimbal", pin: "Corner pin: drag each corner on its own" }[next];
               // the same spot as always, right beside the rotate stick (it follows the item there), but upright and one size
-              const sk = k * Math.max(0.02, Math.abs(selState.scale));
-              const [cx, cy] = screenPoint(selState, 23 / sk, -sel.h / 2 - 40 / sk);
+              const modelFrame = sel.kind === "model";
+              const sk = k * Math.max(0.02, Math.abs(modelFrame ? 1 : selState.scale));
+              const knobState = modelFrame ? { ...selState, rx: 0, ry: 0, rz: 0, scale: 1 } : selState;
+              const [cx, cy] = screenPoint(knobState, 23 / sk, -sel.h / 2 - 40 / sk);
               return (
                 <button className={"modeknob" + (cur !== "2d" ? " on" : "")} title={tip} aria-label={tip}
                   style={{ left: cx - 11 / k, top: cy - 11 / k }}

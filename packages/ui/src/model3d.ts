@@ -15,6 +15,7 @@ type ThreeRuntime = typeof import("three");
 export type ModelViewport = {
   canvas: HTMLCanvasElement;
   render(item: Item, state: ItemState, pixelRatio?: number, showBounds?: boolean): void;
+  scaleDragAt(clientX: number, clientY: number): { directionX: number; directionY: number; radius: number } | null;
   dispose(): void;
 };
 
@@ -135,17 +136,27 @@ export async function createModelViewport(canvas: HTMLCanvasElement, model: Mode
   const bounds = template.bounds.clone();
   const size = bounds.getSize(new runtime.Vector3());
   const center = bounds.getCenter(new runtime.Vector3());
-  object.position.sub(center);
   const diameter = Math.max(size.length(), 1e-3);
-  const sourceScale = object.scale.clone();
   const root = new runtime.Group();
-  root.add(object);
+  const centered = new runtime.Group();
+  centered.position.copy(center).multiplyScalar(-1);
+  centered.add(object);
+  root.add(centered);
   const cageSide = Math.max(size.x, size.y, size.z, 1e-3) * 0.02;
   const cageGeometry = new runtime.EdgesGeometry(new runtime.BoxGeometry(
     Math.max(size.x, cageSide),
     Math.max(size.y, cageSide),
     Math.max(size.z, cageSide),
   ));
+  const cageSize = [Math.max(size.x, cageSide), Math.max(size.y, cageSide), Math.max(size.z, cageSide)] as const;
+  const cageCorners = Array.from({ length: 8 }, (_, index) => new runtime.Vector3(
+    index & 1 ? cageSize[0] / 2 : -cageSize[0] / 2,
+    index & 2 ? cageSize[1] / 2 : -cageSize[1] / 2,
+    index & 4 ? cageSize[2] / 2 : -cageSize[2] / 2,
+  ));
+  const cageEdgeIndices: [number, number][] = [];
+  for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) cageEdgeIndices.push([i, i | bit]);
+  let projectedEdges: [{ x: number; y: number }, { x: number; y: number }][] = [];
   const cageMaterial = new runtime.LineBasicMaterial({ color: 0x3e63dd, transparent: true, opacity: 0.9, depthTest: false });
   const cage = new runtime.LineSegments(cageGeometry, cageMaterial);
   cage.renderOrder = 10;
@@ -175,14 +186,42 @@ export async function createModelViewport(canvas: HTMLCanvasElement, model: Mode
       const halfViewHeight = MODEL_CAMERA_DISTANCE * Math.tan(camera.fov * Math.PI / 360);
       const fitDiameter = 2 * Math.min(halfViewHeight, halfViewHeight * camera.aspect) * (0.8 / MODEL_CANVAS_SCALE);
       const fitScale = fitDiameter / diameter;
-      object.scale.copy(sourceScale).multiplyScalar(fitScale);
-      cage.scale.setScalar(fitScale);
+      root.scale.setScalar(fitScale);
       const radians = Math.PI / 180;
       root.rotation.set(-state.rx * radians, state.ry * radians, -state.rz * radians, "XYZ");
-      root.scale.setScalar(1);
       root.position.z = 0;
       cage.visible = showBounds;
+      root.updateMatrixWorld(true);
+      camera.updateMatrixWorld(true);
+      const points = cageCorners.map((corner) => {
+        const point = corner.clone().applyMatrix4(root.matrixWorld).project(camera);
+        return { x: (point.x + 1) * width * MODEL_CANVAS_SCALE / 2, y: (1 - point.y) * height * MODEL_CANVAS_SCALE / 2 };
+      });
+      projectedEdges = cageEdgeIndices.map(([a, b]) => [points[a], points[b]]);
       renderer.render(scene, camera);
+    },
+    scaleDragAt(clientX, clientY) {
+      if (!projectedEdges.length || !lastWidth || !lastHeight) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const localWidth = lastWidth * MODEL_CANVAS_SCALE, localHeight = lastHeight * MODEL_CANVAS_SCALE;
+      const scaleX = rect.width / localWidth, scaleY = rect.height / localHeight;
+      const pointerX = (clientX - rect.left) / scaleX, pointerY = (clientY - rect.top) / scaleY;
+      let nearest: { x: number; y: number; distance: number } | null = null;
+      for (const [a, b] of projectedEdges) {
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const length2 = dx * dx + dy * dy;
+        const t = length2 ? Math.max(0, Math.min(1, ((pointerX - a.x) * dx + (pointerY - a.y) * dy) / length2)) : 0;
+        const x = a.x + dx * t, y = a.y + dy * t;
+        const distance = Math.hypot((pointerX - x) * scaleX, (pointerY - y) * scaleY);
+        if (!nearest || distance < nearest.distance) nearest = { x, y, distance };
+      }
+      if (!nearest || nearest.distance > 12) return null;
+      const radiusX = (nearest.x - localWidth / 2) * scaleX;
+      const radiusY = (nearest.y - localHeight / 2) * scaleY;
+      const radius = Math.hypot(radiusX, radiusY);
+      if (radius < 12) return null;
+      return { directionX: radiusX / radius, directionY: radiusY / radius, radius };
     },
     dispose() {
       renderer.dispose();
