@@ -9,7 +9,7 @@ export type Side = "left" | "right";
 export type Tool = "select" | "blade" | "ripple";
 export type GraphMode = "value" | "timing";
 export type Section = "exact";
-export type PanelSection = "animate" | "text" | "fill" | "transform" | "rotate" | "opacity" | "effects" | "keys" | "layer" | "group" | "scene" | "motion" | "shape" | "line" | "media" | "chart" | "particles" | "bento" | "mask" | "track";
+export type PanelSection = "animate" | "text" | "fill" | "transform" | "rotate" | "opacity" | "effects" | "keys" | "layer" | "group" | "scene" | "motion" | "shape" | "line" | "media" | "chart" | "particles" | "bento" | "ruler" | "mask" | "track";
 export type View = "home" | "edit" | "nodes" | "board";
 
 /** Picked keyframes: for each clip, the times (the item's own) that are picked. */
@@ -38,7 +38,7 @@ export interface UIState {
   tool: Tool;
   graph: boolean;
   /** Which curve the keyframe graph edits: "pos" is position as a whole. */
-  graphProp: Prop | "pos" | "along" | "gap";
+  graphProp: Prop | "pos" | "along" | "gap" | "ruler";
   /** Keyframe graph: actual values or normalized time progress. */
   graphMode: GraphMode;
   hdrW: number;

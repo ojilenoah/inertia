@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 import type { Background, BentoRegion, BentoSpec, Bezier, Ease, EaseName, InOutKind, Item, ItemAnim, ItemSceneLook, ItemSceneLookKind, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
-import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape } from "@moshion/engine";
+import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape, RULER_DEFAULTS } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
 import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, setColor, setNum, setRangeColor, setRangeFont } from "@moshion/engine";
 import type { ItemFx } from "@moshion/engine";
-import { motionTimes, rowBelow } from "@moshion/engine";
+import { motionTimes, rowBelow, rowFree } from "@moshion/engine";
 import { bentoAt, removeBentoDivider, setBento, SHAPES_LIST, motionBlocks, setShape, shapeAt, strokeFor } from "@moshion/engine";
 import type { LineSpec, ShapeSpec } from "@moshion/engine";
 import { ShapeIcon } from "./Shapes";
@@ -134,6 +134,31 @@ function FontPicker({ value, onChange, compact = false }: { value: string; onCha
 }
 const SW = ["#000000", "#FFFFFF", "#E0571A", "#F4C400", "#3A5BFF", "#7B4DFF", "#1F9D63", "#D9338A"];
 
+function addRulerValueKey(item: Item, local: number) {
+  const keys = (item.numKeys ??= {}).rulerValue ??= [];
+  const value = numAt(item, "rulerValue", local);
+  if (!keys.length && local > 1e-4) keys.push({ t: 0, v: item.rulerValue ?? 0, ease: "ease" });
+  const hit = keys.find((key) => Math.abs(key.t - local) < 1e-3);
+  if (hit) hit.v = value;
+  else { keys.push({ t: local, v: value, ease: "ease" }); keys.sort((a, b) => a.t - b.t); }
+}
+
+function toggleRulerValueKey(item: Item, absoluteTime: number) {
+  const local = Math.min(Math.max(absoluteTime - item.start, 0), item.end - item.start);
+  const snapped = keyAt(keyTimes(item), local) ?? local;
+  const keys = item.numKeys?.rulerValue;
+  const hit = keys?.find((key) => Math.abs(key.t - snapped) < 1e-3);
+  if (hit && keys) {
+    keys.splice(keys.indexOf(hit), 1);
+    if (!keys.length) {
+      item.rulerValue = hit.v;
+      delete item.numKeys!.rulerValue;
+    }
+    return;
+  }
+  addRulerValueKey(item, snapped);
+}
+
 /* ======================= floating bar above the selected item ======================= */
 
 const SECTIONS: { id: PanelSection; label: string; icon: string; when?: (it: Item, grouped: boolean) => boolean }[] = [
@@ -141,8 +166,9 @@ const SECTIONS: { id: PanelSection; label: string; icon: string; when?: (it: Ite
   { id: "text", label: "Text", icon: "type", when: (it) => it.kind === "text" || !!it.text },
   { id: "shape", label: "Shape", icon: "shapes", when: (it) => ["shape", "rect", "ellipse", "star"].includes(it.kind) && !it.line?.closed },
   { id: "bento", label: "Bento grid", icon: "grid", when: (it) => it.kind === "bento" },
+  { id: "ruler", label: "Ruler", icon: "grid", when: (it) => it.kind === "ruler" },
   { id: "line", label: "Line", icon: "line", when: (it) => it.kind === "line" || !!it.line },
-  { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !["text", "line", "chart", "particles", "bento", "model"].includes(it.kind) },
+  { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !["text", "line", "chart", "particles", "bento", "ruler", "model"].includes(it.kind) },
   { id: "transform", label: "Position, size & 3D", icon: "cube" },
   { id: "effects", label: "Effects, opacity & blend", icon: "sparkle" },
   { id: "layer", label: "Layer", icon: "layers" },
@@ -195,6 +221,7 @@ export function TrackBar() {
         const local = onKey ?? Math.min(Math.max(t - it.start, 0), it.end - it.start);
         for (const p of animated.length ? animated : KEY_DEFAULT) addKey(it, p, local);
         keyLookAndText(it, local);
+        if (it.kind === "ruler") addRulerValueKey(it, local);
       });
       st().toast(onKey != null ? "Already a keyframe here · it was refreshed" : "Keyframe added · move or change the item at other times to animate it");
     } else if (group) {
@@ -1175,7 +1202,7 @@ export function EditPanel() {
   );
 
   const titles: Record<PanelSection, string> = {
-    animate: "Animate", text: "Text", fill: "Fill & border", transform: "Position, size & 3D", rotate: "Position, size & 3D", motion: "Motion path", shape: "Shape", bento: "Bento grid", line: "Line", opacity: "Opacity & blend",
+    animate: "Animate", text: "Text", fill: "Fill & border", transform: "Position, size & 3D", rotate: "Position, size & 3D", motion: "Motion path", shape: "Shape", bento: "Bento grid", ruler: "Ruler", line: "Line", opacity: "Opacity & blend",
     effects: "Effects", keys: "Keyframes", layer: "Layer", group: "Group", scene: "Canvas", media: "Sound & speed", chart: "Chart", particles: "Particles", mask: "Mask", track: "Motion tracking",
   };
 
@@ -1641,6 +1668,44 @@ export function EditPanel() {
             {!!item.stroke?.width && <Row label="Colour"><Color value={item.stroke.color} onChange={(c) => setF((it) => { it.stroke = { width: it.stroke?.width ?? 2, color: c ?? "#111111" }; }, false)} /></Row>}
           </>
         );
+      case "ruler": {
+        const ruler = item.ruler ?? RULER_DEFAULTS;
+        const local = Math.min(Math.max(t - item.start, 0), item.end - item.start);
+        const valueKeys = item.numKeys?.rulerValue ?? [];
+        const hasValueKey = valueKeys.length > 0;
+        const valueKeyHere = keyAt(valueKeys.map((key) => key.t), local) != null;
+        const valueKey = <button className={"kf" + (hasValueKey ? " has" : "") + (valueKeyHere ? " on" : "")}
+          title={valueKeyHere ? "Remove the ruler value keyframe" : "Add a ruler value keyframe at the playhead"}
+          aria-label={valueKeyHere ? "Remove ruler value keyframe" : "Add ruler value keyframe"}
+          onClick={() => setF((it) => toggleRulerValueKey(it, st().t))}><i /></button>;
+        return (
+          <>
+            <Row label="Form"><Seg value={ruler.orientation} options={[["horizontal", "Horizontal"], ["vertical", "Vertical"], ["circular", "Circular"]]}
+              onChange={(v) => setF((it) => {
+                it.ruler = { ...(it.ruler ?? RULER_DEFAULTS), orientation: v as "horizontal" | "vertical" | "circular" };
+                const length = Math.max(it.w, it.h);
+                if (v === "horizontal") it.h = Math.min(it.h, 140);
+                else if (v === "vertical") it.w = Math.min(it.w, 140);
+                else it.w = it.h = Math.min(500, Math.max(280, length));
+              })} /></Row>
+            <Row label="Range"><span className="hsize" style={{ gap: 4 }}>
+              <Num label="Min" value={ruler.min} step={1} onChange={(v) => setF((it) => { const r = it.ruler ?? RULER_DEFAULTS; it.ruler = { ...r, min: Math.min(v, r.max - 0.1) }; })} />
+              <Num label="Max" value={ruler.max} step={1} onChange={(v) => setF((it) => { const r = it.ruler ?? RULER_DEFAULTS; it.ruler = { ...r, max: Math.max(v, r.min + 0.1) }; })} />
+            </span></Row>
+            <Row label="Major step"><Num label="step" value={ruler.majorStep} step={1} onChange={(v) => setF((it) => { const r = it.ruler ?? RULER_DEFAULTS; it.ruler = { ...r, majorStep: Math.max(0.1, Math.min(v, r.max - r.min)) }; })} /></Row>
+            <Row label="Minor ticks"><Slider value={ruler.minorTicks} min={1} max={10} step={1} onChange={(v) => setF((it) => { it.ruler = { ...(it.ruler ?? RULER_DEFAULTS), minorTicks: v }; }, false)} /></Row>
+            <Row label="Snap to stops"><Seg value={ruler.snap ? "snap" : "free"} options={[["snap", "Snap"], ["free", "Free"]]}
+              onChange={(v) => setF((it) => { it.ruler = { ...(it.ruler ?? RULER_DEFAULTS), snap: v === "snap" }; })} /></Row>
+            <Row label="Value" kf={valueKey}>
+              <Slider value={Math.min(ruler.max, Math.max(ruler.min, numAt(item, "rulerValue", t - item.start)))} min={ruler.min} max={ruler.max}
+                step={ruler.snap ? Math.max(0.1, ruler.majorStep) : 0.1} fmt={(v) => `${Number(v.toFixed(2))}`}
+                onChange={(v) => setF((it) => { setNum(it, "rulerValue", st().t, v); }, false)} />
+            </Row>
+            <Row label="Tick colour"><Color value={ruler.color} onChange={(c) => setF((it) => { it.ruler = { ...(it.ruler ?? RULER_DEFAULTS), color: c ?? RULER_DEFAULTS.color }; }, false)} /></Row>
+            <Row label="Highlight"><Color value={ruler.highlightColor} onChange={(c) => setF((it) => { it.ruler = { ...(it.ruler ?? RULER_DEFAULTS), highlightColor: c ?? RULER_DEFAULTS.highlightColor }; }, false)} /></Row>
+          </>
+        );
+      }
       case "rotate":
       case "transform":
         return (
@@ -1826,8 +1891,30 @@ export function EditPanel() {
       case "track": return <TrackBody item={item} />;
       case "media": {
         const local = t - item.start;
+        const sourceDuration = item.kind === "video" && item.src ? project.assets?.find((asset) => asset.id === item.src)?.dur : undefined;
+        const sourceLength = sourceDuration != null && Number.isFinite(sourceDuration) && sourceDuration > 0
+          ? Math.max(0, sourceDuration - (item.mediaOffset ?? 0)) / Math.max(0.0625, item.speed ?? 1)
+          : undefined;
+        const maxDuration = sourceLength != null && sourceLength > 0
+          ? Math.max(0.1, sourceLength)
+          : Math.max(0.1, project.duration - item.start, item.end - item.start);
+        const setVideoDuration = (duration: number) => edit((d) => {
+          const clip = d.items.find((candidate) => candidate.id === item.id);
+          if (!clip || clip.kind !== "video") return;
+          clip.end = clip.start + Math.max(0.1, Math.min(maxDuration, duration));
+          if (!rowFree(d, clip.trackId, clip.start, clip.end, clip.id)) {
+            clip.trackId = rowBelow(d, clip.trackId, clip.start, clip.end, clip.id);
+          }
+        });
         return (
           <>
+            {item.kind === "video" && <>
+              <Row label="Duration"><Num value={item.end - item.start} step={0.05} fmt={(v) => `${v.toFixed(2)}s`} parse={(v) => v} onChange={setVideoDuration} /></Row>
+              <div className="chips">
+                <button className="chip" disabled={sourceLength == null || sourceLength <= 0} onClick={() => sourceLength != null && setVideoDuration(sourceLength)}>Fit source</button>
+                <span className="psub">Clip length at current speed</span>
+              </div>
+            </>}
             <Row label="Volume"><Slider value={numAt(item, "volume", local)} min={0} max={2} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setF((it) => { setNum(it, "volume", st().t, v); }, false)} /></Row>
             <Row label="Fade in"><Slider value={item.fadeIn ?? 0} min={0} max={Math.min(5, item.end - item.start)} step={0.05} fmt={(v) => (v ? `${v.toFixed(2)}s` : "off")} onChange={(v) => setF((it) => { it.fadeIn = v || undefined; }, false)} /></Row>
             <Row label="Fade out"><Slider value={item.fadeOut ?? 0} min={0} max={Math.min(5, item.end - item.start)} step={0.05} fmt={(v) => (v ? `${v.toFixed(2)}s` : "off")} onChange={(v) => setF((it) => { it.fadeOut = v || undefined; }, false)} /></Row>

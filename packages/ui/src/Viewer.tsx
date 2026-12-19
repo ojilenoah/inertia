@@ -8,7 +8,7 @@ import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain,
 import type { Layer } from "@moshion/engine";
 import { BentoView, ChartView, ParticlesView } from "./newitems";
 import { BoardPlane, boardPointAt, fitCam, viewportDeltaAt, viewportPointAt, useStills, type Cam } from "./Board";
-import { itemFxFilter, keyTimes, letterColors, letterFonts, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, setNum } from "@moshion/engine";
+import { itemFxFilter, keyTimes, letterColors, letterFonts, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, rulerLayout, setNum } from "@moshion/engine";
 import { subLine } from "@moshion/engine";
 import { arrowHeads, dashArray, fxOpt, hexA, lineShape, setText, taperedEnds } from "@moshion/engine";
 import type { SceneEffect } from "@moshion/engine";
@@ -576,6 +576,23 @@ function ItemView(props: ItemViewProps) {
   </>;
 }
 
+function RulerGraphic({ item, local }: { item: Item; local: number }) {
+  const layout = rulerLayout(item.ruler, item.w, item.h, numAt(item, "rulerValue", local));
+  return (
+    <svg aria-hidden="true" viewBox={`0 0 ${item.w} ${item.h}`} width="100%" height="100%" preserveAspectRatio="none" style={{ overflow: "visible", pointerEvents: "none" }}>
+      {layout.circle
+        ? <circle cx={layout.circle.cx} cy={layout.circle.cy} r={layout.circle.radius} fill="none" stroke={layout.color} strokeWidth={1} opacity={0.45} />
+        : layout.axis && <line x1={layout.axis[0]} y1={layout.axis[1]} x2={layout.axis[2]} y2={layout.axis[3]} stroke={layout.color} strokeWidth={1} opacity={0.55} />}
+      {layout.ticks.map((tick, index) => <line key={`tick-${index}`} x1={tick.x1} y1={tick.y1} x2={tick.x2} y2={tick.y2}
+        stroke={tick.active ? layout.highlightColor : layout.color} strokeWidth={tick.major ? 2 : 1.25} strokeLinecap="round" opacity={tick.major ? 0.95 : 0.65} />)}
+      {layout.labels.map((label, index) => <text key={`label-${index}`} x={label.x} y={label.y} textAnchor={label.anchor} dominantBaseline="central"
+        fill={label.active ? layout.highlightColor : layout.color} fontFamily="var(--sans)" fontSize={layout.fontSize} fontWeight={label.active ? 700 : 500}>{label.text}</text>)}
+      <line x1={layout.marker.x1} y1={layout.marker.y1} x2={layout.marker.x2} y2={layout.marker.y2} stroke={layout.highlightColor} strokeWidth={2} strokeLinecap="round" />
+      <circle cx={layout.marker.x2} cy={layout.marker.y2} r={layout.marker.radius} fill={layout.highlightColor} />
+    </svg>
+  );
+}
+
 function WhiteFlashFilter({ id, color }: { id: string; color: string }) {
   return <svg aria-hidden="true" style={{ position: "absolute", width: 0, height: 0, overflow: "hidden" }}>
     <defs><filter id={`white-flash-${id}`} colorInterpolationFilters="sRGB"><feFlood floodColor={color} result="flash" /><feComposite in="flash" in2="SourceAlpha" operator="in" /></filter></defs>
@@ -711,6 +728,7 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
       </div>
     );
   }
+  if (item.kind === "ruler") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><RulerGraphic item={item} local={local} /></div>;
   if (item.kind === "chart") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ChartView item={item} local={local} /></div>;
   if (item.kind === "particles") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ParticlesView item={item} local={local} /></div>;
   if (item.kind === "bento") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><BentoView item={item} local={local} draw={s.draw} directions={{
@@ -739,6 +757,7 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
       </div>
     );
   }
+
   const sd = item.kind === "shape" ? itemShapeD(raw, local, item.w, item.h) : null;
   // a border can draw itself on (Fill › Border › Draw)
   const lk = lookAt(raw, local), borderDraw = lk.draw ?? 1, borderFrom = lk.drawStart ?? 0;

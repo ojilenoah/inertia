@@ -24,7 +24,7 @@ export interface Keyframe {
 
 export type Keys = Partial<Record<Prop, Keyframe[]>>;
 
-export type ItemKind = "rect" | "ellipse" | "star" | "text" | "image" | "audio" | "video" | "model" | "motion" | "shape" | "line" | "camera" | "chart" | "particles" | "bento" | "effect";
+export type ItemKind = "rect" | "ellipse" | "star" | "text" | "image" | "audio" | "video" | "model" | "motion" | "shape" | "line" | "camera" | "chart" | "particles" | "bento" | "ruler" | "effect";
 /** Something imported into the project's Media: pictures inline, video/audio by id (stored locally). */
 /** Every CSS blend mode, grouped the way design apps show them. */
 export const BLEND_GROUPS: [string, [BlendMode, string][]][] = [
@@ -203,6 +203,9 @@ export interface Item {
   shape?: import("./shapes").ShapeSpec;
   /** Shape keyframes: the shape changes between them (morphing). */
   shapeKeys?: { t: Seconds; spec: import("./shapes").ShapeSpec }[];
+  /** Ruler layout and its keyframed indicator value. */
+  ruler?: import("./ruler").RulerSpec;
+  rulerValue?: number;
   /** Bento keyframes: divider positions and region styles can change over time. */
   bentoKeys?: { t: Seconds; spec: import("./bento").BentoSpec }[];
   /** kind "line": the drawn line and its style. */

@@ -357,9 +357,9 @@ export function setShape(item: Item, t: Seconds, spec: ShapeSpec, snapS = 0.02) 
 }
 
 /* ---------------- numbers and colours that change at keyframes ---------------- */
-export type NumKey = "fontSize" | "letterSpacing" | "radius" | "pathOffset" | "pathGap" | "pathTilt" | "hollow" | "turn" | "volume" | import("./pin").PinKey;
+export type NumKey = "fontSize" | "letterSpacing" | "radius" | "pathOffset" | "pathGap" | "pathTilt" | "hollow" | "turn" | "volume" | "rulerValue" | import("./pin").PinKey;
 export type ColorKey = "color" | "fill" | "stroke";
-const NUM_DEFAULT: Record<NumKey, number> = { fontSize: 100, letterSpacing: -0.04, radius: 0, pathOffset: 0, pathGap: 0, pathTilt: 0, hollow: 0, turn: 0, volume: 1,
+const NUM_DEFAULT: Record<NumKey, number> = { fontSize: 100, letterSpacing: -0.04, radius: 0, pathOffset: 0, pathGap: 0, pathTilt: 0, hollow: 0, turn: 0, volume: 1, rulerValue: 0,
   pin0x: 0, pin0y: 0, pin1x: 0, pin1y: 0, pin2x: 0, pin2y: 0, pin3x: 0, pin3y: 0 };
 const numBase = (item: Item, k: NumKey) => ((item as unknown as Record<string, number | undefined>)[k] ?? NUM_DEFAULT[k]);
 export function numAt(item: Item, k: NumKey, local: Seconds): number { return sample(item.numKeys?.[k], local, numBase(item, k)); }

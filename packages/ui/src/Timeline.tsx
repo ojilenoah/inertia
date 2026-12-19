@@ -80,7 +80,7 @@ function visibleRows(p: Project, selected: string | null, graph: boolean, selGro
     for (let par = tr.parent, n = 0; par && n < 20; n++) { const g = p.tracks.find((x) => x.id === par); if (!g) break; if (!g.open) return; par = g.parent; }
     rows.push({ kind: "track", track: tr, h: tr.kind === "group" && ROW_H >= 30 ? 30 : ROW_H });
     if (graph && !sel && tr.kind === "group" && selGroup === tr.id && Object.values(tr.keys ?? {}).some((k) => k && k.length)) rows.push({ kind: "graph", item: groupAsItem(p, tr), h: GRAPH_H, group: tr.id });
-    if (graph && sel && sel.trackId === tr.id && sel.kind !== "audio" && sel.kind !== "camera" && (Object.values(sel.keys).some((k) => k && k.length) || !!sel.numKeys?.pathOffset?.length || !!sel.numKeys?.pathGap?.length)) rows.push({ kind: "graph", item: sel, h: GRAPH_H });
+    if (graph && sel && sel.trackId === tr.id && sel.kind !== "audio" && sel.kind !== "camera" && (Object.values(sel.keys).some((k) => k && k.length) || !!sel.numKeys?.pathOffset?.length || !!sel.numKeys?.pathGap?.length || !!sel.numKeys?.rulerValue?.length)) rows.push({ kind: "graph", item: sel, h: GRAPH_H });
   };
   const tracks = sortTracks(p, sort);
   const selectedCamera = sel?.kind === "camera" ? sel : null;
@@ -522,6 +522,11 @@ export function Timeline() {
     };
     const up = () => {
       removeEventListener("pointermove", mv); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); setSnapAt(null); setDrop(null); setUI({ trimPreview: null });
+      if (!moved && mode === "m") {
+        const state = useStore.getState();
+        if (state.t < s0) state.setT(s0);
+        else if (state.t >= e0) state.setT(Math.max(s0, e0 - 1 / (state.project.fps || 30)));
+      }
       // where it is on screen now: after it lands in its row it glides there from here
       if (mode === "m") {
         const el = rowsRef.current?.querySelector<HTMLElement>(`.clip[data-item="${CSS.escape(item.id)}"]`);
@@ -1683,18 +1688,18 @@ function GroupBar({ project, track, x, pps }: { project: Project; track: Track; 
  * Channels: position is one, everything else per property. Text running along a path also gets
  * "along" (where it is round the path, in %) and "gap" (how far off the edge) — numbers keyframed on the item.
  */
-type Channel = Prop | "pos" | "along" | "gap";
+type Channel = Prop | "pos" | "along" | "gap" | "ruler";
 const POS: Prop[] = ["x", "y", "z"];
 const PCOL: Record<Channel, string> = {
   pos: "#3A5BFF", x: "#3A5BFF", y: "#0E9AA8", z: "#8A8780", rx: "#E0571A", ry: "#D9338A", rz: "#E2A100", scale: "#7B4DFF", opacity: "#1F9D63",
-  along: "#FF5A1F", gap: "#9B59D0",
+  along: "#FF5A1F", gap: "#9B59D0", ruler: "#C9B46B",
 };
 /** The keyframed number behind a path channel. */
-const NUMCH: Partial<Record<Channel, NumKey>> = { along: "pathOffset", gap: "pathGap" };
-export const chLabel = (c: Channel) => (c === "pos" ? "Position" : c === "along" ? "Along the path" : c === "gap" ? "Gap from the edge" : PROP_LABEL[c]);
+const NUMCH: Partial<Record<Channel, NumKey>> = { along: "pathOffset", gap: "pathGap", ruler: "rulerValue" };
+export const chLabel = (c: Channel) => (c === "pos" ? "Position" : c === "along" ? "Along the path" : c === "gap" ? "Gap from the edge" : c === "ruler" ? "Ruler value" : PROP_LABEL[c]);
 /** Short names for the graph's channel list. */
-const CH_SHORT: Record<string, string> = { pos: "Pos", x: "X", y: "Y", z: "Z", rx: "Rot X", ry: "Rot Y", rz: "Rot Z", scale: "Scale", opacity: "Opac", along: "Along", gap: "Gap" };
-const CH_ABBR: Record<string, string> = { pos: "P", x: "X", y: "Y", z: "Z", rx: "RX", ry: "RY", rz: "RZ", scale: "S", opacity: "O", along: "A", gap: "G" };
+const CH_SHORT: Record<string, string> = { pos: "Pos", x: "X", y: "Y", z: "Z", rx: "Rot X", ry: "Rot Y", rz: "Rot Z", scale: "Scale", opacity: "Opac", along: "Along", gap: "Gap", ruler: "Value" };
+const CH_ABBR: Record<string, string> = { pos: "P", x: "X", y: "Y", z: "Z", rx: "RX", ry: "RY", rz: "RZ", scale: "S", opacity: "O", along: "A", gap: "G", ruler: "V" };
 /** The real properties behind a channel (position keys x and y, plus z when z is animated). Path channels have none. */
 export function channelProps(item: Item, c: Channel): Prop[] {
   return NUMCH[c] ? [] : c === "pos" ? (item.keys.z?.length ? POS : ["x", "y"]) : [c as Prop];
@@ -1710,6 +1715,7 @@ export function addChannelKey(it: Item, c: Channel, local: number): boolean {
 function channels(item: Item): Channel[] {
   const out: Channel[] = [];
   const onPath = item.kind === "text" && !!item.onPath;
+  if (item.kind === "ruler" && item.numKeys?.rulerValue?.length) out.push("ruler");
   // text on a path: where it is along the path comes first (its own position doesn't move it)
   if (item.kind === "text" && (item.onPath || item.follow) && item.numKeys?.pathOffset?.length) out.push("along");
   if (onPath && item.numKeys?.pathGap?.length) out.push("gap");
@@ -1717,7 +1723,7 @@ function channels(item: Item): Channel[] {
   for (const p of PROPS) if (!POS.includes(p) && item.keys[p]?.length) out.push(p);
   return out;
 }
-const fmtCh = (c: Channel, v: number) => (c === "along" ? `${Math.round(v * 10) / 10}%` : c === "gap" ? `${Math.round(v)}px` : c === "pos" ? `${Math.round(v)}px` : fmtVal(c, v));
+const fmtCh = (c: Channel, v: number) => (c === "along" ? `${Math.round(v * 10) / 10}%` : c === "gap" ? `${Math.round(v)}px` : c === "pos" ? `${Math.round(v)}px` : c === "ruler" ? `${Number(v.toFixed(2))}` : fmtVal(c, v));
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
 /**
  * Keys of a channel. Position becomes one curve: at each position key, the value is

@@ -1,5 +1,5 @@
 import type { Item, ItemState, Project } from "@moshion/engine";
-import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, amountAt, hexA, shapeAt, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE } from "@moshion/engine";
+import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, amountAt, hexA, shapeAt, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE, numAt, rulerLayout } from "@moshion/engine";
 import type { MorphChar } from "@moshion/engine";
 import { pinHAt, pinMap, pinMatrix } from "@moshion/engine";
 import { morphLayout } from "./textmorph";
@@ -457,19 +457,7 @@ async function drawPathTextItem(ctx: Ctx, it: Item, s: ItemState, g: { glyphs: G
 
   const look = filterOf(it, s);
   if (look !== "none") {
-    const tmp = rs.fxTmp, tg = tmp.getContext("2d")!;
-    if (tmp.width !== layer.width || tmp.height !== layer.height) {
-      tmp.width = layer.width;
-      tmp.height = layer.height;
-    }
-    tg.setTransform(1, 0, 0, 1, 0, 0);
-    tg.clearRect(0, 0, tmp.width, tmp.height);
-    tg.filter = scalePx(look, devScale(ctx));
-    tg.drawImage(layer, 0, 0);
-    tg.filter = "none";
-    l.setTransform(1, 0, 0, 1, 0, 0);
-    l.clearRect(0, 0, layer.width, layer.height);
-    l.drawImage(tmp, 0, 0, layer.width, layer.height);
+    applyCanvasFilter(l, rs, layer.width, layer.height, look, devScale(ctx));
   }
 
   if (!s.whiteFlashActive) {
@@ -555,12 +543,32 @@ const devScale = (ctx: Ctx) => { const m = ctx.getTransform(); return Math.hypot
 function textShadowOn(ctx: Ctx, sh: { x: number; y: number; blur: number; color: string }) {
   const k = devScale(ctx); ctx.shadowColor = sh.color; ctx.shadowBlur = sh.blur * k; ctx.shadowOffsetX = sh.x * k; ctx.shadowOffsetY = sh.y * k;
 }
-function filterOf(it: Item, s: ItemState) {
+function filterOf(it: Item, s: ItemState, includeAnimatedBlur = true) {
   const l = it.look, f: string[] = [];
   if (l?.blur) f.push(`blur(${l.blur}px)`);
   f.push(...lookShadows(it));
-  if (s.blur) f.push(`blur(${s.blur}px)`);
+  if (includeAnimatedBlur && s.blur) f.push(`blur(${s.blur}px)`);
   return f.length ? f.join(" ") : "none";
+}
+
+function applyCanvasFilter(ctx: Ctx, rs: RenderSession, width: number, height: number, filter: string, scale: number) {
+  const tmp = rs.fxTmp, g = tmp.getContext("2d")!;
+  if (tmp.width < width || tmp.height < height) {
+    tmp.width = Math.max(tmp.width, width);
+    tmp.height = Math.max(tmp.height, height);
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, width, height);
+  g.globalAlpha = 1;
+  g.globalCompositeOperation = "source-over";
+  g.filter = scalePx(filter, scale);
+  g.drawImage(ctx.canvas, 0, 0, width, height, 0, 0, width, height);
+  g.filter = "none";
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.drawImage(tmp, 0, 0, width, height, 0, 0, width, height);
+  ctx.restore();
 }
 
 function revealed(text: string, r: number | undefined) {
@@ -901,6 +909,38 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
     return;
   }
   if (back) { ctx.fillStyle = "#fff"; fillShape(ctx, it); return; } // the white back of a card
+  if (it.kind === "ruler") {
+    const layout = rulerLayout(it.ruler, it.w, it.h, numAt(it, "rulerValue", t - it.start));
+    ctx.save();
+    ctx.translate(-it.w / 2, -it.h / 2);
+    ctx.lineCap = "round";
+    if (layout.circle) {
+      ctx.beginPath(); ctx.arc(layout.circle.cx, layout.circle.cy, layout.circle.radius, 0, Math.PI * 2);
+      ctx.strokeStyle = layout.color; ctx.lineWidth = 1; ctx.globalAlpha = 0.45; ctx.stroke(); ctx.globalAlpha = 1;
+    } else if (layout.axis) {
+      ctx.beginPath(); ctx.moveTo(layout.axis[0], layout.axis[1]); ctx.lineTo(layout.axis[2], layout.axis[3]);
+      ctx.strokeStyle = layout.color; ctx.lineWidth = 1; ctx.globalAlpha = 0.55; ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    for (const tick of layout.ticks) {
+      ctx.beginPath(); ctx.moveTo(tick.x1, tick.y1); ctx.lineTo(tick.x2, tick.y2);
+      ctx.strokeStyle = tick.active ? layout.highlightColor : layout.color;
+      ctx.lineWidth = tick.major ? 2 : 1.25;
+      ctx.globalAlpha = tick.major ? 0.95 : 0.65; ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    ctx.textBaseline = "middle";
+    for (const label of layout.labels) {
+      ctx.fillStyle = label.active ? layout.highlightColor : layout.color;
+      ctx.font = `${label.active ? 700 : 500} ${layout.fontSize}px ${rs.sans}`;
+      ctx.textAlign = label.anchor === "middle" ? "center" : label.anchor;
+      ctx.fillText(label.text, label.x, label.y);
+    }
+    ctx.beginPath(); ctx.moveTo(layout.marker.x1, layout.marker.y1); ctx.lineTo(layout.marker.x2, layout.marker.y2);
+    ctx.strokeStyle = layout.highlightColor; ctx.lineWidth = 2; ctx.globalAlpha = 1; ctx.stroke();
+    ctx.beginPath(); ctx.arc(layout.marker.x2, layout.marker.y2, layout.marker.radius, 0, Math.PI * 2);
+    ctx.fillStyle = layout.highlightColor; ctx.fill();
+    ctx.restore();
+    return;
+  }
   const depth = Math.min(Math.round(it.look?.extrude ?? 0), 60);
   if (depth) {
     const st = depthStep(it, /^#/.test(it.fill) ? it.fill : "#555");
@@ -1197,21 +1237,12 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
     f.drawImage(tmp, 0, 0, pw, ph, 0, 0, pw, ph);
     defs.innerHTML = "";
   }
-  const look = filterOf(it, s);
+  const look = filterOf(it, s, false);
   if (look !== "none") {
-    const tmp = rs.fxTmp, tg = tmp.getContext("2d")!;
-    if (tmp.width < pw || tmp.height < ph) { tmp.width = Math.max(tmp.width, pw); tmp.height = Math.max(tmp.height, ph); }
-    tg.setTransform(1, 0, 0, 1, 0, 0);
-    tg.clearRect(0, 0, tmp.width, tmp.height);
-    tg.globalAlpha = 1;
-    tg.globalCompositeOperation = "source-over";
-    tg.filter = scalePx(look, q);
-    tg.drawImage(flat, 0, 0, pw, ph, 0, 0, pw, ph);
-    tg.filter = "none";
-    f.clearRect(0, 0, flat.width, flat.height);
-    f.drawImage(tmp, 0, 0, pw, ph, 0, 0, pw, ph);
+    applyCanvasFilter(f, rs, pw, ph, look, q);
   }
   if (it.kind === "image" || it.kind === "video") paintMediaLooks(f, flat, it, t - raw.start, rs, pw, ph, q);
+  if (s.blur) applyCanvasFilter(f, rs, pw, ph, `blur(${s.blur}px)`, q);
   if (s.wipe) {
     const [x, y, w, h] = wipeArea(s.wipe);
     f.save();
