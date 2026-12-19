@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import type { Project, Prop } from "@moshion/engine";
-import { dropEmptyTracks, dropMaskParents, ensureCameraTransitionKeys, fitLength, fixPathPivots, upgradePaths, flattenLanes, hasLanes, normalizeProject, sampleProject, unifyTracks } from "@moshion/engine";
+import { dropEmptyTracks, dropMaskParents, ensureAudioGroup, ensureCameraTransitionKeys, ensureMainCamera, fitLength, fixPathPivots, upgradePaths, flattenLanes, hasLanes, normalizeProject, sampleProject, unifyTracks } from "@moshion/engine";
 import type { TrackSort } from "@moshion/engine";
 import { loadAutosave } from "./persist";
 
@@ -52,8 +52,14 @@ export interface UIState {
   viewK: number;
   /** How the timeline lists tracks (only the view: "layer" is the real front-to-back order). */
   trackSort: TrackSort;
+  /** Timeline is fitted edge-to-edge; adding or selecting a clip does not change this automatically. */
+  timelineFit?: boolean;
+  /** Temporary guard while placing/importing an item: timeline zoom and scroll cannot change. */
+  timelinePreserve?: boolean;
   /** Audio tracks are grouped above the background row; collapsed shows their combined waveform. */
   audioCollapsed?: boolean;
+  /** Camera shots row can be collapsed independently of Main Camera. */
+  cameraCollapsed?: boolean;
   /** Media panel open. */
   assets: boolean;
   /** Selected track headers (for grouping). */
@@ -175,7 +181,7 @@ function makeStore() {
     future: [],
     ui: {
       view: inProjectAtLoad() ? "edit" : "home", side: "left", theme: prefersDark ? "dark" : "light",
-      pps: 100, viewStart: 0, snap: true, grid: false, gridOpts: { style: "dots", size: 90, color: "blue", opacity: 0.45, snap: true, thirds: false }, tool: "select",
+      pps: 100, viewStart: 0, snap: true, grid: false, gridOpts: { style: "dots", size: 90, color: "blue", opacity: 0.45, snap: true, thirds: false }, tool: "select", timelineFit: false, timelinePreserve: false,
       graph: true, graphProp: "pos", graphMode: "value", hdrW: 64, uiScale: 1, phoneVid: null, orbit: false, viewK: 1, trackSort: "layer", audioCollapsed: false, assets: false, selTracks: [], mode3d: false, bentoRegion: null, multi: [], selGroup: null, inGroup: null, cropping: null, panel: null, ctx: null, editingText: null, wheel: null, modal: null, animPreview: null, trimPreview: null, exporting: false, onion: false, loop: null, leaveAsk: false, pathDraw: null, lineTool: null, toast: null, canvasResizeLocked: false,
     },
     setT: (t) => set((s) => { s.t = Math.max(0, Math.min(s.project.duration, t)); }),
@@ -198,6 +204,8 @@ function makeStore() {
         if (hasLanes(s.project)) flattenLanes(s.project);
         if (s.project.tracks.some((t) => t.kind === "audio")) unifyTracks(s.project);
         fitLength(s.project); if (s.t > s.project.duration) s.t = s.project.duration;
+        ensureMainCamera(s.project);
+        ensureAudioGroup(s.project);
         const currentCanvasEnd = canvasEnd(s.project);
         if (currentCanvasEnd > previousCanvasEnd) {
           for (const id of fullLengthCameras) {
@@ -226,7 +234,15 @@ function makeStore() {
       if (next) { s.past.push(get().project); s.pastTimes.push(Date.now()); s.project = next; ensureCameraTransitionKeys(s.project); }
     }),
     setUI: (patch) => set((s) => {
-      if (typeof patch === "function") patch(s.ui); else Object.assign(s.ui, patch);
+      if (typeof patch === "function") patch(s.ui);
+      else {
+        if (s.ui.timelinePreserve) {
+          const guarded = { ...patch } as Partial<UIState>;
+          delete guarded.pps;
+          delete guarded.viewStart;
+          Object.assign(s.ui, guarded);
+        } else Object.assign(s.ui, patch);
+      }
     }),
     toast: (msg) => {
       set((s) => { s.ui.toast = msg; });
@@ -253,6 +269,14 @@ export const isVertical = (p: Project) => p.height >= p.width;
 export function deleteSelection(): number {
   const s = useStore.getState();
   const ids = s.ui.multi.length ? s.ui.multi : s.selected ? [s.selected] : [];
+  const mainCameraIds = new Set(s.project.items.filter((i) =>
+    i.kind === "camera" &&
+    i.trackId === s.project.tracks.find((t) => t.name === "Camera")?.id
+  ).map((i) => i.id));
+  if (ids.some((id) => mainCameraIds.has(id))) {
+    s.toast("Main camera stays on for the whole scene");
+    return 0;
+  }
   const locked = (trackId: string) => {
     const t = s.project.tracks.find((x) => x.id === trackId);
     return !!t?.locked || (!!t?.parent && !!s.project.tracks.find((g) => g.id === t.parent)?.locked);
@@ -280,7 +304,7 @@ export function openPanelAt(e: { clientX: number; clientY: number }, target: { s
 /* remember interface choices; the desktop app starts in 2D */
 const UI_KEY = "moshion.ui.v1";
 const desktopApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-type Prefs = Pick<UIState, "mode3d" | "side" | "theme" | "hdrW" | "uiScale" | "phoneVid" | "viewK" | "canvasResizeLocked" | "trackSort" | "audioCollapsed" | "graph" | "graphMode" | "snap" | "grid" | "assets" | "gridOpts">;
+type Prefs = Pick<UIState, "mode3d" | "side" | "theme" | "hdrW" | "uiScale" | "phoneVid" | "viewK" | "canvasResizeLocked" | "trackSort" | "timelineFit" | "audioCollapsed" | "graph" | "graphMode" | "snap" | "grid" | "assets" | "gridOpts">;
 if (firstLoad) try {
   const saved = JSON.parse(localStorage.getItem(UI_KEY) ?? "null") as Partial<Prefs> | null;
   if (saved && desktopApp) delete saved.mode3d;
@@ -293,8 +317,8 @@ if (firstLoad) useStore.subscribe((s) => {
 });
 let lastPrefs = "";
 if (firstLoad) useStore.subscribe((s) => {
-  const { mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, canvasResizeLocked, trackSort, audioCollapsed, graph, graphMode, snap, grid, assets, gridOpts } = s.ui;
-  const next = JSON.stringify({ mode3d: desktopApp ? false : mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, canvasResizeLocked, trackSort, audioCollapsed, graph, graphMode, snap, grid, assets, gridOpts } satisfies Prefs);
+  const { mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, canvasResizeLocked, trackSort, timelineFit, audioCollapsed, graph, graphMode, snap, grid, assets, gridOpts } = s.ui;
+  const next = JSON.stringify({ mode3d: desktopApp ? false : mode3d, side, theme, hdrW, uiScale, phoneVid, viewK, canvasResizeLocked, trackSort, timelineFit, audioCollapsed, graph, graphMode, snap, grid, assets, gridOpts } satisfies Prefs);
   if (next !== lastPrefs) { lastPrefs = next; try { localStorage.setItem(UI_KEY, next); } catch { /* ignore */ } }
 });
 

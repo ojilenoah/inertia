@@ -21,6 +21,7 @@ import { openNewerCopy, putProject, restorePictures, startLibrarySync, syncWithD
 import { diskInit } from "./disk";
 import { Timeline, addChannelKey, channelProps, chLabel } from "./Timeline";
 import { Header, PlayerBar, Rail } from "./Panels";
+import { ViewSwitcher } from "./Panels";
 import { applyUiScale, isStacked, useWindowSize } from "./layout";
 import { EditPanel, TrackBar } from "./EditPanel";
 import { Tooltips } from "./Tooltips";
@@ -298,10 +299,12 @@ export function Editor() {
             }}><i /></div>}
         </div>
       ) : (
-        <>
-          {(!framed || stacked) && <div className="ws" style={{ gridTemplateRows: "46px 1fr", gridTemplateColumns: "1fr", gridTemplateAreas: '"head" "rest"' }}><Header /></div>}
+        <div className={"nodeview" + (framed ? " appbar" : "")}>
+          {!stacked && !framed && <Header />}
           <div className="placeholder">{ui.view === "nodes" ? "Nodes view — transitions between items are built here (next milestone)." : "Board view — every scene on one infinite canvas (next milestone)."}</div>
-        </>
+          <Rail />
+          <div className="nodebar"><ViewSwitcher /></div>
+        </div>
       )}
       {stacked && <PhoneDim />}
       <Tooltips />

@@ -301,9 +301,12 @@ export function blurTrail(project: Project, item: Item, t: Seconds): { i: number
 
 /** The camera at time t: the top visible camera item (its frame is what the video shows), or null. */
 export function cameraAt(project: Project, t: Seconds): { id: string; x: number; y: number; rz: number; scale: number } | null {
-  const rank = (it: Item) => project.tracks.findIndex((tr) => tr.id === it.trackId);
-  const cams = project.items.filter((i) => i.kind === "camera" && t >= i.start && t < i.end && !project.tracks.find((tr) => tr.id === i.trackId)?.muted).sort((a, b) => rank(a) - rank(b));
-  if (!cams.length) return null;
-  const s = itemState(project, cams[0], t);
-  return { id: cams[0].id, x: s.x, y: s.y, rz: s.rz, scale: Math.max(0.05, s.scale) };
+  const shotsTrack = project.tracks.find((tr) => tr.name === "Camera Shots");
+  const active = (it: Item) => it.kind === "camera" && t >= it.start && t < it.end && !project.tracks.find((tr) => tr.id === it.trackId)?.muted;
+  const shot = shotsTrack ? project.items.find((it) => active(it) && it.trackId === shotsTrack.id) : undefined;
+  const main = project.items.find((it) => active(it) && it.trackId !== shotsTrack?.id);
+  const cam = shot ?? main;
+  if (!cam) return null;
+  const s = itemState(project, cam, t);
+  return { id: cam.id, x: s.x, y: s.y, rz: s.rz, scale: Math.max(0.05, s.scale) };
 }

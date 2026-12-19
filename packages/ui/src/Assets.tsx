@@ -50,6 +50,9 @@ export function Assets() {
   const presets = usePresets();
   const [over, setOver] = useState(false);
   const list = tab === "all" ? assets : tab === "presets" || tab === "scenes" || tab === "brand" ? [] : assets.filter((a) => a.kind === tab);
+  const tabLabels: Record<"all" | Asset["kind"] | "presets" | "scenes" | "brand", string> = {
+    all: "All", image: "Pictures", video: "Videos", audio: "Audio", presets: "Presets", scenes: "Scenes", brand: "Brand",
+  };
   return (
     <aside
       className={"card assets" + (over ? " over" : "")} aria-label="Media"
@@ -59,11 +62,11 @@ export function Assets() {
     >
       <div className="ahead">
         <b>Media</b>
-        <div className="atabs">
+        <select className="amedia-select" aria-label="Media section" value={tab} onChange={(e) => setTab(e.target.value as typeof tab)}>
           {(["all", "image", "video", "audio", "presets", "scenes", "brand"] as const).map((k) => (
-            <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{({ all: "All", image: "Pictures", video: "Videos", audio: "Audio", presets: "Presets", scenes: "Scenes", brand: "Brand" } as Record<string, string>)[k]}</button>
+            <option key={k} value={k}>{tabLabels[k]}</option>
           ))}
-        </div>
+        </select>
         <button className="ib" title="Import pictures, videos or audio" onClick={async () => { const f = await pickMedia(); if (f.length) importFiles(f); }}><Icon name="plus" /></button>
         <button className="ib" title="Hide Media" onClick={() => useStore.getState().setUI({ assets: false })}><Icon name="x" size={13} /></button>
       </div>

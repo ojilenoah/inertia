@@ -134,13 +134,13 @@ export async function importFiles(files: File[]): Promise<Asset[]> {
   return out;
 }
 
-export function pickMedia(options: { multiple?: boolean; visualOnly?: boolean; videoOnly?: boolean } = {}): Promise<File[]> {
+export function pickMedia(options: { multiple?: boolean; visualOnly?: boolean; videoOnly?: boolean; all?: boolean } = {}): Promise<File[]> {
   return new Promise((res) => {
     const inp = document.createElement("input");
     // Android's picker only uses the first type in a list (images only): there it lists every file; others are skipped on import
     inp.type = "file";
     inp.multiple = options.multiple ?? true;
-    inp.accept = /Android/i.test(navigator.userAgent) ? "*/*" : options.videoOnly ? "video/*" : options.visualOnly ? "image/*,video/*" : "image/*,video/*,audio/*,.aac,.m4a";
+    inp.accept = /Android/i.test(navigator.userAgent) ? "*/*" : options.all ? "image/*,video/*,audio/*,.aac,.m4a,.fbx,.gltf,.glb,.bin,.tga,.dds" : options.videoOnly ? "video/*" : options.visualOnly ? "image/*,video/*" : "image/*,video/*,audio/*,.aac,.m4a";
     inp.onchange = () => res([...(inp.files ?? [])]);
     inp.click();
   });
@@ -149,6 +149,7 @@ export function pickMedia(options: { multiple?: boolean; visualOnly?: boolean; v
 /** Put an asset in the scene at time `at` (and, for pictures, at canvas point `pos`). */
 export function placeAsset(a: Asset, at?: number, pos?: { x: number; y: number }) {
   const { project, t, edit, select, toast } = useStore.getState();
+  useStore.getState().setUI({ timelinePreserve: true });
   const id = uid("item");
   const auto = project.autoLength !== false;
   const start = Math.max(0, auto ? (project.items.length ? Math.min(at ?? t, project.duration) : 0) : Math.min(at ?? t, project.duration - 0.1));
@@ -170,6 +171,7 @@ export function placeAsset(a: Asset, at?: number, pos?: { x: number; y: number }
     p.items.push(it);
   });
   if (!audio) select(id);
+  useStore.getState().setUI({ timelinePreserve: false });
   toast(`${a.name} added`);
 }
 

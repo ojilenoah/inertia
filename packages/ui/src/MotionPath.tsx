@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Item, Project, Pt } from "@moshion/engine";
-import { canvases, placeItem, nodeIsSmooth, setNodeSmooth } from "@moshion/engine";
+import { placeItem, nodeIsSmooth, setNodeSmooth } from "@moshion/engine";
 import { blockLine, motionBlocks, motionNodes, motionShown, movePath, nodePos, pathPivot, pathTransform, pathUntransform, penAddNode, penDeleteNode, penInsertNode, penSplitLine, sampleKeys, segPts, setSegHandles, setStroke, strokeFor, uid, newMotionItem } from "@moshion/engine";
 import { useStore } from "./store";
 import { askConfirm } from "./Confirm";
@@ -23,24 +23,44 @@ export function addMotion() {
 /** A camera for the whole video: its frame is what's shown. Keyframe it to pan, zoom (make the frame smaller) and turn. */
 export function addCamera() {
   const { project, edit, select, toast } = useStore.getState();
-  const existing = project.items.find((item) => item.kind === "camera");
-  if (existing) {
-    select(existing.id);
-    toast("Main camera selected");
+  const main = project.items.find((item) => item.kind === "camera" && item.trackId && project.tracks.find((tr) => tr.id === item.trackId)?.name === "Camera");
+  if (main) {
+    const id = uid("camera");
+    const start = Math.max(0, Math.min(useStore.getState().t, project.duration));
+    const end = start + 3;
+    edit((p: Project) => {
+      let shots = p.tracks.find((tr) => tr.kind === "video" && tr.name === "Camera Shots");
+      if (!shots) {
+        shots = { id: uid("V"), name: "Camera Shots", kind: "video" };
+        const cameraIndex = p.tracks.findIndex((tr) => tr.name === "Camera");
+        p.tracks.splice(cameraIndex >= 0 ? cameraIndex + 1 : 0, 0, shots);
+      }
+      p.items.push({
+        id, name: "Camera Shot", kind: "camera", trackId: shots.id, start, end,
+        w: p.width, h: p.height, fill: "transparent", tint: "--gray", keys: {},
+        base: { x: p.width / 2, y: p.height / 2, z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 },
+      } as Item);
+    });
+    select(id);
+    toast("Camera shot added");
     return;
   }
-  const id = uid("camera"), start = 0, end = canvases(project).at(-1)!.end;
+  // Main Camera is permanent. A camera button creates a new Camera Shot.
+  const id = uid("camera");
+  const start = Math.max(0, Math.min(useStore.getState().t, project.duration));
+  const end = start + 3;
   edit((p: Project) => {
-    let trackId = p.tracks.find((tr) => tr.kind === "video" && !tr.parent)?.id;
-    if (!trackId) {
-      trackId = uid("V");
-      p.tracks.unshift({ id: trackId, name: "Camera", kind: "video" });
+    let shots = p.tracks.find((tr) => tr.kind === "video" && tr.name === "Camera Shots");
+    if (!shots) {
+      shots = { id: uid("V"), name: "Camera Shots", kind: "video" };
+      const cameraIndex = p.tracks.findIndex((tr) => tr.name === "Camera");
+      p.tracks.splice(cameraIndex >= 0 ? cameraIndex + 1 : 0, 0, shots);
     }
-    p.items.push({ id, name: "Camera", kind: "camera", trackId, start, end, w: p.width, h: p.height, fill: "transparent", tint: "--gray",
+    p.items.push({ id, name: "Camera Shot", kind: "camera", trackId: shots.id, start, end, w: p.width, h: p.height, fill: "transparent", tint: "--gray",
       base: { x: p.width / 2, y: p.height / 2, z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 }, keys: {} } as Item);
   });
   select(id);
-  toast("Main camera added");
+  toast("Camera shot added");
 }
 
 /** The motion whose path should be shown: the selected motion, or the one the selected item follows. */

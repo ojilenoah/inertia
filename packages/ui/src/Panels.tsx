@@ -1,13 +1,13 @@
 import { useState } from "react";
 import type { Item, ItemKind, Project } from "@moshion/engine";
 import { activeBackground, fmtTimecode, placeItem, uid } from "@moshion/engine";
-import { isVertical, useStore } from "./store";
+import { useStore } from "./store";
 import { putProject } from "./library";
 import { importFiles, pickMedia, placeAsset } from "./media";
 import { import3DModel } from "./model3d";
 import { addCamera, addMotion } from "./MotionPath";
 import { HistoryButton, RedoButton, UndoButton } from "./History";
-import { ShapePicker, addLine } from "./Shapes";
+import { ShapePicker } from "./Shapes";
 import { Icon, PlayIcon } from "./Icon";
 import { canScaleUi, useStacked } from "./layout";
 import { toggleMod, useMods, useTouch } from "./touch";
@@ -43,15 +43,27 @@ export function ProjectNameInput({ titleBar = false }: { titleBar?: boolean }) {
   );
 }
 
-export function ViewSwitcher() {
+export function ViewSwitcher({ onChange }: { onChange?: () => void } = {}) {
   const ui = useStore((s) => s.ui);
   const { setUI } = useStore.getState();
+  const views = [
+    ["edit", "edit", "Edit"],
+    ["nodes", "nodes", "Nodes"],
+    ["board", "board", "Board"],
+  ] as const;
+  const index = views.findIndex(([view]) => view === ui.view);
+  const current = views[index < 0 ? 0 : index];
+  const next = views[(index < 0 ? 0 : index + 1) % views.length];
   return (
-    <div className="seg headviews" role="group" aria-label="View">
-      {([["edit", "edit", "Edit"], ["nodes", "nodes", "Nodes"], ["board", "board", "Board"]] as const).map(([v, ic, label]) => (
-        <button key={v} className={ui.view === v ? "on" : ""} title={label} aria-label={label} onClick={() => setUI({ view: v, wheel: null, modal: null })}><Icon name={ic} /></button>
-      ))}
-    </div>
+    <button
+      className="ib headview"
+      role="button"
+      title={`${current[2]} view · click for ${next[2]}`}
+      aria-label={`${current[2]} view. Click to switch to ${next[2]}`}
+      onClick={() => { setUI({ view: next[0], wheel: null, modal: null }); onChange?.(); }}
+    >
+      <Icon name={current[1]} />
+    </button>
   );
 }
 
@@ -85,7 +97,6 @@ export function Header({ inTitleBar = false }: { inTitleBar?: boolean }) {
         </div>
         <i className="head-divider" aria-hidden="true" />
       </>}
-      <ViewSwitcher />
       <div className="head-actions">
         <SaveWarning />
         {!inTitleBar && <PositionSwitcher />}
@@ -128,17 +139,9 @@ export function PhoneMenu() {
             <button className="pmitem pmexport" onClick={() => { close(); setUI({ exporting: true }); }}><Icon name="export" />Export</button>
             <div className="pmrow"><em>Canvas</em>
               <span className="pmtools">
-                <button className={"ib" + (ui.onion ? " on" : "")} title="Onion skin" aria-label="Onion skin" onClick={() => setUI({ onion: !ui.onion })}><Icon name="frame" /></button>
                 <GridButton />
                 <button className={"ib" + (ui.orbit ? " on" : "")} title="3D orbit view" aria-label="3D orbit view" onClick={() => setUI({ orbit: !ui.orbit })}><Icon name="cube" /></button>
               </span>
-            </div>
-            <div className="pmrow"><em>View</em>
-              <div className="seg" role="group" aria-label="View">
-                {([["edit", "edit", "Edit"], ["nodes", "nodes", "Nodes"], ["board", "board", "Board"]] as const).map(([v, ic, label]) => (
-                  <button key={v} className={ui.view === v ? "on" : ""} title={label} aria-label={label} onClick={() => { setUI({ view: v, wheel: null, modal: null }); close(); }}><Icon name={ic} /></button>
-                ))}
-              </div>
             </div>
             <div className="pmrow" title={canScaleUi() ? "Smaller controls leave more room for the video" : "Works on phones and in the desktop app. In a desktop browser, use Ctrl − and Ctrl + instead."}><em>Interface size</em>
               <div className="seg" role="group" aria-label="Interface size">
@@ -264,6 +267,7 @@ export function inkFor(project: Project, t: number): string {
 
 export function addItem(spec: Partial<Item>) {
   const { project, t, edit, select, toast } = useStore.getState();
+  useStore.getState().setUI({ timelinePreserve: true });
   if (spec.kind === "text" && (!spec.color || spec.color === "#111111")) spec = { ...spec, color: inkFor(project, t) };
   const id = uid("item");
   const auto = project.autoLength !== false;
@@ -279,13 +283,13 @@ export function addItem(spec: Partial<Item>) {
     });
   });
   select(id);
+  useStore.getState().setUI({ timelinePreserve: false });
   toast(`${spec.name} added · right-click it to edit`);
 }
 
 export function Rail() {
-  const assetsOn = useStore((s) => s.ui.assets);
   const hasCamera = useStore((s) => s.project.items.some((item) => item.kind === "camera"));
-  const wide = useStore((s) => !isVertical(s.project));
+  const assetsOn = useStore((s) => s.ui.assets);
   const stacked = useStacked();
   const touch = useTouch();
   const tools: [string, string, string][] = [["text", "type", "Text"]];
@@ -300,24 +304,48 @@ export function Rail() {
       {stacked && <button className={"ib" + (blade ? " on" : "")} title="Blade: tap a clip to cut it there (B)" aria-label="Blade" onClick={() => useStore.getState().setUI({ tool: blade ? "select" : "blade", hand: false })}><Icon name="scissors" /></button>}
       <hr />
       <ShapePicker />
-      <button className="ib" title="Line" aria-label="Add a line" onClick={() => addLine()}><Icon name="line" /></button>
+      <button className={"ib" + (lineTool === "line" ? " on" : "")} title="Line: click to place the first node, then use + to add nodes" aria-label="Draw a straight line" onClick={() => useStore.getState().setUI({ lineTool: lineTool === "line" ? null : "line" })}><Icon name="line" /></button>
       <button className={"ib" + (lineTool === "pen" ? " on" : "")} title="Pen: draw a freehand line" aria-label="Draw freehand" onClick={() => useStore.getState().setUI({ lineTool: lineTool === "pen" ? null : "pen" })}><Icon name="pen" /></button>
       {tools.map(([k, ic, label]) => (
         <button key={k} className="ib" title={`Add ${label}`} aria-label={`Add ${label}`} onClick={() => addItem(SHAPES[k])}><Icon name={ic} /></button>
       ))}
       <button className="ib" title="Motion path" aria-label="Add motion path" onClick={() => addMotion()}><Icon name="motion" /></button>
       <button className="ib" title={hasCamera ? "Select main camera" : "Add main camera"} aria-label={hasCamera ? "Select main camera" : "Add main camera"} onClick={() => addCamera()}><Icon name="camera" /></button>
+      <button className="ib" title="Add effect" aria-label="Add effect" onClick={() => {
+        const s = useStore.getState();
+        const id = uid("effect");
+        const start = Math.max(0, Math.min(s.t, s.project.duration));
+        const end = Math.min(s.project.duration, start + 3);
+        s.edit((p) => {
+          let track = p.tracks.find((tr) => tr.name === "Effects" && tr.kind === "video");
+          if (!track) {
+            const trackId = uid("V");
+            track = { id: trackId, name: "Effects", kind: "video" };
+            p.tracks.push(track);
+          }
+          p.items.push({
+            id, name: "Effect", kind: "effect", trackId: track!.id, start, end,
+            w: p.width, h: p.height, fill: "transparent", tint: "--violet",
+            base: { x: p.width / 2, y: p.height / 2, z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 }, keys: {},
+          });
+        });
+        s.select(id);
+        s.setUI({ panel: { section: "effects", itemId: id, x: innerWidth / 2, y: innerHeight / 2 } });
+        s.toast("Effect added to Effects");
+      }}><Icon name="sparkle" /></button>
       <hr />
-      {(!wide || stacked) && <button className={"ib" + (assetsOn ? " on" : "")} title="Media: imported pictures, videos and audio" aria-label="Media" onClick={() => useStore.getState().setUI({ assets: !assetsOn })}><Icon name="image" /></button>}
-      {/* phones: importing is in Media (its + button) */}
-      {!stacked && <button className="ib" title="Import pictures, videos or audio" aria-label="Import media" onClick={async () => {
-        const f = await pickMedia();
+      <button className={"ib" + (assetsOn ? " on" : "")} title="Open or close Media" aria-label="Toggle Media" onClick={() => useStore.getState().setUI({ assets: !assetsOn })}><Icon name="image" /></button>
+      <button className="ib" title="Import pictures, videos, audio or 3D models" aria-label="Import media" onClick={async () => {
+        const f = await pickMedia({ all: true });
         if (!f.length) return;
-        const added = await importFiles(f);
-        useStore.getState().setUI({ assets: true });
-        if (added.length === 1) placeAsset(added[0]);
-      }}><Icon name="plus" /></button>}
-      <button className="ib" title="Import an FBX, glTF or GLB model (10 MB maximum)" aria-label="Import 3D model" onClick={() => void import3DModel()}><Icon name="cube" /></button>
+        const modelFiles = f.filter((file) => /\.(fbx|gltf|glb|bin|tga|dds)$/i.test(file.name));
+        const mediaFiles = f.filter((file) => !modelFiles.includes(file));
+        if (mediaFiles.length) {
+          const added = await importFiles(mediaFiles);
+          if (added.length === 1) placeAsset(added[0]);
+        }
+        if (modelFiles.some((file) => /\.(fbx|gltf|glb)$/i.test(file.name))) await import3DModel(modelFiles);
+      }}><Icon name="plus" /></button>
     </nav>
   );
 }
