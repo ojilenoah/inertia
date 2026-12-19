@@ -9,7 +9,7 @@ fn greet(name: &str) -> String {
 struct ScreenColorCapture {
     width: u32,
     height: u32,
-    pixels: Vec<u8>,
+    pixels: String,
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
