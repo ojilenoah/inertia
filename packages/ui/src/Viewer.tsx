@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
+import { anim } from "./anim";
 import { useStacked } from "./layout";
 import type { PinchDetail } from "./touch";
 import type { Background, Item, ItemState, Project, Prop } from "@moshion/engine";
@@ -1759,7 +1761,7 @@ export function Viewer() {
   }
 
   return (
-    <section ref={viewerRef} className="card viewer" aria-label="Canvas" style={{ position: "relative" }}>
+    <motion.section {...anim.viewport} ref={viewerRef} className="card viewer" aria-label="Canvas" style={{ position: "relative" }}>
       {/* item effects: one SVG filter per item, rebuilt for the current moment (they can animate) */}
       <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", [...resolveFx(project.canvasFx, frameT) ?? [], ...activeTrackFx], frameT) ?? ""}${items.filter((it) => it.fx?.length).map((it) => {
         const local = (ui.trimPreview != null ? frameT : preview?.itemId === it.id ? preview.t : frameT) - it.start;
@@ -2189,7 +2191,7 @@ export function Viewer() {
         return board && cam ? <button className="chip vfit" onClick={() => setCam(fitCam(rawProject, wsize.w, wsize.h))}>Board · {Math.round(k * 100)}%</button>
           : zoomed ? <button className="chip on vfit" title="Back to fit" onClick={() => setVz({ z: 1, x: 0, y: 0 })}>{Math.round(k * 100)}% · Fit</button> : null;
       })()}
-    </section>
+    </motion.section>
   );
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 import { createPortal } from "react-dom";
 import type { Item, LineSpec, ShapeSpec } from "@moshion/engine";
@@ -67,8 +67,9 @@ export function ShapePicker() {
   return (
     <div style={{ position: "relative" }} ref={ref}>
       <button className={"ib" + (open ? " on" : "")} title="Shapes" aria-label="Add a shape" onClick={() => setOpen(!open)}><Icon name="shapes" /></button>
-      {open && createPortal(
-        <motion.div {...anim.pop} className="shpop" ref={popRef} style={{ position: "fixed", ...popPos() }}>
+      {createPortal(
+        <AnimatePresence>
+        {open && <motion.div key="shape-picker" {...anim.pop} className="shpop" ref={popRef} style={{ position: "fixed", ...popPos() }}>
           <div className="psub">Shapes · edit points, rounding & more in the Shape card</div>
           <div className="shgrid">
             {SHAPES_LIST.map((x) => <button key={x.type} title={x.label} onClick={() => add(x.type)}><ShapeIcon spec={x.spec} /></button>)}
@@ -80,7 +81,8 @@ export function ShapePicker() {
             <button onClick={() => { setOpen(false); addChart(); }}>Chart</button>
             {(["confetti", "sparks", "snow", "dust"] as const).map((k) => <button key={k} onClick={() => { setOpen(false); addParticles(k); }}>{k[0].toUpperCase() + k.slice(1)}</button>)}
           </div>
-        </motion.div>,
+        </motion.div>}
+        </AnimatePresence>,
         document.querySelector(".mo") ?? document.body,
       )}
     </div>

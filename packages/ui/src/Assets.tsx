@@ -10,6 +10,8 @@ import { Icon } from "./Icon";
 import { ScreenColorPickerButton } from "./screenColorPicker";
 import { importFiles, pickMedia, placeAsset, useMediaURL } from "./media";
 import { deletePreset, usePreset, usePresets } from "./presets";
+import { AnimatePresence, motion } from "motion/react";
+import { anim } from "./anim";
 
 const fmtDur = (s?: number) => (s == null ? "" : s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`);
 
@@ -54,7 +56,7 @@ export function Assets() {
     all: "All", image: "Pictures", video: "Videos", audio: "Audio", presets: "Presets", scenes: "Scenes", brand: "Brand",
   };
   return (
-    <aside
+    <motion.aside {...anim.sidePanel}
       className={"card assets" + (over ? " over" : "")} aria-label="Media"
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setOver(true); } }}
       onDragLeave={() => setOver(false)}
@@ -70,37 +72,41 @@ export function Assets() {
         <button className="ib" title="Import pictures, videos or audio" onClick={async () => { const f = await pickMedia(); if (f.length) importFiles(f); }}><Icon name="plus" /></button>
         <button className="ib" title="Hide Media" onClick={() => useStore.getState().setUI({ assets: false })}><Icon name="x" size={13} /></button>
       </div>
-      {tab === "scenes" ? (
-        <div className="plist">
-          {TEMPLATES.map((x) => (
-            <div key={x.id} className="prow" title={`${x.hint} · click to add it at the playhead`} onClick={() => addTemplate(x.id)}>
-              <span className="pkind">scene</span><b>{x.label}</b><span className="sp" /><span className="hint" style={{ margin: 0 }}>{x.hint}</span>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={tab} {...anim.section} className="assetpane">
+          {tab === "scenes" ? (
+            <div className="plist">
+              {TEMPLATES.map((x) => (
+                <div key={x.id} className="prow" title={`${x.hint} · click to add it at the playhead`} onClick={() => addTemplate(x.id)}>
+                  <span className="pkind">scene</span><b>{x.label}</b><span className="sp" /><span className="hint" style={{ margin: 0 }}>{x.hint}</span>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      ) : tab === "brand" ? <BrandKit /> : tab === "presets" ? (
-        presets.length ? (
-          <div className="plist">
-            {presets.map((p) => (
-              <div key={p.id} className="prow" title="Click to add it at the playhead" onClick={() => usePreset(p)}>
-                <span className="pkind">{p.item.kind}</span>
-                <b>{p.name}</b>
-                <span className="sp" />
-                <button className="adel" style={{ position: "static", opacity: 1, background: "transparent", color: "var(--ink-3)" }} title="Delete preset" onClick={(e) => { e.stopPropagation(); deletePreset(p.id); }}><Icon name="x" size={11} /></button>
+          ) : tab === "brand" ? <BrandKit /> : tab === "presets" ? (
+            presets.length ? (
+              <div className="plist">
+                {presets.map((p) => (
+                  <div key={p.id} className="prow" title="Click to add it at the playhead" onClick={() => usePreset(p)}>
+                    <span className="pkind">{p.item.kind}</span>
+                    <b>{p.name}</b>
+                    <span className="sp" />
+                    <button className="adel" style={{ position: "static", opacity: 1, background: "transparent", color: "var(--ink-3)" }} title="Delete preset" onClick={(e) => { e.stopPropagation(); deletePreset(p.id); }}><Icon name="x" size={11} /></button>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        ) : <p className="hint" style={{ padding: "0 12px" }}>No presets yet. Style and animate an item, then use “Save as preset” in its Layer card or right-click menu.</p>
-      ) : list.length ? (
-        <div className="agrid">{list.map((a) => <Tile key={a.id} a={a} />)}</div>
-      ) : (
-        <button className="aempty" onClick={async () => { const f = await pickMedia(); if (f.length) importFiles(f); }}>
-          <Icon name="plus" />
-          <span>Drop files here<br />or click to import</span>
-          <small>Pictures, videos and audio</small>
-        </button>
-      )}
-    </aside>
+            ) : <p className="hint" style={{ padding: "0 12px" }}>No presets yet. Style and animate an item, then use “Save as preset” in its Layer card or right-click menu.</p>
+          ) : list.length ? (
+            <div className="agrid">{list.map((a) => <Tile key={a.id} a={a} />)}</div>
+          ) : (
+            <button className="aempty" onClick={async () => { const f = await pickMedia(); if (f.length) importFiles(f); }}>
+              <Icon name="plus" />
+              <span>Drop files here<br />or click to import</span>
+              <small>Pictures, videos and audio</small>
+            </button>
+          )}
+        </motion.div>
+      </AnimatePresence>
+    </motion.aside>
   );
 }
 

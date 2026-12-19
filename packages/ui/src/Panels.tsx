@@ -12,7 +12,7 @@ import { Icon, PlayIcon } from "./Icon";
 import { canScaleUi, useStacked } from "./layout";
 import { toggleMod, useMods, useTouch } from "./touch";
 import { GridButton } from "./Grid";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 
 /* ---------------- header: projects, title, views, export ---------------- */
@@ -124,10 +124,10 @@ export function PhoneMenu() {
         onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : r.left > innerWidth / 2 ? { x: -(innerWidth - r.left + 8), y: r.top } : { x: r.right + 8, y: r.top }); }}>
         <Icon name="menu" />{issue && <i className="pmdot" />}
       </button>
-      {at && (
-        <>
-          <div className="pmback" onPointerDown={close} />
-          <motion.div {...anim.pop} className="pmenu" style={at.x < 0 ? { right: -at.x, top: at.y } : { left: at.x, top: at.y }}>
+      <AnimatePresence>
+        {at && <motion.div key="phone-menu-backdrop" {...anim.fade} className="pmback" onPointerDown={close} />}
+        {at && (
+          <motion.div key="phone-menu" {...anim.pop} className="pmenu" style={at.x < 0 ? { right: -at.x, top: at.y } : { left: at.x, top: at.y }}>
             <div className="pmname">
               <input className="pname" value={project.name} aria-label="Project name"
                 onFocus={() => useStore.getState().checkpoint()}
@@ -153,8 +153,8 @@ export function PhoneMenu() {
             <button className="pmitem" onClick={() => setUI({ theme: ui.theme === "dark" ? "light" : "dark" })}><Icon name={ui.theme === "dark" ? "moon" : "sun"} />{ui.theme === "dark" ? "Dark" : "Light"} theme</button>
             <button className="pmitem" onClick={goHome}><Icon name="projects" />All projects</button>
           </motion.div>
-        </>
-      )}
+        )}
+      </AnimatePresence>
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { anim } from "./anim";
 import type { Background, BentoRegion, BentoSpec, Bezier, Ease, EaseName, InOutKind, Item, ItemAnim, ItemSceneLook, ItemSceneLookKind, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
 import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
@@ -1913,7 +1914,9 @@ export function EditPanel() {
             </div>
             <button className="ib" title="Close (Esc)" onClick={() => setUI({ panel: null })}><Icon name="x" /></button>
           </div>
-          <div className="popbody">{body()}</div>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div key={`${panel!.section}:${item?.id ?? group?.id ?? project.id}`} {...anim.section} className="popbody">{body()}</motion.div>
+          </AnimatePresence>
         </motion.div>
       )}
     </AnimatePresence>

@@ -1,6 +1,6 @@
 import { MaskPicker } from "./MaskPick";
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { anim } from "./anim";
 import { addKey, fmtClock, splitItem } from "@moshion/engine";
 import { deleteSelection, isVertical, useStore } from "./store";
@@ -269,6 +269,9 @@ export function Editor() {
   // upright phone: stacked, the video on top; otherwise side by side
   const layout = stacked ? "s-top" : `${vertical ? "v" : "h"}-${ui.side}`;
   const media = stacked ? ui.assets : ui.assets || !vertical;
+  const [mediaLayout, setMediaLayout] = useState(media);
+  useEffect(() => { if (media) setMediaLayout(true); }, [media]);
+  const mediaInLayout = media || mediaLayout;
   // touch screens: long-press, double-tap, two-finger gestures and the sticky modifier keys
   useEffect(() => installTouch(), []);
   // Android: keep clear of the status and navigation bars, with their icons matching the theme
@@ -276,15 +279,19 @@ export function Editor() {
   useEffect(() => setBarsDark(ui.theme === "dark"), [ui.theme]);
   useEffect(() => applyUiScale(ui.uiScale ?? 1), [ui.uiScale]);
   return (
+    <MotionConfig reducedMotion="user">
     <div className={"mo" + (framed ? " framed" : "") + (stacked ? " phone" : "") + (stacked && (ui.panel || ui.ctx) ? " dimmed" : "") + (stacked && (selectedId || ui.selGroup) ? " selbar" : "")} data-theme={ui.theme} style={vars as React.CSSProperties} onContextMenu={(e) => e.preventDefault()}>
       {framed && <TitleBar />}
-      {ui.view === "home" ? <Home /> : ui.view === "edit" || ui.view === "board" ? (
-        <div className={"ws " + layout + (media ? " am" : "") + (cinema ? " cinema" : "") + (widescreen ? " widescreen" : "") + (framed && !stacked ? " appbar" : "")}>
+      <AnimatePresence initial={false} mode="wait">
+      {ui.view === "home" ? <Home key="home" /> : ui.view === "edit" || ui.view === "board" ? (
+        <motion.div key="workspace" {...anim.page} className={"ws " + layout + (mediaInLayout ? " am" : "") + (cinema ? " cinema" : "") + (widescreen ? " widescreen" : "") + (framed && !stacked ? " appbar" : "")}>
           {!stacked && !framed && <Header />}
           <Viewer />
           {!stacked && <CanvasResizeHandle side={ui.side} scale={ui.viewK ?? 1} locked={!!ui.canvasResizeLocked} />}
           <Rail />
-          {media && <Assets />}
+          <AnimatePresence initial={false} onExitComplete={() => { if (!media) setMediaLayout(false); }}>
+            {media && <Assets key="media" />}
+          </AnimatePresence>
           <Timeline />
           {stacked && <PlayerBar />}
           {/* phones: the handle on the gap between the video and the tracks: drag for more of either (double-tap: automatic) */}
@@ -297,15 +304,16 @@ export function Editor() {
               const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); };
               addEventListener("pointermove", mv); addEventListener("pointerup", up);
             }}><i /></div>}
-        </div>
+        </motion.div>
       ) : (
-        <div className={"nodeview" + (framed ? " appbar" : "")}>
+        <motion.div key={ui.view} {...anim.page} className={"nodeview" + (framed ? " appbar" : "")}>
           {!stacked && !framed && <Header />}
           <div className="placeholder">{ui.view === "nodes" ? "Nodes view — transitions between items are built here (next milestone)." : "Board view — every scene on one infinite canvas (next milestone)."}</div>
           <Rail />
           <div className="nodebar"><ViewSwitcher /></div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
       {stacked && <PhoneDim />}
       <Tooltips />
       <CanvasMenu />
@@ -336,5 +344,6 @@ export function Editor() {
         )}
       </AnimatePresence>
     </div>
+    </MotionConfig>
   );
 }

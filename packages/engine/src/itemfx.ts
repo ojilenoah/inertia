@@ -43,7 +43,7 @@ export const ITEM_FX: { kind: ItemFxKind; label: string; hint: string; opts: FxO
     { key: "color", label: "Light colour", def: "#ffffff", color: true },
   ] },
   { kind: "glass", label: "Liquid glass", hint: "Refracts and bends light like glass", opts: [
-    { key: "refr", label: "Refraction", min: -80, max: 80, step: 1, def: 45 },
+    { key: "refr", label: "Refraction", min: -240, max: 80, step: 1, def: 45 },
     { key: "bevel", label: "Bevel", min: 6, max: 100, step: 1, def: 45, unit: "px" },
     { key: "aberration", label: "Aberration", min: 0, max: 0.15, step: 0.01, def: 0.04 },
     { key: "tint", label: "Tint", min: 0, max: 0.6, step: 0.01, def: 0 },

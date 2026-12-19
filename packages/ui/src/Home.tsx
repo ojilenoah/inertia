@@ -196,7 +196,7 @@ export function Home() {
   const folder = (disk.kind === "app" || disk.kind === "server") ? disk.where.split(/[\\/]/).filter(Boolean).pop() : "";
 
   return (
-    <div className="home">
+    <motion.div {...anim.page} className="home">
       <AnimatePresence>{disk.kind === "choose" && <FolderSetup onDone={refresh} />}</AnimatePresence>
       <AnimatePresence>{askExport && disk.kind !== "choose" && <ExportFolderAsk onDone={() => setAskExport(false)} />}</AnimatePresence>
       <div className="hwrap">
@@ -284,6 +284,6 @@ export function Home() {
           )}
         </section>
       </div>
-    </div>
+    </motion.div>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 import { ArrayBufferTarget, Muxer } from "mp4-muxer";
 import type { Project } from "@moshion/engine";
@@ -198,8 +198,6 @@ export function ExportDialog() {
   const cancel = useRef(false);
   const t0 = useRef(0);
   useEffect(() => { if (open) { setPhase({ k: "setup" }); setSaved(null); setFolder(exportFolder()); cancel.current = false; } }, [open]);
-  if (!open) return null;
-
   const base = project.name.replace(/[^\w\- ]+/g, " ").replace(/\s+/g, " ").trim() || "inertia";
   const name = `${base}${format === "zip" ? " frames" : ""}.${format}`;
   const range: [number, number] = rangeKind === "loop" && loop ? [loop.a, Math.min(loop.b, project.duration)]
@@ -254,7 +252,8 @@ export function ExportDialog() {
   const pct = phase.k === "run" ? Math.round((phase.frame / Math.max(1, phase.total)) * 100) : 0;
 
   return (
-    <motion.div {...anim.fade} className="xback" onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+    <AnimatePresence>
+    {open && <motion.div key="export-backdrop" {...anim.fade} className="xback" onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <motion.div {...anim.sheet} className="xbox exbox">
         <div className="xhead"><b>{phase.k === "done" ? "Exported" : "Export"}</b><span className="sp" />{phase.k !== "run" && <button className="xclose" onClick={close} aria-label="Close">×</button>}</div>
         {phase.k === "setup" || phase.k === "error" ? (
@@ -323,7 +322,8 @@ export function ExportDialog() {
           </>
         )}
       </motion.div>
-    </motion.div>
+    </motion.div>}
+    </AnimatePresence>
   );
 }
 
