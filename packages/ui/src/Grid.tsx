@@ -46,6 +46,7 @@ export function GridOverlay({ project, k }: { project: Project; k: number }) {
 /** Grid button with its options. */
 export function GridButton() {
   const grid = useStore((s) => s.ui.grid);
+  const onion = useStore((s) => s.ui.onion);
   const o = useStore((s) => s.ui.gridOpts);
   const { setUI } = useStore.getState();
   const [open, setOpen] = useState(false);
@@ -78,6 +79,7 @@ export function GridButton() {
           <div className="gprow"><span>Strength</span>{seg(o.opacity, [[0.2, "Faint"], [0.45, "Medium"], [0.8, "Strong"]], (v) => set({ opacity: v }))}</div>
           <div className="gprow"><span>Snap to grid</span><button className={"gtog" + (o.snap ? " on" : "")} onClick={() => set({ snap: !o.snap })}>{o.snap ? "On" : "Off"}</button></div>
           <div className="gprow"><span>Thirds guide</span><button className={"gtog" + (o.thirds ? " on" : "")} onClick={() => set({ thirds: !o.thirds })}>{o.thirds ? "On" : "Off"}</button></div>
+          <div className="gprow"><span className="goption"><Icon name="frame" size={14} />Onion skin</span><button className={"gtog" + (onion ? " on" : "")} onClick={() => setUI({ onion: !onion })}>{onion ? "On" : "Off"}</button></div>
           <div className="gnote">Shown only while editing, never in the video. Alt while dragging skips snapping.</div>
         </motion.div>
       )}</AnimatePresence>

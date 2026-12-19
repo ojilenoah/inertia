@@ -9,7 +9,7 @@ import { chooseFolder, defaultAppFolder, isDesktopApp, oldFolderProjects, pickAp
 import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 import { openProject } from "./persist";
-import { pickMedia, videoDimensions } from "./media";
+import { importFiles, pickMedia, placeAsset, videoDimensions } from "./media";
 
 const RATIOS = [
   { id: "9:16", label: "Vertical", hint: "Reels · TikTok · Shorts", w: 1080, h: 1920 },
@@ -141,7 +141,7 @@ export function Home() {
   const [fps, setFps] = useState(30);
   const [dur, setDur] = useState(10);
   const [bg, setBg] = useState(BGS[0]);
-  const [video, setVideo] = useState<{ name: string; w: number; h: number } | null>(null);
+  const [video, setVideo] = useState<{ name: string; w: number; h: number; dur: number; file: File } | null>(null);
   const refresh = () => listProjects().then(setList);
   useEffect(() => { refresh(); const t = setTimeout(refresh, 700); return () => clearTimeout(t); }, []);
   const disk = useDisk();
@@ -161,15 +161,21 @@ export function Home() {
       return;
     }
     try {
-      const { w, h } = await videoDimensions(file);
-      setVideo({ name: file.name, w, h });
+      const { w, h, dur } = await videoDimensions(file);
+      setVideo({ name: file.name, w, h, dur, file });
       setRatio("video");
       toast(`Canvas set to ${w}×${h}`);
     } catch {
       toast("Couldn't read that video's dimensions");
     }
   };
-  const create = () => openInEditor(newProject({ name: name.trim() || "Untitled", width: W, height: H, fps, duration: dur, background: bg }));
+  const create = async () => {
+    await openInEditor(newProject({ name: name.trim() || "Untitled", width: W, height: H, fps, duration: dur, background: bg }));
+    if (ratio === "video" && video) {
+      const [asset] = await importFiles([video.file]);
+      if (asset) placeAsset(asset, 0);
+    }
+  };
   const recent = list ?? [];
   const openFile = () => openProject().then((r) => {
     if (r === "backup") { refresh(); return; }

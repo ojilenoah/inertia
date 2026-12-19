@@ -24,7 +24,7 @@ export interface Keyframe {
 
 export type Keys = Partial<Record<Prop, Keyframe[]>>;
 
-export type ItemKind = "rect" | "ellipse" | "star" | "text" | "image" | "audio" | "video" | "model" | "motion" | "shape" | "line" | "camera" | "chart" | "particles" | "bento";
+export type ItemKind = "rect" | "ellipse" | "star" | "text" | "image" | "audio" | "video" | "model" | "motion" | "shape" | "line" | "camera" | "chart" | "particles" | "bento" | "effect";
 /** Something imported into the project's Media: pictures inline, video/audio by id (stored locally). */
 /** Every CSS blend mode, grouped the way design apps show them. */
 export const BLEND_GROUPS: [string, [BlendMode, string][]][] = [

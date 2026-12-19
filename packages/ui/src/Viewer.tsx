@@ -30,6 +30,7 @@ import { videoSource } from "./videoengine";
 import { closeSession, prepare, renderFrame, type RenderSession } from "./render";
 import { hasActiveVideoLabEffect } from "./videoEffectsLab";
 import { GridButton, GridOverlay } from "./Grid";
+import { ViewSwitcher } from "./Panels";
 import { MotionOverlay, PathDrawLayer, shownMotion } from "./MotionPath";
 import { LineDrawLayer } from "./Shapes";
 import { LineEditor } from "./LineEdit";
@@ -173,7 +174,7 @@ function VideoLabCanvasPreview({ project, t }: { project: Project; t: number }) 
 function drawOrder(p: Project, t: number, selected: string | null, canvas?: Background): Item[] {
   // a camera is only drawn (as its frame) while it's selected
   const source = canvas ? itemsForCanvas(p, canvas) : p.items;
-  return [...source].filter((i) => i.kind !== "audio" && i.kind !== "motion" && (i.kind !== "camera" || i.id === selected) && !itemHidden(p, i)).sort(stackCompare(p, t));
+  return [...source].filter((i) => i.kind !== "audio" && i.kind !== "motion" && i.kind !== "effect" && (i.kind !== "camera" || i.id === selected) && !itemHidden(p, i)).sort(stackCompare(p, t));
 }
 
 /**
@@ -1071,6 +1072,7 @@ export function Viewer() {
   }, [project.width, project.height]);
 
   const items = drawOrder(project, frameT, selected, board ? live : undefined);
+  const activeTrackFx = project.items.filter((it) => it.kind === "effect" && frameT >= it.start && frameT < it.end).flatMap((it) => resolveFx(it.fx, frameT - it.start) ?? []);
   // the camera: the view follows it (while you're adjusting the camera itself, you see its frame instead)
   const camNow = cameraAt(project, frameT);
   const vcam = camNow && camNow.id !== selected ? camNow : null;
@@ -1595,7 +1597,7 @@ export function Viewer() {
   return (
     <section ref={viewerRef} className="card viewer" aria-label="Canvas" style={{ position: "relative" }}>
       {/* item effects: one SVG filter per item, rebuilt for the current moment (they can animate) */}
-      <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", resolveFx(project.canvasFx, frameT), frameT) ?? ""}${items.filter((it) => it.fx?.length).map((it) => {
+      <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", [...resolveFx(project.canvasFx, frameT) ?? [], ...activeTrackFx], frameT) ?? ""}${items.filter((it) => it.fx?.length).map((it) => {
         const local = (ui.trimPreview != null ? frameT : preview?.itemId === it.id ? preview.t : frameT) - it.start;
         return itemFxFilter(`fxi-${it.id}`, resolveItemFx(it, local), local);
       }).join("")}</defs>` }} />
@@ -1752,7 +1754,7 @@ export function Viewer() {
             }}
           >
            {!boardTransitionReady && <BackgroundLayer project={project} t={frameT} />}
-           <div style={{ position: "absolute", inset: 0, transformStyle: "flat", transform: innerTransform, filter: [project.canvasFx?.some((f) => !f.off && f.amount > 0) ? "url(#fxi-canvas)" : "", looksTransform(project, frameT).filter ?? ""].join(" ").trim() || undefined, transition: orbit ? "transform .5s cubic-bezier(.2,.8,.2,1)" : undefined }}>
+           <div style={{ position: "absolute", inset: 0, transformStyle: "flat", transform: innerTransform, filter: [project.canvasFx?.some((f) => !f.off && f.amount > 0) || activeTrackFx.length ? "url(#fxi-canvas)" : "", looksTransform(project, frameT).filter ?? ""].join(" ").trim() || undefined, transition: orbit ? "transform .5s cubic-bezier(.2,.8,.2,1)" : undefined }}>
             {stackAtTime(project, frameT, items).map(({ it, alpha, ghost }) => {
               const tt = ui.trimPreview != null ? frameT : preview?.itemId === it.id ? preview.t : blobPreview?.itemId === it.id ? blobPreview.t : frameT;
               const s0 = itemState(project, it, tt);
@@ -1997,8 +1999,8 @@ export function Viewer() {
           : zoomed ? <button className="chip on" title="Back to fit" onClick={() => setVz({ z: 1, x: 0, y: 0 })}>{Math.round(k * 100)}% · Fit</button>
           : <span className="chip">Fit · {Math.round(k * 100)}%</span>}
         <span className="sp" />
-        <button className={"ib" + (ui.onion ? " on" : "")} title="Onion skin" onClick={() => setUI({ onion: !ui.onion })}><Icon name="frame" /></button>
         <GridButton />
+        <ViewSwitcher />
         <button className={"ib" + (ui.canvasResizeLocked ? " on" : "")} title={ui.canvasResizeLocked ? "Unlock canvas section size" : "Lock canvas section size"} aria-label={ui.canvasResizeLocked ? "Unlock canvas section size" : "Lock canvas section size"} aria-pressed={!!ui.canvasResizeLocked}
           onClick={() => {
             const s = useStore.getState();

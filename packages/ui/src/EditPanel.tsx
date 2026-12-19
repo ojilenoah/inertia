@@ -154,6 +154,7 @@ const MOTION_SECTIONS: PanelSection[] = ["motion", "transform"];
 export function sectionsFor(item: Item, grouped: boolean) {
   if (item.kind === "audio") return SECTIONS.filter((x) => x.id === "media");
   if (item.kind === "camera") return SECTIONS.filter((x) => x.id === "transform");
+  if (item.kind === "effect") return SECTIONS.filter((x) => x.id === "effects");
   return SECTIONS.filter((x) => (item.kind === "motion" ? MOTION_SECTIONS.includes(x.id) : !x.when || x.when(item, grouped)));
 }
 
@@ -340,7 +341,15 @@ function ItemFxSection({ item, canvas }: { item?: Item; canvas?: boolean }) {
   const list = (canvas ? project.canvasFx : item?.fx) ?? [];
   const setFx = (fn: (fx: ItemFx[]) => void, commit = true) => edit((d) => {
     if (canvas) { d.canvasFx = JSON.parse(JSON.stringify(d.canvasFx ?? [])); fn(d.canvasFx!); if (!d.canvasFx!.length) delete d.canvasFx; return; }
-    const it = d.items.find((q) => q.id === item?.id); if (!it) return; it.fx = JSON.parse(JSON.stringify(it.fx ?? [])); fn(it.fx!); if (!it.fx!.length) delete it.fx;
+    const ui = st().ui;
+    const ids = ui.multi.length ? ui.multi : item?.id ? [item.id] : [];
+    for (const id of ids) {
+      const it = d.items.find((q) => q.id === id);
+      if (!it) continue;
+      it.fx = JSON.parse(JSON.stringify(it.fx ?? []));
+      fn(it.fx!);
+      if (!it.fx!.length) delete it.fx;
+    }
   }, commit);
   return (
     <>
@@ -392,7 +401,14 @@ function ItemFxSection({ item, canvas }: { item?: Item; canvas?: boolean }) {
               <button title="Remove" onClick={() => setFx((fx) => { fx.splice(i, 1); })}>×</button>
             </div>
             <Row label={f.keys?.length ? "Amount here" : "Amount"}><Slider value={item && !canvas ? fxAmountAt(f, st().t - item.start) : canvas ? amountAt(f, st().t) : f.amount} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`}
-              onChange={(v) => { if (canvas) { edit((d) => setCanvasFxAmount(d, f.id, st().t, v), false); return; } if (!item) { upd((g) => { g.amount = v; }); return; } edit((d) => { const it = d.items.find((q) => q.id === item.id); if (it) setFxAmount(it, f.id, st().t, v); }, false); }} /></Row>
+              onChange={(v) => { if (canvas) { edit((d) => setCanvasFxAmount(d, f.id, st().t, v), false); return; } if (!item) { upd((g) => { g.amount = v; }); return; } edit((d) => {
+                const ui = st().ui;
+                const ids = ui.multi.length ? ui.multi : [item.id];
+                for (const id of ids) {
+                  const it = d.items.find((q) => q.id === id);
+                  if (it) setFxAmount(it, f.id, st().t - it.start, v);
+                }
+              }, false); }} /></Row>
             {info.opts.map((o) => (
               <Row key={o.key} label={o.label}>
                 {o.color

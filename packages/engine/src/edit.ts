@@ -389,13 +389,78 @@ export function contentEnd(project: Project): Seconds {
   // items, and every canvas after the first (a new canvas makes the video longer)
   const bgs = project.backgrounds ?? [];
   const canv = bgs.length > 1 ? Math.max(...bgs.map((b) => b.end)) : 0;
-  return Math.max(canv, project.items.reduce((m, i) => Math.max(m, i.end), 0));
+  const mainTrackId = project.tracks.find((tr) => tr.name === "Camera")?.id;
+  return Math.max(
+    canv,
+    project.items.reduce((m, i) => Math.max(m, i.kind === "camera" && i.trackId === mainTrackId ? 0 : i.end), 0),
+  );
 }
 /** With automatic length, the video ends where the last item ends. An empty project keeps its length. */
 export function fitLength(project: Project) {
   if (project.autoLength === false) return;
   const end = contentEnd(project);
-  if (end > 0) project.duration = Math.max(0.1, Math.round(end * 1000) / 1000);
+  if (end > 0) {
+    project.duration = Math.max(0.1, Math.round(end * 1000) / 1000);
+    ensureMainCamera(project);
+    ensureAudioGroup(project);
+  }
+}
+
+/** The Main Camera is permanent and owns the full scene duration; it cannot be deleted or resized. */
+export function ensureMainCamera(project: Project) {
+  let track = project.tracks.find((tr) => tr.name === "Camera");
+  if (!track) {
+    track = { id: "camera-main", name: "Camera", kind: "video" };
+    project.tracks.unshift(track);
+  }
+  track.kind = "video";
+  delete track.parent;
+  delete track.open;
+  const shots = project.tracks.find((tr) => tr.name === "Camera Shots");
+  if (shots) delete shots.parent;
+  let camera = project.items.find((it) => it.kind === "camera" && it.trackId === track!.id);
+  if (!camera) {
+    camera = {
+      id: "camera-main-item",
+      name: "Camera",
+      kind: "camera",
+      trackId: track.id,
+      start: 0,
+      end: project.duration,
+      w: project.width,
+      h: project.height,
+      fill: "transparent",
+      tint: "--gray",
+      keys: {},
+      base: { x: project.width / 2, y: project.height / 2, z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 },
+    };
+    project.items.push(camera);
+  } else {
+    camera.start = 0;
+    camera.end = project.duration;
+  }
+}
+
+/** Audio clips stay in separate tracks, grouped under one collapsible Audio header at the bottom. */
+export function ensureAudioGroup(project: Project) {
+  const audioTracks = project.tracks.filter((tr) =>
+    tr.kind === "audio" ||
+    project.items.some((it) => it.kind === "audio" && it.trackId === tr.id)
+  );
+  if (!audioTracks.length) {
+    project.tracks = project.tracks.filter((tr) => tr.id !== "audio-group");
+    return;
+  }
+  let group = project.tracks.find((tr) => tr.id === "audio-group" || tr.name === "Audio");
+  if (!group) {
+    group = { id: "audio-group", name: "Audio", kind: "group", open: true };
+  } else {
+    group.name = "Audio";
+    group.kind = "group";
+  }
+  for (const track of audioTracks) track.parent = group.id;
+  project.tracks = project.tracks.filter((tr) => tr.id !== group!.id);
+  project.tracks.push(group);
 }
 
 /** Bring a loaded project up to date (older text animations, automatic length). */
@@ -427,6 +492,8 @@ export function normalizeProject(project: Project) {
     }
   }
   dropEmptyTracks(project);
+  ensureMainCamera(project);
+  ensureAudioGroup(project);
   unifyTracks(project);
   if (hasLanes(project)) flattenLanes(project);
   fitLength(project);
@@ -607,6 +674,13 @@ export function sortTracks(project: Project, mode: TrackSort): Track[] {
 
 /** Where a new item goes: the selected item's row if there's room, else the first free row from the top, else a new row on top. */
 export function placeItem(project: Project, _kind: "video" | "audio", s: Seconds, e: Seconds, preferTrackId?: string, newId = () => "V" + Math.random().toString(36).slice(2, 6)): { trackId: string; lane: number } {
+  if (_kind === "audio") {
+    const tr: Track = { id: newId(), name: `Audio ${project.tracks.filter((t) => project.items.some((it) => it.trackId === t.id && it.kind === "audio")).length + 1}`, kind: "audio" };
+    const before = project.tracks.findIndex((t) => t.kind !== "audio" && t.name !== "Camera" && t.name !== "Camera Shots");
+    if (before >= 0) project.tracks.splice(before, 0, tr);
+    else project.tracks.push(tr);
+    return { trackId: tr.id, lane: 0 };
+  }
   // any track takes any item (sounds included)
   const pref = preferTrackId ? project.tracks.find((t) => t.id === preferTrackId && t.kind !== "group") : undefined;
   if (pref && rowFree(project, pref.id, s, e)) return { trackId: pref.id, lane: 0 };

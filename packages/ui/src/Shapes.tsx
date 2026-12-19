@@ -8,7 +8,7 @@ import { addBento, addChart, addParticles, importSVG } from "./newitems";
 import { useStore } from "./store";
 import { Icon } from "./Icon";
 import { addItem, inkFor } from "./Panels";
-import { pendingPick, snapAngle } from "./LineEdit";
+import { pendingPick } from "./LineEdit";
 
 /** A small picture of a shape. */
 export function ShapeIcon({ spec }: { spec: ShapeSpec }) {
@@ -18,7 +18,7 @@ export function ShapeIcon({ spec }: { spec: ShapeSpec }) {
 
 const PALETTE = ["#3A5BFF", "#7B4DFF", "#E0571A", "#1F9D63", "#E2A100", "#D9338A", "#111111"];
 
-export function addLine() {
+export function addLine(at: [number, number]) {
   const { project, t, edit, select } = useStore.getState();
   const id = uid("item");
   const start = Math.max(0, Math.min(t, project.duration)), end = start + 3;
@@ -28,7 +28,7 @@ export function addLine() {
     if (!trackId) { trackId = uid("V"); p.tracks.unshift({ id: trackId, name: `Track ${p.tracks.filter((x) => x.kind === "video").length + 1}`, kind: "video" }); }
     const line: LineSpec = { pts: [[0, 0]], width: 10, color: inkFor(project, t), dash: "solid", arrow: "none", cap: "round" };
     p.items.push({ id, name: "Line", kind: "line", trackId, lane: pl.lane, start, end, w: 2, h: 2, fill: "transparent", tint: "--green", keys: {}, line,
-      base: { x: Math.round(p.width / 2), y: Math.round(p.height / 2), z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 } });
+      base: { x: Math.round(at[0]), y: Math.round(at[1]), z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 } });
   });
   pendingPick.id = id; pendingPick.node = 0;
   select(id); useStore.getState().setUI({ lineTool: null });
@@ -93,6 +93,7 @@ export function LineDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
   const [closingStart, setClosingStart] = useState(false);
   const pts = useRef<[number, number][]>([]);
   useEffect(() => {
+    pts.current = []; setLive(null); setClosingStart(false);
     if (!tool) return;
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); useStore.getState().setUI({ lineTool: null }); } };
     addEventListener("keydown", key, true);
@@ -120,7 +121,7 @@ export function LineDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
       type: "path",
       rings: [ring.map(([x, y]) => [Math.round(((x - x0) / w) * 1e4) / 1e4, Math.round(((y - y0) / h) * 1e4) / 1e4])],
     };
-    const { project, t, edit, select, setUI } = useStore.getState();
+    const { project, t, edit, select } = useStore.getState();
     const id = uid("item"), start = Math.max(0, Math.min(t, project.duration)), end = start + 3;
     edit((p) => {
       const pl = placeItem(p, "video", start, end, p.items.find((q) => q.id === useStore.getState().selected)?.trackId, () => uid("V"));
@@ -131,9 +132,29 @@ export function LineDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
         shape,
       });
     });
-    select(id); setUI({ lineTool: null });
+    select(id);
     useStore.getState().toast("Closed mask shape added");
     return true;
+  };
+  const addStroke = (raw: [number, number][]) => {
+    if (raw.length < 2) return;
+    const xs = raw.map((p) => p[0]), ys = raw.map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    if (Math.hypot(x1 - x0, y1 - y0) < 6) return;
+    const w = Math.max(x1 - x0, 1), h = Math.max(y1 - y0, 1), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const line: LineSpec = { pts: raw.map(([x, y]) => [Math.round(((x - cx) / w) * 1e4) / 1e4, Math.round(((y - cy) / h) * 1e4) / 1e4]), width: 10, color: inkFor(useStore.getState().project, useStore.getState().t), dash: "solid", arrow: "none", cap: "round" };
+    const { project, t, edit, select } = useStore.getState();
+    const id = uid("item");
+    const start = Math.max(0, Math.min(t, project.duration)), end = start + 3;
+    edit((p) => {
+      const pl = placeItem(p, "video", start, end, useStore.getState().project.items.find((q) => q.id === useStore.getState().selected)?.trackId, () => uid("V"));
+      let trackId: string | undefined = pl.trackId;
+      if (!trackId) { trackId = uid("V"); p.tracks.unshift({ id: trackId, name: `Track ${p.tracks.filter((x) => x.kind === "video").length + 1}`, kind: "video" }); }
+      p.items.push({ id, name: tool === "pen" ? "Drawing" : "Line", kind: "line", trackId, lane: pl.lane, start, end, w: Math.round(w), h: Math.round(h), fill: "transparent", tint: "--green", keys: {}, line,
+        base: { x: Math.round(cx), y: Math.round(cy), z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 } });
+    });
+    select(id);
+    useStore.getState().toast("Line added");
   };
   const finish = (e: React.PointerEvent) => {
     let raw = pts.current; pts.current = []; setLive(null);
@@ -148,44 +169,36 @@ export function LineDrawLayer({ k, stage }: { k: number; stage: React.RefObject<
       return;
     }
     if (tool === "pen") raw = smoothStroke(raw, 3);
-    const xs = raw.map((p) => p[0]), ys = raw.map((p) => p[1]);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    if (Math.hypot(x1 - x0, y1 - y0) < 6) return;
-    const w = Math.max(x1 - x0, 1), h = Math.max(y1 - y0, 1), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    const line: LineSpec = { pts: raw.map(([x, y]) => [Math.round(((x - cx) / w) * 1e4) / 1e4, Math.round(((y - cy) / h) * 1e4) / 1e4]), width: 10, color: inkFor(useStore.getState().project, useStore.getState().t), dash: "solid", arrow: "none", cap: "round" };
-    const { project, t, edit, select, setUI } = useStore.getState();
-    const id = uid("item");
-    const start = Math.max(0, Math.min(t, project.duration)), end = start + 3;
-    edit((p) => {
-      const pl = placeItem(p, "video", start, end, useStore.getState().project.items.find((q) => q.id === useStore.getState().selected)?.trackId, () => uid("V"));
-      let trackId: string | undefined = pl.trackId;
-      if (!trackId) { trackId = uid("V"); p.tracks.unshift({ id: trackId, name: `Track ${p.tracks.filter((x) => x.kind === "video").length + 1}`, kind: "video" }); }
-      p.items.push({ id, name: tool === "pen" ? "Drawing" : "Line", kind: "line", trackId, lane: pl.lane, start, end, w: Math.round(w), h: Math.round(h), fill: "transparent", tint: "--green", keys: {}, line,
-        base: { x: Math.round(cx), y: Math.round(cy), z: 0, rx: 0, ry: 0, rz: 0, scale: 1, opacity: 1 } });
-    });
-    select(id); setUI({ lineTool: null });
-    useStore.getState().toast("Line added");
+    addStroke(raw);
   };
   return (
     <>
       <div className="linedraw"
         onPointerDown={(e) => {
           if (e.button !== 0) return;
-          e.preventDefault(); e.stopPropagation(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-          pts.current = [toWorld(e)]; setClosingStart(false); setLive([...pts.current]);
+          e.preventDefault(); e.stopPropagation();
+          if (tool === "line") { addLine(toWorld(e)); return; }
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          const at = toWorld(e);
+          setClosingStart(false);
+          pts.current = [at]; setLive([...pts.current]);
         }}
         onPointerMove={(e) => {
+          if (tool !== "pen") return;
           if (!pts.current.length) return;
           const p = toWorld(e);
-          if (tool === "line") pts.current = [pts.current[0], snapAngle(pts.current[0], p, e)];
-          else {
-            const first = pts.current[0], nearStart = pts.current.length >= 3 && Math.hypot(p[0] - first[0], p[1] - first[1]) <= 12 / k;
-            setClosingStart(nearStart);
-            pts.current.push(p);
-          }
+          const first = pts.current[0], nearStart = pts.current.length >= 3 && Math.hypot(p[0] - first[0], p[1] - first[1]) <= 12 / k;
+          setClosingStart(nearStart);
+          pts.current.push(p);
           setLive([...pts.current]);
         }}
-        onPointerUp={finish} />
+        onPointerUp={finish}
+        onContextMenu={(e) => {
+          if (tool === "line") {
+            e.preventDefault(); e.stopPropagation();
+            useStore.getState().setUI({ lineTool: null });
+          }
+        }} />
       {live && (
         <svg width="100%" height="100%" style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "visible", zIndex: 61 }}>
           {live.length > 1 && <path d={`${live.map(([x, y], i) => `${i ? "L" : "M"}${x * k} ${y * k}`).join("")}${closingStart ? `L${live[0][0] * k} ${live[0][1] * k}` : ""}`} fill="none" stroke="var(--sel)" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />}

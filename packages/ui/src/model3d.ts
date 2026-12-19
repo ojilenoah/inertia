@@ -192,8 +192,8 @@ export async function createModelViewport(canvas: HTMLCanvasElement, model: Mode
   };
 }
 
-export async function import3DModel() {
-  const files = await pickModelFiles();
+export async function import3DModel(filesFromPicker?: File[]) {
+  const files = filesFromPicker ?? await pickModelFiles();
   if (!files.length) return;
   const { toast } = useStore.getState();
   const models = files.filter((file) => MODEL_EXT.test(file.name));
