@@ -396,22 +396,29 @@ export function removeBentoDivider(spec: BentoSpec, dividerId: string): BentoSpe
   return next;
 }
 
-function sameTopology(a: BentoSpec, b: BentoSpec) {
-  return a.dividers.length === b.dividers.length &&
-    a.dividers.every((d) => b.dividers.some((q) => q.id === d.id)) &&
-    a.regions.length === b.regions.length &&
-    a.regions.every((r) => b.regions.some((q) => q.id === r.id));
-}
 function blendBento(a: BentoSpec, b: BentoSpec, p: number): BentoSpec {
-  if (!sameTopology(a, b)) return p < 1 ? a : b;
   const e = easeFn("ease")(p);
-  const dividers = b.dividers.map((d) => {
-    const from = a.dividers.find((q) => q.id === d.id)!;
+  const fromIds = new Set(a.dividers.map((divider) => divider.id));
+  const lerpPoint = (from: BentoPoint, to: BentoPoint): BentoPoint => [
+    from[0] + (to[0] - from[0]) * e,
+    from[1] + (to[1] - from[1]) * e,
+  ];
+  const dividers = a.dividers.map((from) => {
+    const d = b.dividers.find((divider) => divider.id === from.id);
+    if (!d) {
+      const center: BentoPoint = [(from.a[0] + from.b[0]) / 2, (from.a[1] + from.b[1]) / 2];
+      return { ...from, a: lerpPoint(from.a, center), b: lerpPoint(from.b, center), axis: undefined, position: undefined };
+    }
     const axis = dividerAxis(d);
     const fromPosition = from.position ?? (axis === "horizontal" ? from.a[1] : from.a[0]);
     const toPosition = d.position ?? (axis === "horizontal" ? d.a[1] : d.a[0]);
     return { ...d, axis, position: fromPosition + (toPosition - fromPosition) * e };
   });
+  for (const d of b.dividers) {
+    if (fromIds.has(d.id)) continue;
+    const center: BentoPoint = [(d.a[0] + d.b[0]) / 2, (d.a[1] + d.b[1]) / 2];
+    dividers.push({ ...d, a: lerpPoint(center, d.a), b: lerpPoint(center, d.b), axis: undefined, position: undefined });
+  }
   const mixed = {
     ...b,
     roundness: a.roundness + (b.roundness - a.roundness) * e,
@@ -424,15 +431,16 @@ function blendBento(a: BentoSpec, b: BentoSpec, p: number): BentoSpec {
 
 export function bentoAt(item: Pick<Item, "bento" | "bentoKeys">, local: Seconds): BentoSpec {
   const keys = item.bentoKeys;
-  if (!keys?.length) return axisAlignedSpec(validSpec(item.bento) ? item.bento : BENTO_DEFAULTS);
-  if (local <= keys[0].t) return axisAlignedSpec(validSpec(keys[0].spec) ? keys[0].spec : BENTO_DEFAULTS);
+  const normalize = (spec: BentoSpec | undefined) => axisAlignedSpec(validSpec(spec) ? spec : BENTO_DEFAULTS);
+  if (!keys?.length) return normalize(item.bento);
+  if (local <= keys[0].t) return normalize(keys[0].spec);
   const last = keys[keys.length - 1];
-  if (local >= last.t) return axisAlignedSpec(validSpec(last.spec) ? last.spec : BENTO_DEFAULTS);
+  if (local >= last.t) return normalize(last.spec);
   let i = 0;
   while (i < keys.length - 2 && local >= keys[i + 1].t) i++;
   const a = keys[i], b = keys[i + 1];
-  const from = validSpec(a.spec) ? a.spec : BENTO_DEFAULTS, to = validSpec(b.spec) ? b.spec : BENTO_DEFAULTS;
-  return axisAlignedSpec(blendBento(from, to, (local - a.t) / (b.t - a.t || 1e-9)));
+  const from = normalize(a.spec), to = normalize(b.spec);
+  return blendBento(from, to, (local - a.t) / (b.t - a.t || 1e-9));
 }
 
 export function setBento(item: Item, t: Seconds, spec: BentoSpec) {

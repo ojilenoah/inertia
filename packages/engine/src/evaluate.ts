@@ -6,7 +6,11 @@ import { PROPS } from "./types";
 
 export function sampleKeys(keys: Keyframe[] | undefined, t: Seconds, fallback: number): number {
   if (!keys || keys.length === 0) return fallback;
-  if (t <= keys[0].t) return keys[0].v;
+  if (t < keys[0].t) {
+    if (t <= 0 || keys[0].t <= 0) return fallback;
+    const p = t / keys[0].t;
+    return fallback + (keys[0].v - fallback) * easeFn("ease")(p);
+  }
   const last = keys[keys.length - 1];
   if (t >= last.t) return last.v;
   let i = 0;

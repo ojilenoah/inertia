@@ -13,7 +13,7 @@ import { Reader, videoSource, type VideoSource } from "./videoengine";
 import { drawParticles } from "./newitems";
 import { createModelViewport, MODEL_CANVAS_SCALE } from "./model3d";
 import type { ModelViewport } from "./model3d";
-import { itemFxFilter, itemFxOpt, itemHidden, letterColors, letterFonts, resolveFx, resolveItem, resolveItemFx, resolveScene, wipeArea } from "@moshion/engine";
+import { itemFxFilter, itemFxOpt, itemHidden, letterColors, letterFonts, letterItalics, letterWeights, resolveFx, resolveItem, resolveItemFx, resolveScene, wipeArea } from "@moshion/engine";
 import { itemShapeD } from "./shapeMorph";
 import { hollowParts } from "./shapeMorph";
 import { depthStep, lookShadows, maskItems, maskOutline, pathGlyphs, pathPlace, repeatCopies, textLetters, textMaskOf, type Glyph, type ItemPlace } from "./extras";
@@ -347,12 +347,17 @@ function maskSheets(w: number, h: number): [HTMLCanvasElement, HTMLCanvasElement
 function drawTextOnPath(ctx: Ctx, it: Item, s: ItemState, g: { glyphs: Glyph[]; font: string; size: number }, local: number, fill: string | CanvasGradient | CanvasPattern) {
   ctx.save();
   ctx.font = g.font; ctx.textBaseline = "middle";
-  const fonts = letterFonts(it, local), colors = letterColors(it, local);
+  const fonts = letterFonts(it, local), colors = letterColors(it, local), weights = letterWeights(it, local), italics = letterItalics(it, local);
+  const baseFamily = g.font.slice(g.font.indexOf("px ") + 3);
   const pad = it.textBg ? it.textPad ?? 24 : 0;
   for (const q of g.glyphs) {
     ctx.save();
     const family = fonts?.get(q.i);
-    if (family) ctx.font = `${it.italic ? "italic " : ""}${it.fontWeight ?? 800} ${g.size}px "${family}", sans-serif`;
+    const weight = weights?.get(q.i);
+    const italic = italics?.get(q.i);
+    if (family || weight !== undefined || italic !== undefined) {
+      ctx.font = `${(italic ?? it.italic) ? "italic " : ""}${weight ?? it.fontWeight ?? 800} ${g.size}px ${family ? `"${family}", sans-serif` : baseFamily}`;
+    }
     ctx.globalAlpha = Math.max(0, Math.min(1, s.opacity * q.a));
     ctx.transform(...q.m);
     if (q.blur) ctx.filter = `blur(${q.blur}px)`;
@@ -583,10 +588,12 @@ function caseOf(t: string, c?: string) {
 }
 
 /** Text between two text keyframes: each changing letter drawn as the chosen kind of change has it (see morphChars). */
-function drawMorph(ctx: Ctx, it: Item, chars: (MorphChar & { color?: string; fontFamily?: string })[], size: number, lh: number, pad: number) {
+function drawMorph(ctx: Ctx, it: Item, chars: (MorphChar & { color?: string; fontFamily?: string; fontWeight?: number; italic?: boolean })[], size: number, lh: number, pad: number) {
   const baseFont = ctx.font;
-  const setFont = (c: MorphChar & { fontFamily?: string }) => {
-    ctx.font = c.fontFamily ? `${it.italic ? "italic " : ""}${it.fontWeight ?? 800} ${size}px "${c.fontFamily}", sans-serif` : baseFont;
+  const baseFamily = baseFont.slice(baseFont.indexOf("px ") + 3);
+  const setFont = (c: MorphChar & { fontFamily?: string; fontWeight?: number; italic?: boolean }) => {
+    const family = c.fontFamily ? `"${c.fontFamily}", sans-serif` : baseFamily;
+    ctx.font = `${(c.italic ?? it.italic) ? "italic " : ""}${c.fontWeight ?? it.fontWeight ?? 800} ${size}px ${family}`;
   };
   const lines: (MorphChar & { fontFamily?: string })[][] = [[]];
   for (const c of chars) { if (c.ch === "\n") { if (c.kind === "keep" || c.f > 0.5) lines.push([]); } else lines[lines.length - 1].push({ ...c, ch: caseOf(c.ch, it.textCase) }); }
@@ -631,7 +638,7 @@ function drawMorph(ctx: Ctx, it: Item, chars: (MorphChar & { color?: string; fon
 }
 
 /** Text changing between two text keyframes, in place (the same layout as the editor, see morphLayout). */
-function drawMorphInPlace(ctx: Ctx, it: Item, tx: { morph?: MorphChar[]; from?: string; to?: string; u?: number }, size: number, lh: number, pad: number, fonts?: Map<number, string> | null) {
+function drawMorphInPlace(ctx: Ctx, it: Item, tx: { morph?: MorphChar[]; from?: string; to?: string; u?: number }, size: number, lh: number, pad: number, colors?: Map<number, string> | null, fonts?: Map<number, string> | null, weights?: Map<number, number> | null, italics?: Map<number, boolean> | null) {
   const baseFont = ctx.font;
   const L = morphLayout(tx.morph ?? [], tx.from ?? "", tx.to ?? "", tx.u ?? 0, {
     measure: (q) => (q ? ctx.measureText(q).width : 0), align: it.align ?? "left", maxW: it.wrap ? Math.max(1, it.w - pad * 2) : null, caseOf: (q) => caseOf(q, it.textCase),
@@ -650,7 +657,9 @@ function drawMorphInPlace(ctx: Ctx, it: Item, tx: { morph?: MorphChar[]; from?: 
   for (const [i, c] of L.chars.entries()) {
     if (c.op <= 0.001 || c.sc * c.sy <= 0.001) continue;
     const family = fonts?.get(i);
-    ctx.font = family ? `${it.italic ? "italic " : ""}${it.fontWeight ?? 800} ${size}px "${family}", sans-serif` : baseFont;
+    const weight = weights?.get(i) ?? it.fontWeight ?? 800;
+    const italic = italics?.get(i) ?? it.italic ?? false;
+    ctx.font = `${italic ? "italic " : ""}${weight} ${size}px ${family ? `"${family}", sans-serif` : baseFont.slice(baseFont.indexOf("px ") + 3)}`;
     const full = ctx.measureText(c.ch).width, by = y0 + pad + c.line * lh + (lh - (asc + desc)) / 2 + asc;
     ctx.save();
     ctx.globalAlpha *= c.op;
@@ -658,7 +667,7 @@ function drawMorphInPlace(ctx: Ctx, it: Item, tx: { morph?: MorphChar[]; from?: 
     ctx.translate(left + c.x + full / 2, by - mid + c.dy * size);
     ctx.scale(c.sc, c.sc * c.sy);
     if (it.textShadow) textShadowOn(ctx, it.textShadow);
-    ctx.fillStyle = it.color ?? "#111";
+    ctx.fillStyle = colors?.get(i) ?? it.color ?? "#111";
     ctx.fillText(c.ch, -full / 2, mid);
     if (it.stroke?.width) { ctx.shadowColor = "transparent"; ctx.lineWidth = it.stroke.width; ctx.strokeStyle = it.stroke.color; ctx.strokeText(c.ch, -full / 2, mid); }
     ctx.restore();
@@ -672,13 +681,15 @@ function drawText(ctx: Ctx, it: Item, s: ItemState, sans: string, local = 0, med
   (ctx as Ctx & { letterSpacing: string; wordSpacing: string }).letterSpacing = `${(it.letterSpacing ?? -0.04) * size}px`;
   (ctx as Ctx & { wordSpacing: string }).wordSpacing = `${(it.wordSpacing ?? 0) * size}px`;
   const mt = (it as Item & { __mt?: { morph?: MorphChar[]; from?: string; to?: string; u?: number } }).__mt;
-  const fonts = (it as Item & { __fonts?: Map<number, string> | null }).__fonts;
-  if (mt?.morph) { drawMorphInPlace(ctx, it, mt, size, lh, pad, fonts); return; }
-  // letters with their own colours: drawn one by one (same layout as a morph with nothing changing)
   const lettersC = (it as Item & { __letters?: Map<number, string> | null }).__letters;
-  if ((lettersC || fonts) && !textAnimOf(it)) {
+  const fonts = (it as Item & { __fonts?: Map<number, string> | null }).__fonts;
+  const weights = (it as Item & { __weights?: Map<number, number> | null }).__weights;
+  const italics = (it as Item & { __italics?: Map<number, boolean> | null }).__italics;
+  if (mt?.morph) { drawMorphInPlace(ctx, it, mt, size, lh, pad, lettersC, fonts, weights, italics); return; }
+  // letters with their own colours: drawn one by one (same layout as a morph with nothing changing)
+  if ((lettersC || fonts || weights || italics) && !textAnimOf(it)) {
     const shown = revealed(caseOf(it.text ?? "", it.textCase), s.reveal);
-    drawMorph(ctx, it, [...shown].map((ch, i) => ({ ch, f: 1, kind: "keep" as const, color: lettersC?.get(i), fontFamily: fonts?.get(i) })), size, lh, pad);
+    drawMorph(ctx, it, [...shown].map((ch, i) => ({ ch, f: 1, kind: "keep" as const, color: lettersC?.get(i), fontFamily: fonts?.get(i), fontWeight: weights?.get(i), italic: italics?.get(i) })), size, lh, pad);
     return;
   }
   const full = caseOf(it.text ?? "", it.textCase);
@@ -734,12 +745,12 @@ function drawText(ctx: Ctx, it: Item, s: ItemState, sans: string, local = 0, med
   const total = unit === "line" ? lines.length : unit ? splitPieces(full, unit).filter((p) => p.anim).length : 0;
   let pi = -1;
   const baseFont = ctx.font;
-  const fontFor = (family: string) => `${it.italic ? "italic " : ""}${it.fontWeight ?? 800} ${size}px "${family}", sans-serif`;
+  const fontFor = (family: string | undefined, index: number) => `${(italics?.get(index) ?? it.italic) ? "italic " : ""}${weights?.get(index) ?? it.fontWeight ?? 800} ${size}px ${family ? `"${family}", sans-serif` : baseFont.slice(baseFont.indexOf("px ") + 3)}`;
   const pieceWidth = (text: string, start: number) => {
     let width = 0;
     [...text].forEach((ch, i) => {
       const family = fonts?.get(start + i);
-      ctx.font = family ? fontFor(family) : baseFont;
+      ctx.font = fontFor(family, start + i);
       width += ctx.measureText(ch).width;
     });
     ctx.font = baseFont;
@@ -750,7 +761,7 @@ function drawText(ctx: Ctx, it: Item, s: ItemState, sans: string, local = 0, med
     let dx = x;
     [...text].forEach((ch, i) => {
       const family = fonts.get(start + i);
-      ctx.font = family ? fontFor(family) : baseFont;
+      ctx.font = fontFor(family, start + i);
       const width = ctx.measureText(ch).width;
       ctx.fillText(ch, dx, 0);
       if (it.stroke?.width) ctx.strokeText(ch, dx, 0);
@@ -1198,8 +1209,10 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
   const tx = textShown(raw, t - raw.start);
   const lc = letterColors(raw, t - raw.start);
   const lf = letterFonts(raw, t - raw.start);
-  const it: Item & { __reshape?: [number, number][] | null; __mt?: typeof tx; __morph?: MorphChar[]; __shape?: { d: string; evenodd?: boolean }; __letters?: Map<number, string> | null; __fonts?: Map<number, string> | null; __hollow?: ReturnType<typeof hollowParts> } =
-    { ...resolveItem(raw, t - raw.start), __morph: tx.morph, __mt: tx, __shape: raw.kind === "shape" ? itemShapeD(raw, t - raw.start, raw.w, raw.h) ?? undefined : undefined, __letters: lc, __fonts: lf, __hollow: reshapeOutline(raw, t) ? null : hollowParts(raw, t - raw.start), __reshape: reshapeOutline(raw, t) };
+  const lw = letterWeights(raw, t - raw.start);
+  const li = letterItalics(raw, t - raw.start);
+  const it: Item & { __reshape?: [number, number][] | null; __mt?: typeof tx; __morph?: MorphChar[]; __shape?: { d: string; evenodd?: boolean }; __letters?: Map<number, string> | null; __fonts?: Map<number, string> | null; __weights?: Map<number, number> | null; __italics?: Map<number, boolean> | null; __hollow?: ReturnType<typeof hollowParts> } =
+    { ...resolveItem(raw, t - raw.start), __morph: tx.morph, __mt: tx, __shape: raw.kind === "shape" ? itemShapeD(raw, t - raw.start, raw.w, raw.h) ?? undefined : undefined, __letters: lc, __fonts: lf, __weights: lw, __italics: li, __hollow: reshapeOutline(raw, t) ? null : hollowParts(raw, t - raw.start), __reshape: reshapeOutline(raw, t) };
   const k = ctx.getTransform().a; // world px → output px
   // corner pin: warped in perspective onto its four corners (in its own frame, before it turns)
   const pinH = it.kind === "line" || it.kind === "motion" || it.__reshape ? null : pinHAt(raw, t - raw.start);

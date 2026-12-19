@@ -12,6 +12,7 @@ import { exportFolder, hasExportFolder, openSaved, pickExportFolder, saveToExpor
 type Phase = { k: "setup" } | { k: "run"; frame: number; total: number; step: string } | { k: "done"; url: string; name: string; size: number; secs: number; audio: boolean } | { k: "error"; msg: string };
 
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+const TWO_K_LONG_EDGE = 2560;
 
 /** Render the project frame by frame and encode an H.264 MP4 (with AAC audio when the browser can encode it). */
 /** Output shape: the project's own, or another aspect (fitted with bars, or filled and cropped). */
@@ -182,7 +183,8 @@ export function ExportDialog() {
   const open = useStore((s) => s.ui.exporting);
   const project = useStore((s) => s.project);
   const { setUI } = useStore.getState();
-  const [scale, setScale] = useState(1);
+  const [size, setSize] = useState<"2k" | "full" | "half">("2k");
+  const scale = size === "2k" ? TWO_K_LONG_EDGE / Math.max(project.width, project.height) : size === "full" ? 1 : 0.5;
   const [format, setFormat] = useState<"mp4" | "gif" | "zip">("mp4");
   const [shape, setShape] = useState<Shape>({ aspect: "own", fit: "fit" });
   const [quality, setQuality] = useState(1);
@@ -261,7 +263,7 @@ export function ExportDialog() {
             <Poster project={project} W={W} H={H} label={`${W}×${H} · ${fps} fps · ${(range[1] - range[0]).toFixed(1)}s`} />
             <div className="exopts">
               <div className="exrow"><span>Format</span>{seg(format, [["mp4", "Video"], ["gif", "GIF"], ["zip", "PNG frames"]] as const, setFormat)}</div>
-              <div className="exrow"><span>Size</span>{seg(scale, [[1, "Full"], [0.5, "Half"]] as const, setScale)}</div>
+              <div className="exrow"><span>Size</span>{seg(size, [["2k", "2K"], ["full", "Full"], ["half", "Half"]] as const, setSize)}</div>
               {format === "mp4" && <div className="exrow"><span>Quality</span>{seg(quality, [[0.5, "Smaller"], [1, "Standard"], [2, "Best"]] as const, setQuality)}</div>}
               <div className="exrow"><span>Shape</span>{seg(shape.aspect, [["own", "As made"], ["9:16", "9:16"], ["1:1", "1:1"], ["4:5", "4:5"], ["16:9", "16:9"]] as const, (v) => setShape({ ...shape, aspect: v }))}</div>
               {shape.aspect !== "own" && <div className="exrow"><span>Reframe</span>{seg(shape.fit, [["fit", "Fit"], ["fill", "Fill"]] as const, (v) => setShape({ ...shape, fit: v }))}</div>}

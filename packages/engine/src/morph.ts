@@ -169,7 +169,10 @@ export function allKeyTimes(item: Item): number[] {
   item.bentoKeys?.forEach((k) => add(k.t));
   for (const ks of Object.values(item.numKeys ?? {})) ks?.forEach((k) => add(k.t));
   for (const ks of Object.values(item.colorKeys ?? {})) ks?.forEach((k) => add(k.t));
-  item.textRanges?.forEach((rg) => { rg.keys?.forEach((k) => add(k.t)); rg.fontKeys?.forEach((k) => add(k.t)); });
+  item.textRanges?.forEach((rg) => {
+    rg.keys?.forEach((k) => add(k.t)); rg.fontKeys?.forEach((k) => add(k.t));
+    rg.fontWeightKeys?.forEach((k) => add(k.t)); rg.italicKeys?.forEach((k) => add(k.t));
+  });
   item.fx?.forEach((f) => f.keys?.forEach((k) => add(k.t)));
   item.layerKeys?.forEach((k) => add(k.t));
   return [...s].sort((a, b) => a - b);
@@ -242,6 +245,8 @@ export function keyLookAndText(item: Item, local: Seconds) {
   for (const rg of item.textRanges ?? []) {
     if (rg.keys?.length && !rg.keys.some((q) => Math.abs(q.t - local) < EPS)) { rg.keys.push({ t: local, v: rangeColorAt(rg, local, item.color ?? "#111111") }); rg.keys.sort((a, b) => a.t - b.t); }
     if (rg.fontKeys?.length && !rg.fontKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.fontKeys.push({ t: local, v: rangeFontAt(rg, local, item.fontFamily ?? "Geist") }); rg.fontKeys.sort((a, b) => a.t - b.t); }
+    if (rg.fontWeightKeys?.length && !rg.fontWeightKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.fontWeightKeys.push({ t: local, v: rangeWeightAt(rg, local, item.fontWeight ?? 800), ease: "ease" }); rg.fontWeightKeys.sort((a, b) => a.t - b.t); }
+    if (rg.italicKeys?.length && !rg.italicKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.italicKeys.push({ t: local, v: rangeItalicAt(rg, local, item.italic ?? false) }); rg.italicKeys.sort((a, b) => a.t - b.t); }
   }
   if (item.textKeys?.length && !item.textKeys.some((q) => Math.abs(q.t - local) < EPS)) {
     item.textKeys.push({ t: local, text: textAt(item, local).text }); item.textKeys.sort((a, b) => a.t - b.t);
@@ -275,6 +280,14 @@ export function removeLookAndTextKeys(item: Item, local: Seconds) {
       const i = rg.fontKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
       if (i >= 0) { const [g] = rg.fontKeys.splice(i, 1); if (!rg.fontKeys.length) { rg.fontFamily = g.v; delete rg.fontKeys; } }
     }
+    if (rg.fontWeightKeys) {
+      const i = rg.fontWeightKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.fontWeightKeys.splice(i, 1); if (!rg.fontWeightKeys.length) { rg.fontWeight = g.v; delete rg.fontWeightKeys; } }
+    }
+    if (rg.italicKeys) {
+      const i = rg.italicKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.italicKeys.splice(i, 1); if (!rg.italicKeys.length) { rg.italic = g.v; delete rg.italicKeys; } }
+    }
   }
   if (item.shapeKeys) {
     const i = item.shapeKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
@@ -300,7 +313,7 @@ export function removeLookAndTextKeys(item: Item, local: Seconds) {
 
 /** Move look/text keyframes at time `from` to `to` (dragging a diamond). */
 export function moveLookAndTextKeys(item: Item, from: Seconds, to: Seconds) {
-  const lists = [item.layerKeys ?? [], ...Object.values(item.numKeys ?? {}), ...Object.values(item.colorKeys ?? {}), ...(item.textRanges ?? []).flatMap((rg) => [rg.keys ?? [], rg.fontKeys ?? []]), ...(item.fx ?? []).map((f) => f.keys ?? [])].filter(Boolean) as { t: number }[][];
+  const lists = [item.layerKeys ?? [], ...Object.values(item.numKeys ?? {}), ...Object.values(item.colorKeys ?? {}), ...(item.textRanges ?? []).flatMap((rg) => [rg.keys ?? [], rg.fontKeys ?? [], rg.fontWeightKeys ?? [], rg.italicKeys ?? []]), ...(item.fx ?? []).map((f) => f.keys ?? [])].filter(Boolean) as { t: number }[][];
   for (const ks of lists) { const k = ks.find((q) => Math.abs(q.t - from) < 1e-3); if (k && !ks.some((q) => q !== k && Math.abs(q.t - to) < 1e-3)) { k.t = to; ks.sort((a, b) => a.t - b.t); } }
   const sk = item.shapeKeys?.find((q) => Math.abs(q.t - from) < 1e-3);
   if (sk && !item.shapeKeys!.some((q) => q !== sk && Math.abs(q.t - to) < 1e-3)) { sk.t = to; item.shapeKeys!.sort((a, b) => a.t - b.t); }
@@ -322,7 +335,10 @@ export function shiftLookAndTextKeys(item: Item, dt: Seconds) {
   item.fx?.forEach((f) => f.keys?.forEach((k) => (k.t += dt)));
   for (const ks of Object.values(item.numKeys ?? {})) ks?.forEach((k) => (k.t += dt));
   for (const ks of Object.values(item.colorKeys ?? {})) ks?.forEach((k) => (k.t += dt));
-  item.textRanges?.forEach((rg) => { rg.keys?.forEach((k) => (k.t += dt)); rg.fontKeys?.forEach((k) => (k.t += dt)); });
+  item.textRanges?.forEach((rg) => {
+    rg.keys?.forEach((k) => (k.t += dt)); rg.fontKeys?.forEach((k) => (k.t += dt));
+    rg.fontWeightKeys?.forEach((k) => (k.t += dt)); rg.italicKeys?.forEach((k) => (k.t += dt));
+  });
   item.shapeKeys?.forEach((k) => (k.t += dt));
   item.bentoKeys?.forEach((k) => (k.t += dt));
   for (const s of item.strokes ?? []) { s.a += dt; s.b += dt; }
@@ -400,6 +416,21 @@ export function rangeFontAt(rg: NonNullable<Item["textRanges"]>[number], local: 
   const a = ks[i], b = ks[i + 1], p = easeFn("ease")((local - a.t) / (b.t - a.t || 1e-9));
   return p < 0.5 ? a.v : b.v;
 }
+/** Weight interpolates between keyframes; italics switch halfway like font family. */
+export function rangeWeightAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback = 800): number {
+  return sample(rg.fontWeightKeys, local, rg.fontWeight ?? fallback);
+}
+export function rangeItalicAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback = false): boolean {
+  const ks = rg.italicKeys;
+  if (!ks?.length) return rg.italic ?? fallback;
+  if (local <= ks[0].t) return ks[0].v;
+  const last = ks[ks.length - 1];
+  if (local >= last.t) return last.v;
+  let i = 0;
+  while (i < ks.length - 2 && local >= ks[i + 1].t) i++;
+  const a = ks[i], b = ks[i + 1], p = easeFn("ease")((local - a.t) / (b.t - a.t || 1e-9));
+  return p < 0.5 ? a.v : b.v;
+}
 
 /** Change a number setting with the keyframe rule. */
 export function setNum(item: Item, k: NumKey, t: Seconds, v: number, snapS = 0.02) {
@@ -441,6 +472,28 @@ export function setRangeFont(item: Item, rangeId: string, t: Seconds, v: string,
   const hit = rg.fontKeys.find((q) => Math.abs(q.t - local) < EPS);
   if (hit) hit.v = v; else { rg.fontKeys.push({ t: local, v }); rg.fontKeys.sort((a, b) => a.t - b.t); }
 }
+/** Change one letter range's weight with the keyframe rule. */
+export function setRangeWeight(item: Item, rangeId: string, t: Seconds, v: number, snapS = 0.02) {
+  const rg = item.textRanges?.find((q) => q.id === rangeId);
+  if (!rg) return;
+  const times = allKeyTimes(item);
+  if (!times.length) { rg.fontWeight = v; return; }
+  const local = snapLocal(item, t, snapS);
+  if (!rg.fontWeightKeys?.length) rg.fontWeightKeys = times.filter((x) => Math.abs(x - local) >= EPS).map((x) => ({ t: x, v: rg.fontWeight ?? item.fontWeight ?? 800, ease: "ease" }));
+  const hit = rg.fontWeightKeys.find((q) => Math.abs(q.t - local) < EPS);
+  if (hit) hit.v = v; else { rg.fontWeightKeys.push({ t: local, v, ease: "ease" }); rg.fontWeightKeys.sort((a, b) => a.t - b.t); }
+}
+/** Change one letter range's italic style with the keyframe rule. */
+export function setRangeItalic(item: Item, rangeId: string, t: Seconds, v: boolean, snapS = 0.02) {
+  const rg = item.textRanges?.find((q) => q.id === rangeId);
+  if (!rg) return;
+  const times = allKeyTimes(item);
+  if (!times.length) { rg.italic = v; return; }
+  const local = snapLocal(item, t, snapS);
+  if (!rg.italicKeys?.length) rg.italicKeys = times.filter((x) => Math.abs(x - local) >= EPS).map((x) => ({ t: x, v: rg.italic ?? item.italic ?? false }));
+  const hit = rg.italicKeys.find((q) => Math.abs(q.t - local) < EPS);
+  if (hit) hit.v = v; else { rg.italicKeys.push({ t: local, v }); rg.italicKeys.sort((a, b) => a.t - b.t); }
+}
 /** Colour of each letter (index into the text) that has its own colour at this moment. */
 export function letterColors(item: Item, local: Seconds): Map<number, string> | null {
   if (!item.textRanges?.length) return null;
@@ -460,6 +513,28 @@ export function letterFonts(item: Item, local: Seconds): Map<number, string> | n
     if (rg.fontFamily === undefined && !rg.fontKeys?.length) continue;
     const font = rangeFontAt(rg, local, item.fontFamily ?? "Geist");
     for (let i = rg.start; i < rg.end; i++) out.set(i, font);
+  }
+  return out;
+}
+/** Font weight of each letter that has a range-specific weight. */
+export function letterWeights(item: Item, local: Seconds): Map<number, number> | null {
+  if (!item.textRanges?.some((rg) => rg.fontWeight !== undefined || rg.fontWeightKeys?.length)) return null;
+  const out = new Map<number, number>();
+  for (const rg of item.textRanges) {
+    if (rg.fontWeight === undefined && !rg.fontWeightKeys?.length) continue;
+    const weight = rangeWeightAt(rg, local, item.fontWeight ?? 800);
+    for (let i = rg.start; i < rg.end; i++) out.set(i, weight);
+  }
+  return out;
+}
+/** Italic state of each letter that has a range-specific style. */
+export function letterItalics(item: Item, local: Seconds): Map<number, boolean> | null {
+  if (!item.textRanges?.some((rg) => rg.italic !== undefined || rg.italicKeys?.length)) return null;
+  const out = new Map<number, boolean>();
+  for (const rg of item.textRanges) {
+    if (rg.italic === undefined && !rg.italicKeys?.length) continue;
+    const italic = rangeItalicAt(rg, local, item.italic ?? false);
+    for (let i = rg.start; i < rg.end; i++) out.set(i, italic);
   }
   return out;
 }
@@ -563,7 +638,7 @@ export function remapKeyTimes(item: Item, map: (t: Seconds) => Seconds | null) {
   for (const ks of Object.values(item.numKeys ?? {})) fix(ks);
   for (const ks of Object.values(item.colorKeys ?? {})) fix(ks);
   fix(item.textKeys); fix(item.shapeKeys); fix(item.bentoKeys); fix(item.layerKeys);
-  item.textRanges?.forEach((rg) => { fix(rg.keys); fix(rg.fontKeys); });
+  item.textRanges?.forEach((rg) => { fix(rg.keys); fix(rg.fontKeys); fix(rg.fontWeightKeys); fix(rg.italicKeys); });
   item.fx?.forEach((f) => fix(f.keys));
   for (const st of item.strokes ?? []) { const a = map(st.a), b = map(st.b); if (a != null) st.a = a; if (b != null) st.b = b; }
 }

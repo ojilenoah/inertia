@@ -8,7 +8,7 @@ import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain,
 import type { Layer } from "@moshion/engine";
 import { BentoView, ChartView, ParticlesView } from "./newitems";
 import { BoardPlane, boardPointAt, fitCam, viewportDeltaAt, viewportPointAt, useStills, type Cam } from "./Board";
-import { itemFxFilter, keyTimes, letterColors, letterFonts, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, rulerLayout, setNum } from "@moshion/engine";
+import { itemFxFilter, keyTimes, letterColors, letterFonts, letterItalics, letterWeights, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, rulerLayout, setNum } from "@moshion/engine";
 import { subLine } from "@moshion/engine";
 import { arrowHeads, dashArray, fxOpt, hexA, lineShape, setText, taperedEnds } from "@moshion/engine";
 import type { SceneEffect } from "@moshion/engine";
@@ -308,6 +308,8 @@ function TextOnPath({ item, s, g, clip, fonts, local = 0, bounds, flashOverlay =
   const fx = item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "";
   const shadow = item.textShadow ? `drop-shadow(${item.textShadow.x}px ${item.textShadow.y}px ${item.textShadow.blur}px ${item.textShadow.color})` : undefined;
   const colors = letterColors(item, local);
+  const weights = letterWeights(item, local);
+  const italics = letterItalics(item, local);
   const videoFrame = useVideoFrame(item.textFill?.kind === "video" ? item.textFill.src : undefined, item, item.start + local);
   const imageURL = item.textFill?.kind === "image" ? item.textFill.url : undefined;
   const imageSize = useImageSize(imageURL);
@@ -355,7 +357,7 @@ function TextOnPath({ item, s, g, clip, fonts, local = 0, bounds, flashOverlay =
           const glyphFilter = [q.blur ? `blur(${q.blur}px)` : "", shadow].filter(Boolean).join(" ") || undefined;
           return <g key={i} transform={matrix} opacity={q.a < 1 ? q.a : undefined}>
             {item.textBg && <rect x={-q.w / 2 - pad} y={-g.size / 2 - pad} width={q.w + pad * 2} height={g.size + pad * 2} rx={item.radius ?? 0} fill={item.textBg} fillOpacity={item.bgOpacity ?? 1} />}
-            <text data-pathtext={item.id} style={{ pointerEvents: "auto", cursor: "grab", fontFamily, filter: glyphFilter }} x={-q.w / 2} y={0}
+            <text data-pathtext={item.id} style={{ pointerEvents: "auto", cursor: "grab", fontFamily, filter: glyphFilter }} fontWeight={weights?.get(q.i) ?? item.fontWeight ?? 800} fontStyle={(italics?.get(q.i) ?? item.italic) ? "italic" : "normal"} x={-q.w / 2} y={0}
               fill={letterFill} stroke={item.stroke?.width ? item.stroke.color : undefined} strokeWidth={item.stroke?.width || undefined} strokeLinejoin="round">{q.ch}</text>
             {item.underline && <rect x={-q.w / 2} y={g.size * 0.16} width={q.w} height={Math.max(1, g.size * 0.06)} fill={letterFill} filter={glyphFilter} />}
           </g>;
@@ -421,13 +423,13 @@ const appSans = () => {
 };
 
 /** Text where selected letters have their own colour and/or font. */
-function ColoredText({ text, colors, fonts, offset = 0 }: { text: string; colors?: Map<number, string> | null; fonts?: Map<number, string> | null; offset?: number }) {
-  const runs: { s: string; c?: string; f?: string }[] = [];
+function ColoredText({ text, colors, fonts, weights, italics, offset = 0 }: { text: string; colors?: Map<number, string> | null; fonts?: Map<number, string> | null; weights?: Map<number, number> | null; italics?: Map<number, boolean> | null; offset?: number }) {
+  const runs: { s: string; c?: string; f?: string; w?: number; i?: boolean }[] = [];
   [...text].forEach((ch, i) => {
-    const c = colors?.get(offset + i), f = fonts?.get(offset + i), last = runs[runs.length - 1];
-    if (last && last.c === c && last.f === f) last.s += ch; else runs.push({ s: ch, c, f });
+    const c = colors?.get(offset + i), f = fonts?.get(offset + i), w = weights?.get(offset + i), italic = italics?.get(offset + i), last = runs[runs.length - 1];
+    if (last && last.c === c && last.f === f && last.w === w && last.i === italic) last.s += ch; else runs.push({ s: ch, c, f, w, i: italic });
   });
-  return <>{runs.map((r, i) => (r.c || r.f ? <span key={i} style={{ color: r.c, WebkitTextFillColor: r.c, fontFamily: r.f ? `"${r.f}", var(--sans)` : undefined }}>{r.s}</span> : r.s))}</>;
+  return <>{runs.map((r, i) => (r.c || r.f || r.w !== undefined || r.i !== undefined ? <span key={i} style={{ color: r.c, WebkitTextFillColor: r.c, fontFamily: r.f ? `"${r.f}", var(--sans)` : undefined, fontWeight: r.w, fontStyle: r.i === undefined ? undefined : r.i ? "italic" : "normal" }}>{r.s}</span> : r.s))}</>;
 }
 
 /** Text whose letters / words / lines animate one by one. Letters of a word stay together when wrapping. */
@@ -453,7 +455,7 @@ function useImageSize(url: string | undefined) {
   return url ? sizes.get(url) : undefined;
 }
 
-function AnimatedText({ item, text, local, colors, fonts, fill }: { item: Item; text: string; local: number; colors?: Map<number, string> | null; fonts?: Map<number, string> | null; fill?: LetterFill }) {
+function AnimatedText({ item, text, local, colors, fonts, weights, italics, fill }: { item: Item; text: string; local: number; colors?: Map<number, string> | null; fonts?: Map<number, string> | null; weights?: Map<number, number> | null; italics?: Map<number, boolean> | null; fill?: LetterFill }) {
   const unit = textUnit(item);
   const pieces = splitPieces(text, unit);
   const n = pieces.filter((p) => p.anim).length;
@@ -463,15 +465,16 @@ function AnimatedText({ item, text, local, colors, fonts, fill }: { item: Item; 
     if (!p.anim) return p.text;
     i++;
     const f = pieceFx(item, local, i, n, p.text);
-    const own = colors?.get(at), ownFont = fonts?.get(at);
+    const own = colors?.get(at), ownFont = fonts?.get(at), ownWeight = weights?.get(at), ownItalic = italics?.get(at);
     return (
       <span key={key} ref={(el) => fillLetter(el, fill)} style={{
         display: "inline-block", whiteSpace: "pre", opacity: f.o, color: fill ? "transparent" : f.color ?? own,
         fontFamily: ownFont ? `"${ownFont}", var(--sans)` : undefined,
+        fontWeight: ownWeight, fontStyle: ownItalic === undefined ? undefined : ownItalic ? "italic" : "normal",
         ...(fill ? { backgroundImage: fill.image, backgroundRepeat: "no-repeat", WebkitBackgroundClip: "text", backgroundClip: "text" } : {}),
         transform: `translate(${f.dx}px, ${f.dy}px) rotate(${f.r}deg) rotateY(${f.ry}deg) rotateX(${f.rx}deg) skewX(${f.sk}deg) scale(${f.s * f.sx}, ${f.s * f.sy})`,
         filter: f.blur ? `blur(${f.blur}px)` : undefined,
-      }}>{colors || fonts ? <ColoredText text={f.text ?? p.text} colors={colors} fonts={fonts} offset={at} /> : f.text ?? p.text}</span>
+      }}>{colors || fonts || weights || italics ? <ColoredText text={f.text ?? p.text} colors={colors} fonts={fonts} weights={weights} italics={italics} offset={at} /> : f.text ?? p.text}</span>
     );
   };
   if (unit !== "letter") return <>{pieces.map(one)}</>;
@@ -487,7 +490,7 @@ function AnimatedText({ item, text, local, colors, fonts, fill }: { item: Item; 
  * Text changing between two text keyframes, in place: shared letters slide from their old spot to their new one, the
  * others leave or arrive where they stand (in the chosen kind of change), and the text never spreads sideways.
  */
-function MorphText({ item, tx, fonts }: { item: Item; tx: { morph?: MorphChar[]; from?: string; to?: string; u?: number }; fonts?: Map<number, string> | null }) {
+function MorphText({ item, tx, colors, fonts, weights, italics }: { item: Item; tx: { morph?: MorphChar[]; from?: string; to?: string; u?: number }; colors?: Map<number, string> | null; fonts?: Map<number, string> | null; weights?: Map<number, number> | null; italics?: Map<number, boolean> | null }) {
   const size = item.fontSize ?? 100, lh = size * (item.lineHeight ?? 0.9), pad = item.textBg ? item.textPad ?? 24 : 0;
   const font = `${item.italic ? "italic " : ""}${item.fontWeight ?? 800} ${size}px ${item.fontFamily ? `"${item.fontFamily}", ${appSans()}` : appSans()}`;
   const L = morphLayout(tx.morph ?? [], tx.from ?? "", tx.to ?? "", tx.u ?? 0, {
@@ -497,7 +500,7 @@ function MorphText({ item, tx, fonts }: { item: Item; tx: { morph?: MorphChar[];
   return (
     <span style={{ position: "relative", display: "inline-block", width: L.w, height: L.lines * lh, verticalAlign: "top" }}>
       {L.chars.map((c, i) => c.op <= 0.001 || c.sc * c.sy <= 0.001 ? null : (
-        <span key={i} style={{ position: "absolute", left: c.x, top: c.line * lh, height: lh, lineHeight: `${lh}px`, whiteSpace: "pre", opacity: c.op < 1 ? c.op : undefined, fontFamily: fonts?.get(i) ? `"${fonts.get(i)}", var(--sans)` : undefined,
+        <span key={i} style={{ position: "absolute", left: c.x, top: c.line * lh, height: lh, lineHeight: `${lh}px`, whiteSpace: "pre", opacity: c.op < 1 ? c.op : undefined, color: colors?.get(i), fontFamily: fonts?.get(i) ? `"${fonts.get(i)}", var(--sans)` : undefined, fontWeight: weights?.get(i), fontStyle: italics?.get(i) === undefined ? undefined : italics.get(i) ? "italic" : "normal",
           transform: c.dy || c.sc !== 1 || c.sy !== 1 ? `translateY(${c.dy}em) scale(${c.sc}, ${c.sc * c.sy})` : undefined, filter: c.blur ? `blur(${c.blur.toFixed(3)}em)` : undefined }}>{c.ch}</span>
       ))}
     </span>
@@ -623,6 +626,8 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
   const mediaFilter = ["image", "video"].includes(item.kind) ? mediaLooksFilter(item.mediaLooks, local, mediaTarget) : undefined;
   const letters = letterColors(raw, local);
   const fonts = letterFonts(raw, local);
+  const weights = letterWeights(raw, local);
+  const italics = letterItalics(raw, local);
   const { edit, setUI } = useStore.getState();
   const wipe = s.wipe;
   const wipeMask = wipe && (() => {
@@ -712,7 +717,7 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
                 setUI({ editingText: null });
               }}
             >{item.text}</span>
-          ) : <span className="tspan" style={span}>{tx.morph ? <MorphText item={item} tx={tx} fonts={fonts} /> : textAnimOf(item) ? <AnimatedText item={item} text={revealed(item.text ?? "", s.reveal)} local={local} colors={letters} fonts={fonts} fill={letterFill} /> : letters || fonts ? <ColoredText text={revealed(item.text ?? "", s.reveal)} colors={letters} fonts={fonts} /> : revealed(item.text ?? "", s.reveal) || " "}</span>}
+          ) : <span className="tspan" style={span}>{tx.morph ? <MorphText item={item} tx={tx} colors={letters} fonts={fonts} weights={weights} italics={italics} /> : textAnimOf(item) ? <AnimatedText item={item} text={revealed(item.text ?? "", s.reveal)} local={local} colors={letters} fonts={fonts} weights={weights} italics={italics} fill={letterFill} /> : letters || fonts || weights || italics ? <ColoredText text={revealed(item.text ?? "", s.reveal)} colors={letters} fonts={fonts} weights={weights} italics={italics} /> : revealed(item.text ?? "", s.reveal) || " "}</span>}
         </div>
       </div>
     );

@@ -4,7 +4,7 @@ import { anim } from "./anim";
 import type { Background, BentoRegion, BentoSpec, Bezier, Ease, EaseName, InOutKind, Item, ItemAnim, ItemSceneLook, ItemSceneLookKind, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
 import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape, RULER_DEFAULTS } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
-import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, setColor, setNum, setRangeColor, setRangeFont } from "@moshion/engine";
+import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, rangeItalicAt, rangeWeightAt, setColor, setNum, setRangeColor, setRangeFont, setRangeItalic, setRangeWeight } from "@moshion/engine";
 import type { ItemFx } from "@moshion/engine";
 import { motionTimes, rowBelow, rowFree } from "@moshion/engine";
 import { bentoAt, removeBentoDivider, setBento, SHAPES_LIST, motionBlocks, setShape, shapeAt, strokeFor } from "@moshion/engine";
@@ -465,40 +465,53 @@ function ItemFxSection({ item, canvas }: { item?: Item; canvas?: boolean }) {
   );
 }
 
-/** Letter colour and font overrides, which follow the item's keyframes. */
+/** Selected-letter styles follow the item's keyframes when present. */
 function LetterStyles({ item, local }: { item: Item; local: number }) {
   const { edit, toast } = st();
   const ranges = item.textRanges ?? [];
   const text = item.text ?? "";
-  const addFromSelection = (kind: "color" | "font", color?: string) => {
+  const addFromSelection = (kind: "color" | "font" | "bold" | "italic", color?: string) => {
     const ta = document.querySelector<HTMLTextAreaElement>(".epanel textarea.ptext");
     const a = ta?.selectionStart ?? 0, b = ta?.selectionEnd ?? 0;
     if (b <= a) { toast("Select some letters in the text box first"); return; }
     edit((d) => {
       const it = d.items.find((q) => q.id === item.id);
       if (!it) return;
-      (it.textRanges ??= []).push({ id: uid("rg"), start: a, end: b, ...(kind === "color" ? { color: color ?? "#111111" } : { fontFamily: item.fontFamily ?? "Geist" }) });
+      const id = uid("rg");
+      (it.textRanges ??= []).push({ id, start: a, end: b });
+      if (kind === "color") setRangeColor(it, id, st().t, color ?? "#111111");
+      else if (kind === "font") setRangeFont(it, id, st().t, item.fontFamily ?? "Geist");
+      else if (kind === "bold") setRangeWeight(it, id, st().t, 700);
+      else setRangeItalic(it, id, st().t, true);
     });
   };
   return (
     <>
       <div className="psub">Letter styling</div>
       <div className="lcrow">
-        <span className="hint" style={{ margin: 0 }}>Select letters above, then add a style:</span>
+        <span className="hint" style={{ margin: 0 }}>Select letters above. Styles keyframe with the item; without keyframes they last the whole clip.</span>
         <Color value={undefined} onChange={(c) => c && addFromSelection("color", c)} />
         <button className="chip" title="Apply a font to the selected letters" onClick={() => addFromSelection("font")}>Font</button>
+        <button className="chip" title="Make the selected letters bold" onClick={() => addFromSelection("bold")}><strong>B</strong></button>
+        <button className="chip" title="Italicize the selected letters" onClick={() => addFromSelection("italic")}><em>I</em></button>
       </div>
       {ranges.map((rg) => (
         <div key={rg.id} className="lcrow">
           <span className="lcpreview" style={{
             color: rg.color !== undefined || rg.keys?.length ? rangeColorAt(rg, local, item.color ?? "#111111") : undefined,
             fontFamily: rg.fontFamily !== undefined || rg.fontKeys?.length ? `"${rangeFontAt(rg, local, item.fontFamily ?? "Geist")}"` : undefined,
+            fontWeight: rg.fontWeight !== undefined || rg.fontWeightKeys?.length ? rangeWeightAt(rg, local, item.fontWeight ?? 800) : undefined,
+            fontStyle: rg.italic !== undefined || rg.italicKeys?.length ? rangeItalicAt(rg, local, item.italic ?? false) ? "italic" : "normal" : undefined,
           }}>“{text.slice(rg.start, rg.end) || "…"}”</span>
           <span className="sp" />
           {(rg.color !== undefined || rg.keys?.length) && <Color value={rangeColorAt(rg, local, item.color ?? "#111111")} onChange={(c) => c && edit((d) => { const it = d.items.find((q) => q.id === item.id); if (it) setRangeColor(it, rg.id, st().t, c); }, false)} />}
           {(rg.fontFamily !== undefined || rg.fontKeys?.length) && <div style={{ flex: 1, minWidth: 0 }}>
             <FontPicker compact value={rangeFontAt(rg, local, item.fontFamily ?? "Geist")} onChange={(f) => edit((d) => { const it = d.items.find((q) => q.id === item.id); if (it) setRangeFont(it, rg.id, st().t, f); }, false)} />
           </div>}
+          {(rg.fontWeight !== undefined || rg.fontWeightKeys?.length) && <div style={{ flex: 1, minWidth: 80 }}>
+            <Slider value={rangeWeightAt(rg, local, item.fontWeight ?? 800)} min={100} max={900} step={100} fmt={(v) => `${Math.round(v)}`} onChange={(v) => edit((d) => { const it = d.items.find((q) => q.id === item.id); if (it) setRangeWeight(it, rg.id, st().t, v); }, false)} />
+          </div>}
+          {(rg.italic !== undefined || rg.italicKeys?.length) && <button className="chip" title="Toggle italic for this selected range" onClick={() => edit((d) => { const it = d.items.find((q) => q.id === item.id); if (it) setRangeItalic(it, rg.id, st().t, !rangeItalicAt(rg, local, item.italic ?? false)); }, false)}><em>I</em></button>}
           <button className="chip" title="Remove" onClick={() => edit((d) => { const it = d.items.find((q) => q.id === item.id); if (!it?.textRanges) return; it.textRanges = it.textRanges.filter((q) => q.id !== rg.id); if (!it.textRanges.length) delete it.textRanges; })}>×</button>
         </div>
       ))}

@@ -46,10 +46,9 @@ export function setValue(item: Item, prop: Prop, t: Seconds, v: number) {
   if (!keys?.length) {
     // no keyframes on the item yet: the edit changes the whole item
     if (!times.length) { item.base[prop] = v; return; }
-    {
-      const old = item.base[prop];
-      item.keys[prop] = times.filter((k) => Math.abs(k - local) >= EPS).map((k) => ({ t: k, v: old, ease: "ease" as const }));
-    }
+    const old = item.base[prop];
+    const holds = new Set([...(local > EPS ? [0] : []), ...times.filter((k) => Math.abs(k - local) >= EPS)]);
+    item.keys[prop] = [...holds].sort((a, b) => a - b).map((t) => ({ t, v: old, ease: "ease" as const }));
   }
   addKey(item, prop, local, v);
 }
@@ -62,6 +61,7 @@ export function addKey(item: Item, prop: Prop, local: Seconds, v?: number, ease?
     return;
   }
   const keys = (item.keys[prop] ??= []);
+  if (!keys.length && local > EPS) keys.push({ t: 0, v: item.base[prop], ease: "ease" });
   const value = v ?? ownValue(item, prop, item.start + local);
   const hit = keys.find((k) => Math.abs(k.t - local) < EPS);
   if (hit) { hit.v = value; return; }

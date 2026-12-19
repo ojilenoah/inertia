@@ -195,8 +195,14 @@ export interface Item {
   numKeys?: Partial<Record<import("./morph").NumKey, Keyframe[]>>;
   /** Keyframes for colours (text colour, fill, border). */
   colorKeys?: Partial<Record<import("./morph").ColorKey, { t: Seconds; v: string }[]>>;
-  /** Text: letter ranges with their own colour and/or font (start..end, end exclusive), which can change at keyframes too. */
-  textRanges?: { id: string; start: number; end: number; color?: string; keys?: { t: Seconds; v: string }[]; fontFamily?: string; fontKeys?: { t: Seconds; v: string }[] }[];
+  /** Text: letter ranges with their own colour, font, weight, or italic style (start..end, end exclusive). */
+  textRanges?: {
+    id: string; start: number; end: number;
+    color?: string; keys?: { t: Seconds; v: string }[];
+    fontFamily?: string; fontKeys?: { t: Seconds; v: string }[];
+    fontWeight?: number; fontWeightKeys?: Keyframe[];
+    italic?: boolean; italicKeys?: { t: Seconds; v: boolean }[];
+  }[];
   /** Item effects (shiny edges, glass, glitch…), applied in order. */
   fx?: import("./itemfx").ItemFx[];
   /** kind "shape": which shape and its settings. */
