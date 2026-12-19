@@ -338,13 +338,18 @@ export function Rail() {
       <button className="ib" title="Import pictures, videos, audio or 3D models" aria-label="Import media" onClick={async () => {
         const f = await pickMedia({ all: true });
         if (!f.length) return;
-        const modelFiles = f.filter((file) => /\.(fbx|gltf|glb|bin|tga|dds)$/i.test(file.name));
-        const mediaFiles = f.filter((file) => !modelFiles.includes(file));
+        const hasModel = f.some((file) => /\.(fbx|gltf|glb)$/i.test(file.name));
+        const modelResources = hasModel
+          ? f.filter((file) => /\.(fbx|gltf|glb|bin|tga|dds|png|jpe?g|webp|bmp)$/i.test(file.name) || file.type.startsWith("image/"))
+          : [];
+        const mediaFiles = hasModel
+          ? f.filter((file) => !modelResources.includes(file) || file.type.startsWith("image/"))
+          : f;
         if (mediaFiles.length) {
           const added = await importFiles(mediaFiles);
           if (added.length === 1) placeAsset(added[0]);
         }
-        if (modelFiles.some((file) => /\.(fbx|gltf|glb)$/i.test(file.name))) await import3DModel(modelFiles);
+        if (hasModel) await import3DModel(modelResources);
       }}><Icon name="plus" /></button>
     </nav>
   );
