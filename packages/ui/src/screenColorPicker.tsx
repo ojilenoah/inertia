@@ -1,18 +1,37 @@
 import { useEffect, useState } from "react";
 import type { MouseEvent } from "react";
 import { createPortal } from "react-dom";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Icon } from "./Icon";
 import { useStore } from "./store";
 
 type EyeDropper = { open: () => Promise<{ sRGBHex: string }> };
 type EyeDropperConstructor = new () => EyeDropper;
 type ScreenCapture = { url: string; width: number; height: number; pixels: Uint8ClampedArray };
+type NativeScreenCapture = { width: number; height: number; pixels: string };
 
 function eyeDropperConstructor(): EyeDropperConstructor | undefined {
   return (window as Window & { EyeDropper?: EyeDropperConstructor }).EyeDropper;
 }
 
 async function captureScreen(): Promise<ScreenCapture> {
+  if (isTauri()) {
+    const captured = await invoke<NativeScreenCapture>("capture_screen");
+    const encodedPixels = atob(captured.pixels);
+    const pixels = new Uint8ClampedArray(encodedPixels.length);
+    for (let index = 0; index < encodedPixels.length; index++) {
+      pixels[index] = encodedPixels.charCodeAt(index);
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = captured.width;
+    canvas.height = captured.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not read pixels from the shared screen");
+    const image = context.createImageData(captured.width, captured.height);
+    image.data.set(pixels);
+    context.putImageData(image, 0, 0);
+    return { url: canvas.toDataURL("image/png"), width: captured.width, height: captured.height, pixels };
+  }
   if (!navigator.mediaDevices?.getDisplayMedia) throw new Error("This desktop runtime doesn't provide screen capture");
   const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
   const video = document.createElement("video");

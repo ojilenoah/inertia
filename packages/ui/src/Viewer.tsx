@@ -68,7 +68,7 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
       if (!cancelled) setError(e instanceof Error ? e.message : String(e));
     });
     return () => { cancelled = true; viewport.current?.dispose(); viewport.current = null; };
-  }, [item.id, signature]);
+  }, [item.id, signature, createModelViewport]);
 
   useEffect(() => {
     viewport.current?.render(item, state, modelPixelRatio(state.scale), selected);
@@ -76,7 +76,9 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
 
   const startScale = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!selected || e.button !== 0) return;
-    const handle = viewport.current?.scaleDragAt(e.clientX, e.clientY);
+    const view = viewport.current;
+    if (!view || typeof view.scaleDragAt !== "function") return;
+    const handle = view.scaleDragAt(e.clientX, e.clientY);
     if (!handle) return;
     e.preventDefault();
     e.stopPropagation();
@@ -113,7 +115,11 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
     }}>
       <canvas ref={canvas} aria-label="3D model viewport; drag a blue bounds edge to scale"
         onPointerDown={startScale}
-        onPointerMove={(e) => { if (!e.buttons) e.currentTarget.style.cursor = selected && viewport.current?.scaleDragAt(e.clientX, e.clientY) ? "nwse-resize" : ""; }}
+        onPointerMove={(e) => {
+          if (e.buttons) return;
+          const view = viewport.current;
+          e.currentTarget.style.cursor = selected && view && typeof view.scaleDragAt === "function" && view.scaleDragAt(e.clientX, e.clientY) ? "nwse-resize" : "";
+        }}
         onPointerLeave={(e) => { if (!e.buttons) e.currentTarget.style.cursor = ""; }}
         style={{ position: "absolute", left: margin, top: margin, display: "block", width: canvasSize, height: canvasSize, pointerEvents: "auto" }} />
       {error && <span style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", padding: 8, color: "#b42318", background: "#ffffffdd", fontSize: 12, textAlign: "center" }}>{error}</span>}
@@ -1692,7 +1698,7 @@ export function Viewer() {
 
   /**
    * Corner handles scale the item and keep its shape (Shift: free).
-   * Edge handles stretch one side only. The opposite side stays put (Alt: from the centre).
+   * Resizing stays centered so the item's position does not move.
    */
   function startResize(e: React.PointerEvent, handle: string) {
     if (!sel || !selState) return;
@@ -1703,15 +1709,14 @@ export function Viewer() {
     const corner = fx !== 0 && fy !== 0;
     // an animated item is resized through its Scale, so the change belongs to this moment's keyframe only
     const animated = Object.values(sel.keys).some((ks) => ks && ks.length);
-    const sc0 = ownValue(sel, "scale", t), x0 = ownValue(sel, "x", t), y0 = ownValue(sel, "y", t);
+    const sc0 = ownValue(sel, "scale", t);
     const ang = (selState.rz * Math.PI) / 180, ca = Math.cos(ang), sa = Math.sin(ang);
     checkpoint();
     const mv = (ev: PointerEvent) => {
       const dx = (ev.clientX - sx) / k, dy = (ev.clientY - sy) / k;
       // pointer movement along the item's own (rotated) sides
       const lx = (dx * ca + dy * sa) / sc, ly = (-dx * sa + dy * ca) / sc;
-      const fromCenter = ev.altKey || animated || sel.kind === "text"; // text always grows from its middle
-      const m = fromCenter ? 2 : 1;
+      const m = 2;
       let w = fx ? Math.max(20, w0 + m * fx * lx) : w0;
       let h = fy ? Math.max(20, h0 + m * fy * ly) : h0;
       let r = 1;
@@ -1728,11 +1733,6 @@ export function Viewer() {
           if (corner && !it.wrap) it.fontSize = Math.max(6, Math.round(fs0 * r));
           else if (fx && !fy) it.wrap = true; // pulling a side of text sets its width, and the text wraps inside it
         } else if (it.text && corner) it.fontSize = Math.max(6, Math.round(fs0 * r));
-        if (!fromCenter) {
-          const dw = ((it.w - w0) * fx) / 2, dh = ((it.h - h0) * fy) / 2;
-          it.base.x = Math.round(x0 + (dw * ca - dh * sa) * sc);
-          it.base.y = Math.round(y0 + (dw * sa + dh * ca) * sc);
-        }
       }, false);
     };
     const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); };
@@ -2092,8 +2092,8 @@ export function Viewer() {
                 }}
               >
                 {ui.pinning !== sel.id && <>
-                {["nw", "ne", "sw", "se"].map((c) => <i key={c} className={c} title="Drag to resize · keeps the shape (Shift: free)" onPointerDown={(e) => startResize(e, c)} />)}
-                {(sel.kind === "text" ? ["e", "w"] : ["n", "s", "e", "w"]).map((c) => <i key={c} className={"edge " + c} title={sel.kind === "text" ? "Drag to set the text width" : "Drag to stretch this side (Alt: both sides)"} onPointerDown={(e) => startResize(e, c)} />)}
+                {["nw", "ne", "sw", "se"].map((c) => <i key={c} className={c} title="Drag to resize from the centre · keeps the shape (Shift: free)" onPointerDown={(e) => startResize(e, c)} />)}
+                {(sel.kind === "text" ? ["e", "w"] : ["n", "s", "e", "w"]).map((c) => <i key={c} className={"edge " + c} title={sel.kind === "text" ? "Drag to set the text width" : "Drag to stretch from the centre"} onPointerDown={(e) => startResize(e, c)} />)}
                 <span className="rot" title="Rotate (Shift: 15°)" onPointerDown={startRotate} />
                 </>}
 
