@@ -83,20 +83,20 @@ function visibleRows(p: Project, selected: string | null, graph: boolean, selGro
     if (graph && sel && sel.trackId === tr.id && sel.kind !== "audio" && sel.kind !== "camera" && (Object.values(sel.keys).some((k) => k && k.length) || !!sel.numKeys?.pathOffset?.length || !!sel.numKeys?.pathGap?.length)) rows.push({ kind: "graph", item: sel, h: GRAPH_H });
   };
   const tracks = sortTracks(p, sort);
-  const cameraItems = p.items.filter((it) => it.kind === "camera");
   const selectedCamera = sel?.kind === "camera" ? sel : null;
-  const cameraOnlyTracks = tracks.filter((tr) => {
-    const clips = p.items.filter((it) => it.trackId === tr.id);
-    return tr.name !== "Camera Shots" && clips.length > 0 && clips.every((it) => it.kind === "camera");
-  });
   const shotsTrack = tracks.find((tr) => tr.name === "Camera Shots");
   rows.unshift({ kind: "camera", kindOf: "main", h: ROW_H });
   if (shotsTrack && !cameraCollapsed) push(shotsTrack);
-  tracks.filter((tr) => tr !== shotsTrack && tr.name !== "Audio" && tr.parent !== tracks.find((x) => x.name === "Audio")?.id && !isAudioTrack(p, tr) && !cameraOnlyTracks.includes(tr)).forEach(push);
+  const audioGroup = tracks.find((tr) => tr.name === "Audio" && tr.kind === "group");
+  const audioTrackIds = new Set(audioGroup
+    ? tracks.filter((tr) => tr.parent === audioGroup.id).map((tr) => tr.id)
+    : tracks.filter((tr) => isAudioTrack(p, tr)).map((tr) => tr.id));
+  tracks
+    .filter((tr) => tr !== shotsTrack && tr.name !== "Camera" && tr.name !== "Audio" && tr.kind !== "group" && !audioTrackIds.has(tr.id))
+    .forEach(push);
   if (graph && selectedCamera && (Object.values(selectedCamera.keys).some((k) => k && k.length) || !!selectedCamera.numKeys?.pathOffset?.length || !!selectedCamera.numKeys?.pathGap?.length)) {
     rows.push({ kind: "graph", item: selectedCamera, h: GRAPH_H });
   }
-  const audioGroup = tracks.find((tr) => tr.name === "Audio" && tr.kind === "group");
   if (audioGroup) {
     push(audioGroup);
     if (!audioCollapsed) tracks.filter((tr) => tr.parent === audioGroup.id).forEach(push);

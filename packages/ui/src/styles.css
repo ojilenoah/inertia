@@ -922,6 +922,9 @@ input[type="range"]:focus-visible::-webkit-slider-thumb, input[type="range"]:foc
 .fxhead { display: flex; align-items: center; gap: 3px; margin-bottom: 2px; font: 600 11.5px var(--sans); }
 .fxhead button { height: 20px; min-width: 22px; padding: 0 5px; border-radius: 4px; color: var(--ink-3); font: 500 10.5px var(--sans); }
 .fxhead button:hover { background: var(--panel-3); color: var(--ink); }
+.glasspresets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin: 6px 0; }
+.glasspresets button { height: 26px; border-radius: 4px; background: var(--panel); color: var(--ink-2); font: 500 10.5px var(--sans); }
+.glasspresets button:hover { background: var(--panel-3); color: var(--ink); }
 
 .lcrow { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
 .lcrow .fpick { flex: 1; min-width: 0; }

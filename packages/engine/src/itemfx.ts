@@ -42,10 +42,17 @@ export const ITEM_FX: { kind: ItemFxKind; label: string; hint: string; opts: FxO
     { key: "gloss", label: "Gloss", min: 1, max: 60, step: 1, def: 18 },
     { key: "color", label: "Light colour", def: "#ffffff", color: true },
   ] },
-  { kind: "glass", label: "Glass", hint: "See-through, frosted, with bright edges", opts: [
-    { key: "clear", label: "See-through", min: 0, max: 0.95, step: 0.01, def: 0.6 },
-    { key: "frost", label: "Frost", min: 0, max: 40, step: 1, def: 12, unit: "px" },
-    { key: "edge", label: "Edge light", min: 0, max: 30, step: 1, def: 10, unit: "px" },
+  { kind: "glass", label: "Liquid glass", hint: "Refracts, frosts and bends light like glass", opts: [
+    { key: "refr", label: "Refraction", min: -80, max: 80, step: 1, def: 45 },
+    { key: "bevel", label: "Bevel", min: 6, max: 100, step: 1, def: 45, unit: "px" },
+    { key: "frost", label: "Frost", min: 0, max: 20, step: 1, def: 0, unit: "px" },
+    { key: "aberration", label: "Aberration", min: 0, max: 0.15, step: 0.01, def: 0.04 },
+    { key: "tint", label: "Tint", min: 0, max: 0.6, step: 0.01, def: 0 },
+    { key: "tintColor", label: "Tint colour", def: "#ffffff", color: true },
+    { key: "magnify", label: "Magnification", min: 1, max: 2.5, step: 0.05, def: 1 },
+    { key: "rimLight", label: "Rim light", min: 0, max: 0.5, step: 0.01, def: 0.14 },
+    { key: "highlight", label: "Highlight", min: 0, max: 1, step: 0.01, def: 0.8 },
+    { key: "edge", label: "Edge", min: 0, max: 1, step: 0.01, def: 0.35 },
   ] },
   { kind: "glitch", label: "Glitch", hint: "Slices jump and colours split", opts: [
     { key: "speed", label: "Speed", min: 1, max: 30, step: 1, def: 12, unit: "/s" },
@@ -142,14 +149,19 @@ function steps(f: ItemFx, src: string, out: string, t: number, s: number, i: num
         + `<feComposite in="${src}" in2="${p}si" operator="arithmetic" k1="0" k2="1" k3="${n(A)}" k4="0" result="${out}"/>`;
     }
     case "glass": {
-      const clear = o<number>("clear") * A, frost = o<number>("frost");
-      return `<feTurbulence type="fractalNoise" baseFrequency="${n(0.03 / s)}" numOctaves="2" seed="7" result="${p}n"/>`
-        + `<feDisplacementMap in="${src}" in2="${p}n" scale="${n(frost * s * A)}" xChannelSelector="R" yChannelSelector="G" result="${p}d"/>`
-        + `<feComponentTransfer in="${p}d" result="${p}t"><feFuncA type="linear" slope="${n(1 - clear)}"/></feComponentTransfer>`
-        + `<feGaussianBlur in="SourceAlpha" stdDeviation="${n(Math.max(0.5, o<number>("edge")) * s)}" result="${p}b"/>`
-        + `<feSpecularLighting in="${p}b" surfaceScale="6" specularConstant="${n(1.2 * A)}" specularExponent="22" lighting-color="#ffffff" result="${p}s"><feDistantLight azimuth="235" elevation="35"/></feSpecularLighting>`
+      const refr = o<number>("refr") * s * A, bevel = Math.max(6, o<number>("bevel") * s), frost = o<number>("frost") * s * A;
+      const ab = o<number>("aberration") * s * A, tint = o<number>("tint") * A, [tr, tg, tb] = rgb(o<string>("tintColor"));
+      const refraction = Math.max(0, Math.abs(refr));
+      return `<feGaussianBlur in="SourceAlpha" stdDeviation="${n(bevel * 0.35)}" result="${p}b"/>`
+        + `<feSpecularLighting in="${p}b" surfaceScale="${n(4 + bevel * 0.04 + refraction * 0.01)}" specularConstant="${n(0.9 * A)}" specularExponent="24" lighting-color="#ffffff" result="${p}s"><feDistantLight azimuth="235" elevation="35"/></feSpecularLighting>`
         + `<feComposite in="${p}s" in2="SourceAlpha" operator="in" result="${p}si"/>`
-        + `<feComposite in="${p}t" in2="${p}si" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="${out}"/>`;
+        + `<feGaussianBlur in="${src}" stdDeviation="${n(frost)}" result="${p}soft"/>`
+        + `<feBlend in="${src}" in2="${p}soft" mode="screen" result="${p}blurred"/>`
+        + `<feColorMatrix in="${p}blurred" type="matrix" values="${n(1-tint)} 0 0 0 ${n(tr*tint)} 0 ${n(1-tint)} 0 0 ${n(tg*tint)} 0 0 ${n(1-tint)} 0 ${n(tb*tint)} 0 0 0 1 0" result="${p}tinted"/>`
+        + (ab > 0.01 ? `<feOffset in="${p}tinted" dx="${n(ab)}" dy="0" result="${p}ra"/>`
+          + `<feBlend in="${p}ra" in2="${p}tinted" mode="screen" result="${p}aberr"/>`
+          : `<feMerge in="${p}tinted" result="${p}aberr"><feMergeNode in="${p}tinted"/></feMerge>`)
+        + `<feMerge result="${out}"><feMergeNode in="${p}aberr"/><feMergeNode in="${p}si"/></feMerge>`;
     }
     case "glitch": {
       const fr = Math.floor(t * o<number>("speed")), on = rnd(fr + i * 31) < 0.35 + 0.5 * A;

@@ -13,6 +13,8 @@ type LabState = {
   canvases: HTMLCanvasElement[];
   scratch: Map<string, HTMLCanvasElement>;
   temporal: Map<string, { lastTime: number; frames: HTMLCanvasElement[]; count: number; last?: HTMLCanvasElement }>;
+  crtRenderer?: CrtGpuRenderer;
+  crtUnavailable?: boolean;
   noise?: HTMLCanvasElement;
   grid1?: HTMLCanvasElement;
   grid2?: HTMLCanvasElement;
@@ -200,12 +202,172 @@ function drawFlares(ctx: CanvasRenderingContext2D, source: HTMLCanvasElement, p:
   }
 }
 
-function drawCrt(ctx: CanvasRenderingContext2D, source: HTMLCanvasElement, t: number, p: SceneEffect, state: LabState) {
-  const w = 480, h = Math.max(1, Math.round(w * source.height / source.width));
-  const small = scratch(state, "crt-buffer", w, h), sc = clearCanvas(small);
-  sc.drawImage(source, 0, 0, w, h);
+const CRT_VERTEX = `#version 300 es
+in vec2 aPos;
+void main() {
+  gl_Position = vec4(aPos * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const CRT_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D uSource;
+uniform vec2 uRes;
+uniform float uTime, uStrength, uCurve, uSplit, uScan, uRoll, uFlicker, uNoise;
+out vec4 outColor;
+
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+vec3 sampleRgb(float x, float y) {
+  vec2 uv = vec2((clamp(x, 0.0, uRes.x - 1.0) + 0.5) / uRes.x,
+                 (clamp(y, 0.0, uRes.y - 1.0) + 0.5) / uRes.y);
+  return texture(uSource, uv).rgb;
+}
+
+void main() {
+  float x = gl_FragCoord.x;
+  float y = uRes.y - gl_FragCoord.y;
+  float u = x / uRes.x * 2.0 - 1.0;
+  float v = y / uRes.y * 2.0 - 1.0;
+  float sx = (u * (1.0 + uCurve * v * v) * 0.93 + 1.0) * 0.5 * uRes.x;
+  float sy = (v * (1.0 + uCurve * u * u) * 0.93 + 1.0) * 0.5 * uRes.y;
+  float xi = floor(clamp(sx, 0.0, uRes.x - 1.0) + 0.5);
+  float yi = floor(clamp(sy, 0.0, uRes.y - 1.0) + 0.5);
+  float frame = floor(uTime * 60.0);
+  float rollPos = mod(uTime * 0.22, 1.5) - 0.25;
+  float scan = mod(yi, 2.0) > 0.5 ? 1.0 - uScan * uStrength * 0.5 : 1.0;
+  float roll = 1.0 + exp(-pow((yi / uRes.y - rollPos) * 12.0, 2.0)) * uRoll * uStrength * 0.5;
+  float frameNoise = hash(vec2(frame, frame * 0.173));
+  float flicker = 1.0 + (sin(uTime * 55.0) * 0.5 + frameNoise - 0.5) * uFlicker * uStrength * 0.06;
+  float noise = (hash(vec2(x + frame * 17.0, y - frame * 31.0)) - 0.5) * uNoise * uStrength * 70.0 / 255.0;
+  vec3 red = sampleRgb(xi + uSplit, yi);
+  vec3 green = sampleRgb(xi, yi);
+  vec3 blue = sampleRgb(xi - uSplit, yi);
+  vec3 color = vec3(red.r, green.g, blue.b) * (scan * roll * flicker) + noise;
+  float triad = mod(floor(x), 3.0);
+  color.r *= triad == 0.0 ? 1.0 : 0.84;
+  color.g *= triad == 1.0 ? 1.0 : 0.84;
+  color.b *= triad == 2.0 ? 1.0 : 0.84;
+  outColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+}`;
+
+function compileCrtShader(gl: WebGL2RenderingContext, type: number, source: string) {
+  const shader = gl.createShader(type);
+  if (!shader) throw new Error("Could not create the CRT preview shader.");
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const message = gl.getShaderInfoLog(shader) ?? "Unknown shader compilation error.";
+    gl.deleteShader(shader);
+    throw new Error(`CRT preview shader compilation failed: ${message}`);
+  }
+  return shader;
+}
+
+class CrtGpuRenderer {
+  readonly canvas = document.createElement("canvas");
+  private readonly gl: WebGL2RenderingContext;
+  private readonly program: WebGLProgram;
+  private readonly vao: WebGLVertexArrayObject;
+  private readonly buffer: WebGLBuffer;
+  private readonly texture: WebGLTexture;
+  private readonly uniforms: Record<string, WebGLUniformLocation | null>;
+  private textureSize = "";
+
+  constructor() {
+    const gl = this.canvas.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: false });
+    if (!gl) throw new Error("WebGL2 is unavailable for the CRT preview.");
+    this.gl = gl;
+    const program = gl.createProgram();
+    if (!program) throw new Error("Could not create the CRT preview program.");
+    const vertex = compileCrtShader(gl, gl.VERTEX_SHADER, CRT_VERTEX);
+    const fragment = compileCrtShader(gl, gl.FRAGMENT_SHADER, CRT_FRAGMENT);
+    gl.attachShader(program, vertex);
+    gl.attachShader(program, fragment);
+    gl.linkProgram(program);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const message = gl.getProgramInfoLog(program) ?? "Unknown program link error.";
+      gl.deleteProgram(program);
+      throw new Error(`CRT preview shader linking failed: ${message}`);
+    }
+    this.program = program;
+    const vao = gl.createVertexArray();
+    const buffer = gl.createBuffer();
+    const texture = gl.createTexture();
+    if (!vao || !buffer || !texture) throw new Error("Could not allocate CRT preview GPU resources.");
+    this.vao = vao;
+    this.buffer = buffer;
+    this.texture = texture;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    const position = gl.getAttribLocation(program, "aPos");
+    gl.enableVertexAttribArray(position);
+    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    this.uniforms = Object.fromEntries(
+      ["uSource", "uRes", "uTime", "uStrength", "uCurve", "uSplit", "uScan", "uRoll", "uFlicker", "uNoise"]
+        .map((name) => [name, gl.getUniformLocation(program, name)]),
+    );
+  }
+
+  render(source: HTMLCanvasElement, t: number, p: SceneEffect, strength: number) {
+    const gl = this.gl;
+    const { width, height } = source;
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+      this.textureSize = "";
+    }
+    gl.viewport(0, 0, width, height);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+    const size = `${width}x${height}`;
+    if (this.textureSize !== size) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      this.textureSize = size;
+    } else {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    }
+    gl.uniform1i(this.uniforms.uSource, 0);
+    gl.uniform2f(this.uniforms.uRes, width, height);
+    gl.uniform1f(this.uniforms.uTime, t);
+    gl.uniform1f(this.uniforms.uStrength, strength);
+    gl.uniform1f(this.uniforms.uCurve, value<number>(p, "curve") * strength);
+    gl.uniform1f(this.uniforms.uSplit, value<number>(p, "rgb") * strength);
+    gl.uniform1f(this.uniforms.uScan, value<number>(p, "scan"));
+    gl.uniform1f(this.uniforms.uRoll, value<number>(p, "roll"));
+    gl.uniform1f(this.uniforms.uFlicker, value<number>(p, "flick"));
+    gl.uniform1f(this.uniforms.uNoise, value<number>(p, "noise"));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return this.canvas;
+  }
+
+  dispose() {
+    const gl = this.gl;
+    gl.deleteTexture(this.texture);
+    gl.deleteVertexArray(this.vao);
+    gl.deleteBuffer(this.buffer);
+    gl.deleteProgram(this.program);
+  }
+}
+
+function drawCrtCpu(ctx: CanvasRenderingContext2D, small: HTMLCanvasElement, source: HTMLCanvasElement, t: number, p: SceneEffect, strength: number) {
+  const w = small.width, h = small.height, sc = small.getContext("2d")!;
   const input = sc.getImageData(0, 0, w, h).data, output = sc.createImageData(w, h), od = output.data;
-  const strength = clamp(amountAt(p, t));
   const random = seeded(Math.floor(t * 60) * 941 + 11), curve = value<number>(p, "curve") * strength, split = value<number>(p, "rgb") * strength;
   const rollPos = ((t * 0.22) % 1.5) - 0.25;
   const flicker = 1 + (Math.sin(t * 55) * 0.5 + random() - 0.5) * value<number>(p, "flick") * strength * 0.06;
@@ -227,8 +389,31 @@ function drawCrt(ctx: CanvasRenderingContext2D, source: HTMLCanvasElement, t: nu
       }
     }
   }
-  sc.putImageData(output, 0, 0); ctx.drawImage(small, 0, 0, source.width, source.height);
+  sc.putImageData(output, 0, 0);
+  ctx.drawImage(small, 0, 0, source.width, source.height);
   vignette(ctx, source.width, source.height, 0.5 * strength);
+}
+
+function drawCrt(ctx: CanvasRenderingContext2D, source: HTMLCanvasElement, t: number, p: SceneEffect, state: LabState) {
+  const w = 480, h = Math.max(1, Math.round(w * source.height / source.width));
+  const small = scratch(state, "crt-buffer", w, h), sc = clearCanvas(small);
+  sc.drawImage(source, 0, 0, w, h);
+  const strength = clamp(amountAt(p, t));
+  if (!state.crtUnavailable) {
+    try {
+      state.crtRenderer ??= new CrtGpuRenderer();
+      const processed = state.crtRenderer.render(small, t, p, strength);
+      ctx.drawImage(processed, 0, 0, source.width, source.height);
+      vignette(ctx, source.width, source.height, 0.5 * strength);
+      return;
+    } catch (error) {
+      console.error("Could not render the CRT GPU preview; using the CPU renderer.", error);
+      state.crtRenderer?.dispose();
+      state.crtRenderer = undefined;
+      state.crtUnavailable = true;
+    }
+  }
+  drawCrtCpu(ctx, small, source, t, p, strength);
 }
 
 function makeGrid(state: LabState, size: number) {
@@ -456,4 +641,10 @@ export function applyVideoLabLooks(out: HTMLCanvasElement, project: Project, t: 
   }
   const finalFrame = state.canvases[sourceIndex];
   const ctx = clearCanvas(out); ctx.drawImage(finalFrame, 0, 0, out.width, out.height);
+}
+
+export function disposeVideoLabLooks(session: object) {
+  const state = states.get(session);
+  state?.crtRenderer?.dispose();
+  states.delete(session);
 }
