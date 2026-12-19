@@ -42,10 +42,9 @@ export const ITEM_FX: { kind: ItemFxKind; label: string; hint: string; opts: FxO
     { key: "gloss", label: "Gloss", min: 1, max: 60, step: 1, def: 18 },
     { key: "color", label: "Light colour", def: "#ffffff", color: true },
   ] },
-  { kind: "glass", label: "Liquid glass", hint: "Refracts, frosts and bends light like glass", opts: [
+  { kind: "glass", label: "Liquid glass", hint: "Refracts and bends light like glass", opts: [
     { key: "refr", label: "Refraction", min: -80, max: 80, step: 1, def: 45 },
     { key: "bevel", label: "Bevel", min: 6, max: 100, step: 1, def: 45, unit: "px" },
-    { key: "frost", label: "Frost", min: 0, max: 20, step: 1, def: 0, unit: "px" },
     { key: "aberration", label: "Aberration", min: 0, max: 0.15, step: 0.01, def: 0.04 },
     { key: "tint", label: "Tint", min: 0, max: 0.6, step: 0.01, def: 0 },
     { key: "tintColor", label: "Tint colour", def: "#ffffff", color: true },
@@ -149,15 +148,13 @@ function steps(f: ItemFx, src: string, out: string, t: number, s: number, i: num
         + `<feComposite in="${src}" in2="${p}si" operator="arithmetic" k1="0" k2="1" k3="${n(A)}" k4="0" result="${out}"/>`;
     }
     case "glass": {
-      const refr = o<number>("refr") * s * A, bevel = Math.max(6, o<number>("bevel") * s), frost = o<number>("frost") * s * A;
+      const refr = o<number>("refr") * s * A, bevel = Math.max(6, o<number>("bevel") * s);
       const ab = o<number>("aberration") * s * A, tint = o<number>("tint") * A, [tr, tg, tb] = rgb(o<string>("tintColor"));
       const refraction = Math.max(0, Math.abs(refr));
       return `<feGaussianBlur in="SourceAlpha" stdDeviation="${n(bevel * 0.35)}" result="${p}b"/>`
         + `<feSpecularLighting in="${p}b" surfaceScale="${n(4 + bevel * 0.04 + refraction * 0.01)}" specularConstant="${n(0.9 * A)}" specularExponent="24" lighting-color="#ffffff" result="${p}s"><feDistantLight azimuth="235" elevation="35"/></feSpecularLighting>`
         + `<feComposite in="${p}s" in2="SourceAlpha" operator="in" result="${p}si"/>`
-        + `<feGaussianBlur in="${src}" stdDeviation="${n(frost)}" result="${p}soft"/>`
-        + `<feBlend in="${src}" in2="${p}soft" mode="screen" result="${p}blurred"/>`
-        + `<feColorMatrix in="${p}blurred" type="matrix" values="${n(1-tint)} 0 0 0 ${n(tr*tint)} 0 ${n(1-tint)} 0 0 ${n(tg*tint)} 0 0 ${n(1-tint)} 0 ${n(tb*tint)} 0 0 0 1 0" result="${p}tinted"/>`
+        + `<feColorMatrix in="${src}" type="matrix" values="${n(1-tint)} 0 0 0 ${n(tr*tint)} 0 ${n(1-tint)} 0 0 ${n(tg*tint)} 0 0 ${n(1-tint)} 0 ${n(tb*tint)} 0 0 0 1 0" result="${p}tinted"/>`
         + (ab > 0.01 ? `<feOffset in="${p}tinted" dx="${n(ab)}" dy="0" result="${p}ra"/>`
           + `<feBlend in="${p}ra" in2="${p}tinted" mode="screen" result="${p}aberr"/>`
           : `<feMerge in="${p}tinted" result="${p}aberr"><feMergeNode in="${p}tinted"/></feMerge>`)
