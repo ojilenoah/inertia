@@ -64,8 +64,15 @@ function meta(url: string, kind: "video" | "audio"): Promise<{ dur: number; w?: 
   return new Promise((res) => {
     const el = document.createElement(kind);
     el.preload = "metadata";
-    el.onloadedmetadata = () => res({ dur: isFinite(el.duration) ? el.duration : 5, w: (el as HTMLVideoElement).videoWidth, h: (el as HTMLVideoElement).videoHeight });
-    el.onerror = () => res({ dur: 5 });
+    const finish = (result: { dur: number; w?: number; h?: number }) => {
+      el.onloadedmetadata = null;
+      el.onerror = null;
+      el.removeAttribute("src");
+      el.load();
+      res(result);
+    };
+    el.onloadedmetadata = () => finish({ dur: isFinite(el.duration) ? el.duration : 5, w: (el as HTMLVideoElement).videoWidth, h: (el as HTMLVideoElement).videoHeight });
+    el.onerror = () => finish({ dur: 5 });
     el.src = url;
   });
 }
@@ -115,7 +122,9 @@ export async function importFiles(files: File[]): Promise<Asset[]> {
         }
       } else {
         const u = URL.createObjectURL(stored);
-        const m = await meta(u, kind);
+        let m: { dur: number; w?: number; h?: number };
+        try { m = await meta(u, kind); }
+        finally { URL.revokeObjectURL(u); }
         dur = m.dur; w = m.w; h = m.h;
       }
       await putBlob(id, stored);
