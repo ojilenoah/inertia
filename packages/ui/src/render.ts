@@ -28,6 +28,7 @@ import { GlassCompositor, type GlassShape } from "./glass";
  */
 
 type Ctx = CanvasRenderingContext2D;
+const GRAIN_JUMPS = [[0, 0], [-70, 40], [38, -88], [-22, -46], [82, 26], [-52, 76]] as const;
 
 /* ---------------- CSS gradients → canvas ---------------- */
 function splitTop(s: string): string[] {
@@ -199,6 +200,8 @@ export interface RenderSession {
   boardFgB?: HTMLCanvasElement;
   /** The editor's grain texture. */
   grain: HTMLImageElement | null;
+  grainPatterns: WeakMap<Ctx, CanvasPattern>;
+  grainTransforms: Map<number, DOMMatrix[]>;
   /** Size of one editor screen pixel in project pixels (grain, scanlines and lens blur are drawn in screen pixels there). */
   screenPx: number;
   sans: string;
@@ -236,7 +239,7 @@ export async function prepare(project: Project, width: number, height: number): 
   const grain = await new Promise<HTMLImageElement | null>((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = GRAIN; });
   const stage = document.querySelector(".stage");
   const kEditor = stage ? stage.getBoundingClientRect().width / project.width : 0.3;
-  return { videos, engine, readers: new Map(), modelViewports: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), sans, grain, screenPx: 1 / Math.max(0.05, kEditor) };
+  return { videos, engine, readers: new Map(), modelViewports: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), sans, grain, grainPatterns: new WeakMap(), grainTransforms: new Map(), screenPx: 1 / Math.max(0.05, kEditor) };
 }
 
 /**
@@ -1353,11 +1356,18 @@ function overlays(ctx: Ctx, project: Project, t: number, rs: RenderSession) {
       ctx.globalCompositeOperation = "overlay";
       const size = fxOpt<number>(f, "size"), speed = fxOpt<number>(f, "speed");
       if (rs.grain) {
-        const pat = ctx.createPattern(rs.grain, "repeat")!;
-        // same tile size and jumps as the editor's grain
+        let pat = rs.grainPatterns.get(ctx);
+        if (!pat) {
+          pat = ctx.createPattern(rs.grain, "repeat")!;
+          rs.grainPatterns.set(ctx, pat);
+        }
         const u = (870 * size) / 256;
-        const jumps = [[0, 0], [-70, 40], [38, -88], [-22, -46], [82, 26], [-52, 76]], [jx, jy] = jumps[speed > 0 ? Math.floor(t * speed) % 6 : 0];
-        pat.setTransform(new DOMMatrix().translate(jx * u, jy * u).scale(u, u));
+        let transforms = rs.grainTransforms.get(size);
+        if (!transforms) {
+          transforms = GRAIN_JUMPS.map(([jx, jy]) => new DOMMatrix().translate(jx * u, jy * u).scale(u, u));
+          rs.grainTransforms.set(size, transforms);
+        }
+        pat.setTransform(transforms[speed > 0 ? Math.floor(t * speed) % GRAIN_JUMPS.length : 0]);
         ctx.fillStyle = pat;
       } else ctx.fillStyle = ctx.createPattern(rs.noise[Math.floor(t * 4) % 4], "repeat")!;
       ctx.fillRect(0, 0, W, H);

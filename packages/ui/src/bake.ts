@@ -1,5 +1,5 @@
-import { addTrack, dropEmptyTracks, itemHidden, itemState, itemsInGroup, orderTracks, trackLocked, uid } from "@moshion/engine";
-import type { Item } from "@moshion/engine";
+import { addTrack, dropEmptyTracks, groupChain, itemHidden, itemState, itemsInGroup, orderTracks, PROPS, trackLocked, uid } from "@moshion/engine";
+import type { Item, Keyframe, Prop, Project, Track } from "@moshion/engine";
 import { closeSession, prepare, renderFrame } from "./render";
 import { useStore } from "./store";
 
@@ -7,6 +7,77 @@ const RENDERABLE = new Set(["shape", "rect", "ellipse", "star", "line", "image",
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
+}
+
+function groupsAbove(project: Project, groupId: string): Track[] {
+  const groups: Track[] = [];
+  let group = project.tracks.find((track) => track.id === groupId);
+  while (group?.kind === "group") {
+    groups.push(group);
+    const parent = group.parent;
+    group = parent ? project.tracks.find((track) => track.id === parent) : undefined;
+  }
+  return groups;
+}
+
+function transferGroupMotion(project: Project, item: Item, groupId: string) {
+  const motionProject = structuredClone(project);
+  const proxyTrackId = `${item.id}-motion`;
+  motionProject.tracks.push({ id: proxyTrackId, name: "Bake motion", kind: "video", parent: groupId });
+  const proxy = { ...item, trackId: proxyTrackId, keys: {} };
+  const groups = groupChain(motionProject, proxy);
+  const sample = (time: number) => itemState(motionProject, proxy, time);
+  const startState = sample(item.start);
+  for (const prop of PROPS) item.base[prop] = startState[prop];
+
+  const groupKeyframes: Keyframe[] = [];
+  for (const group of groups) for (const prop of PROPS) {
+    const keys = group.keys?.[prop] ?? [];
+    if (!keys.length) continue;
+    groupKeyframes.push(...keys);
+  }
+  const activeKeyframes = groupKeyframes.filter((key) => key.t >= item.start && key.t < item.end);
+  if (!activeKeyframes.length) return;
+  const sourceProps = new Set<Prop>();
+  for (const group of groups) for (const prop of PROPS) {
+    if (group.keys?.[prop]?.some((key) => key.t >= item.start && key.t < item.end)) sourceProps.add(prop);
+  }
+
+  const outputProps = new Set<Prop>();
+  if ([...sourceProps].some((prop) => prop !== "opacity")) {
+    for (const prop of ["x", "y", "z"] as const) outputProps.add(prop);
+  }
+  if (["rx", "ry", "rz"].some((prop) => sourceProps.has(prop as Prop))) {
+    for (const prop of ["rx", "ry", "rz"] as const) outputProps.add(prop);
+  }
+  if (sourceProps.has("scale")) outputProps.add("scale");
+  if (sourceProps.has("opacity")) outputProps.add("opacity");
+
+  const times: number[] = [];
+  for (const time of activeKeyframes.map((key) => key.t).sort((a, b) => a - b)) {
+    if (!times.length || Math.abs(time - times[times.length - 1]) > 1e-4) times.push(time);
+  }
+
+  const easingFor = (prop: Prop, time: number): Keyframe["ease"] => {
+    const dependencies: Prop[] = prop === "opacity" ? ["opacity"]
+      : prop === "scale" ? ["scale"]
+      : prop === "rx" || prop === "ry" || prop === "rz" ? ["rx", "ry", "rz"]
+      : ["x", "y", "z", "rx", "ry", "rz", "scale"];
+    let active: Keyframe | undefined;
+    for (const group of groups) for (const input of dependencies) {
+      for (const key of group.keys?.[input] ?? []) {
+        if (key.t <= time + 1e-4 && (!active || key.t > active.t)) active = key;
+      }
+    }
+    return active?.ease ?? "ease";
+  };
+  for (const prop of outputProps) {
+    item.keys[prop] = times.map((time) => ({
+      t: time - item.start,
+      v: sample(time)[prop],
+      ease: easingFor(prop, time),
+    }));
+  }
 }
 
 /** Rasterize the selected items at the playhead into one transparent, editable shape item. */
@@ -39,20 +110,15 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
   }
   const project = structuredClone(s.project);
   const width = project.width, height = project.height;
+  const sourceChains = sourceItems.map((item) => groupChain(project, item).map((group) => group.id));
+  const motionGroupId = groupId ?? sourceChains[0]?.find((id) => sourceChains.every((chain) => chain.includes(id)));
+  const motionGroups = motionGroupId ? groupsAbove(project, motionGroupId) : [];
+  const motionGroupIds = new Set(motionGroups.map((group) => group.id));
   const renderProject = structuredClone(project);
-  if (groupId) {
-    const carriedGroups = new Set([groupId]);
-    let parent = project.tracks.find((track) => track.id === groupId)?.parent;
-    while (parent && !carriedGroups.has(parent)) {
-      carriedGroups.add(parent);
-      parent = project.tracks.find((track) => track.id === parent)?.parent;
-    }
-    for (const track of renderProject.tracks) if (carriedGroups.has(track.id)) {
+  if (motionGroupIds.size) {
+    for (const track of renderProject.tracks) if (motionGroupIds.has(track.id)) {
       delete track.keys;
       delete track.base;
-      delete track.mask;
-      delete track.fx;
-      delete track.blend;
       delete track.parentLink;
     }
   }
@@ -99,16 +165,18 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
       }
     };
     const roots = [...new Set(sourceItems.map((item) => rootOf(item.trackId)))];
-    const rootTrackId = groupId ? rootOf(groupId) : roots.sort((a, b) =>
+    const rootTrackId = motionGroupId ? rootOf(motionGroupId) : roots.sort((a, b) =>
       s.project.tracks.findIndex((track) => track.id === a) - s.project.tracks.findIndex((track) => track.id === b),
     )[0];
+    const start = Math.min(...sourceItems.map((item) => item.start));
+    const end = Math.max(...sourceItems.map((item) => item.end));
     const merged: Item = {
       id,
       name: "Merged shape",
       kind: "shape",
       trackId: "",
-      start: Math.min(...sourceItems.map((item) => item.start)),
-      end: Math.max(...sourceItems.map((item) => item.end)),
+      start,
+      end,
       w: crop.width,
       h: crop.height,
       fill,
@@ -128,16 +196,16 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
       fit: "contain",
       baked: true,
     };
+    if (motionGroupId) {
+      transferGroupMotion(s.project, merged, motionGroupId);
+    }
     const removedIds = new Set(sourceItems.map((item) => item.id));
     s.edit((p) => {
       const trackId = addTrack(p, "video");
       merged.trackId = trackId;
       const newTrack = p.tracks.find((track) => track.id === trackId)!;
       p.tracks = p.tracks.filter((track) => track.id !== trackId);
-      if (groupId) newTrack.parent = groupId;
-      const index = groupId
-        ? p.tracks.findIndex((track) => track.id === groupId) + 1
-        : rootTrackId ? p.tracks.findIndex((track) => track.id === rootTrackId) : -1;
+      const index = rootTrackId ? p.tracks.findIndex((track) => track.id === rootTrackId) : -1;
       p.tracks.splice(index < 0 ? 0 : index, 0, newTrack);
       p.items = p.items.filter((item) => !removedIds.has(item.id));
       p.items.push(merged);
@@ -161,8 +229,8 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
       orderTracks(p);
     });
     s.select(id);
-    s.toast(groupId
-      ? "Merged into one shape · group motion retained · Ctrl+Z to undo"
+    s.toast(motionGroupId
+      ? "Merged into one shape with group motion keyframes · Ctrl+Z to undo"
       : "Merged the current appearance into one shape · Ctrl+Z to undo");
   } catch (error) {
     s.toast(`Couldn't merge the selected items: ${message(error)}`);
