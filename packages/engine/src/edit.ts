@@ -205,6 +205,62 @@ export function orderTracks(project: Project) {
   project.tracks = out;
 }
 
+/** Move a group, including its full nested track block, beside another track at the same level. */
+export function moveGroupTrack(project: Project, groupId: string, targetId: string, after: boolean): boolean {
+  const group = project.tracks.find((track) => track.id === groupId && track.kind === "group");
+  let target = project.tracks.find((track) => track.id === targetId);
+  if (!group || !target || group === target) return false;
+  while (target && target.parent !== group.parent) {
+    target = target.parent ? project.tracks.find((track) => track.id === target!.parent) : undefined;
+  }
+  if (!target || target.id === groupId) return false;
+
+  const descendants = new Set([groupId]);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const track of project.tracks) {
+      if (track.parent && descendants.has(track.parent) && !descendants.has(track.id)) {
+        descendants.add(track.id);
+        changed = true;
+      }
+    }
+  }
+  const block = project.tracks.filter((track) => descendants.has(track.id));
+  project.tracks = project.tracks.filter((track) => !descendants.has(track.id));
+  let at = project.tracks.findIndex((track) => track.id === target!.id);
+  if (after) {
+    at++;
+    while (at < project.tracks.length) {
+      let parent = project.tracks[at].parent;
+      let inside = false;
+      while (parent) {
+        if (parent === target!.id) { inside = true; break; }
+        parent = project.tracks.find((track) => track.id === parent)?.parent;
+      }
+      if (!inside) break;
+      at++;
+    }
+  }
+  project.tracks.splice(at, 0, ...block);
+  orderTracks(project);
+  return true;
+}
+
+/** Move a group one place in its sibling stacking order. */
+export function moveGroupLayer(project: Project, groupId: string, dir: "front" | "forward" | "backward" | "back"): boolean {
+  const group = project.tracks.find((track) => track.id === groupId && track.kind === "group");
+  if (!group) return false;
+  const siblings = project.tracks.filter((track) =>
+    (track.kind === "video" || track.kind === "group") && track.parent === group.parent,
+  );
+  const index = siblings.indexOf(group);
+  const target = dir === "front" ? siblings[0]
+    : dir === "back" ? siblings[siblings.length - 1]
+      : siblings[index + (dir === "forward" ? -1 : 1)];
+  if (!target || target === group) return false;
+  return moveGroupTrack(project, groupId, target.id, dir === "back" || dir === "backward");
+}
+
 export function addTrack(project: Project, kind: "video" | "audio"): string {
   const prefix = kind === "audio" ? "A" : "V";
   let n = 1;

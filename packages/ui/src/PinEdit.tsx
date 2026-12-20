@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { Item, ItemState } from "@moshion/engine";
 import { itemState } from "@moshion/engine";
-import { pinAt, pinQuad, setPinCorner, clearPin, ITEM_PERSPECTIVE } from "@moshion/engine";
+import { pinAt, pinQuad, setPinCorner, clearPin, ITEM_PERSPECTIVE, isPinned } from "@moshion/engine";
 import { useStore } from "./store";
 
 type P2 = [number, number];
@@ -21,7 +21,7 @@ export function PinEditor({ item, s, k, edit, onGuides }: { item: Item; s: ItemS
   const local = t - item.start;
   const off = pinAt(item, local) ?? [[0, 0], [0, 0], [0, 0], [0, 0]];
   const quad = pinQuad(item.w, item.h, off).map(([x, y]) => [x + item.w / 2, y + item.h / 2] as P2);
-  const mirrorX = item.mirrorX ? -1 : 1, mirrorY = item.mirrorY ? -1 : 1;
+  const mirrorX = item.mirrorX && !isPinned(item) ? -1 : 1, mirrorY = item.mirrorY && !isPinned(item) ? -1 : 1;
   const sc = Math.max(0.02, Math.abs(s.scale)), u = 1 / (k * sc); // one screen px in the item's own px
 
   const stop = () => useStore.getState().setUI({ pinning: null });
@@ -54,7 +54,7 @@ export function PinEditor({ item, s, k, edit, onGuides }: { item: Item; s: ItemS
       if (!state.visible) return [];
       const corners = pinQuad(other.w, other.h, pinAt(other, t - other.start) ?? [[0, 0], [0, 0], [0, 0], [0, 0]]);
       const angle = (state.rz * Math.PI) / 180, oc = Math.cos(angle), os = Math.sin(angle);
-      const mx = other.mirrorX ? -1 : 1, my = other.mirrorY ? -1 : 1;
+      const mx = other.mirrorX && !isPinned(other) ? -1 : 1, my = other.mirrorY && !isPinned(other) ? -1 : 1;
       return corners.map(([x, y]) => [
         state.x + (x * mx * oc - y * my * os) * state.scale,
         state.y + (x * mx * os + y * my * oc) * state.scale,

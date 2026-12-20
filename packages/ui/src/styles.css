@@ -188,7 +188,6 @@ button.chip:hover { color: var(--ink); }
 .clip > span { position: relative; z-index: 3; background: var(--c); padding-right: 5px; border-radius: 2px; }
 .clip .kd { position: absolute; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; background: #fff; transform: rotate(45deg); border-radius: 1px; box-shadow: 0 0 0 1.5px rgba(0,0,0,.28); z-index: 2; }
 .gbar { position: absolute; top: 8px; bottom: 8px; border-radius: 3px; border: 1.5px dashed color-mix(in srgb, var(--violet) 60%, transparent); background: color-mix(in srgb, var(--violet) 8%, transparent); display: flex; align-items: center; padding-left: 16px; font: 600 10px var(--mono); color: var(--violet); overflow: hidden; white-space: nowrap; }
-.gmini { position: absolute; top: 50%; height: 6px; margin-top: -3px; border-radius: 2px; opacity: .55; }
 .gkf { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: var(--accent); transform: rotate(45deg); border-radius: 2px; box-shadow: 0 0 0 1.5px #a07b00; z-index: 2; }
 .playhead { position: absolute; top: 0; bottom: 0; width: 0; z-index: 10; pointer-events: none; }
 .playhead::before { content: ""; position: absolute; top: 22px; bottom: 0; left: -.75px; width: 1.5px; background: var(--accent); }
@@ -508,9 +507,8 @@ input[type="range"]:focus-visible::-webkit-slider-thumb, input[type="range"]:foc
 .marquee { position: absolute; z-index: 48; border: 1px solid var(--sel); background: color-mix(in srgb, var(--sel) 12%, transparent); pointer-events: none; }
 .multihint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 47; padding: 5px 10px; border-radius: 6px; background: var(--ink); color: var(--panel); font: 500 11.5px var(--sans); pointer-events: none; white-space: nowrap; }
 
-/* group bar: a normal-looking item */
-.clip.gclip { top: 6px; bottom: 6px; cursor: pointer; }
-.clip.gclip .gmini { position: absolute; top: auto; bottom: 3px; height: 3px; margin: 0; border-radius: 2px; background: rgba(255,255,255,.5); opacity: 1; }
+/* group bar: a draggable item */
+.clip.gclip { top: 6px; bottom: 6px; cursor: grab; }
 /* dropping onto a track: a plain muted fill, no outline */
 .lrow.drop-ok { box-shadow: none; background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .lrow.drop-no { box-shadow: none; background: color-mix(in srgb, #d93838 9%, transparent); }

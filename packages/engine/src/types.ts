@@ -310,6 +310,9 @@ export interface Track {
   mask?: Item["mask"];
   /** Group: offsets that apply all the time (used until the group gets keyframes). */
   base?: Partial<Record<Prop, number>>;
+  /** Group effects apply after each item's own effects; their amount keyframes use absolute project time. */
+  fx?: Item["fx"];
+  blend?: Item["blend"];
   muted?: boolean;
   locked?: boolean;
   /** A group can have a parent too (its mask, when the mask takes it along): the whole group moves, turns and grows with it. */

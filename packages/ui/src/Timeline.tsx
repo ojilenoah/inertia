@@ -8,7 +8,7 @@ import {
   ownValue, removeKey, removeLookAndTextKeys, ripple, shiftLookAndTextKeys, sliceEaseAt, snap, snapTargets, splitEaseForInsertedKey, splitItem, toBezier, ungroupTrack,
 } from "@moshion/engine";
 import type { NumKey } from "@moshion/engine";
-import { itemsInGroup, orderTracks, addCanvas, canvases, insertCanvasAfter } from "@moshion/engine";
+import { itemsInGroup, orderTracks, moveGroupTrack, addCanvas, canvases, insertCanvasAfter } from "@moshion/engine";
 import type { Background } from "@moshion/engine";
 import { numAt as numAtE } from "@moshion/engine";
 import { addMarker, copyKeyframe, hasKeyClip, loopIn, loopOut, pasteKeyframe, toggleLock } from "./editing";
@@ -1644,11 +1644,83 @@ function CanvasRow({ h, x, pps, tOf }: { h: number; x: (t: number) => number; pp
 function GroupBar({ project, track, x, pps }: { project: Project; track: Track; x: (t: number) => number; pps: number }) {
   const selGroup = useStore((s) => s.ui.selGroup);
   const t = useStore((s) => s.t);
-  const kids = project.items.filter((it) => project.tracks.some((tr) => tr.id === it.trackId && tr.parent === track.id));
+  const kids = itemsInGroup(project, track.id);
   if (!kids.length) return null;
   const s0 = Math.min(...kids.map((c) => c.start)), e0 = Math.max(...kids.map((c) => c.end));
   const keys = [...new Set(Object.values(track.keys ?? {}).flatMap((ks) => ks?.map((k) => k.t) ?? []))];
   const { select, setUI, edit, checkpoint } = useStore.getState();
+  const dragGroup = (e: React.PointerEvent) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.stopPropagation();
+    e.preventDefault();
+    select(null);
+    setUI({ selGroup: track.id });
+    const state = useStore.getState();
+    const groupedItems = itemsInGroup(state.project, track.id);
+    if (groupedItems.some((it) => itemLocked(state.project, it))) {
+      state.toast("Unlock the group's tracks before moving it");
+      return;
+    }
+    const groupIds = new Set([track.id]);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const tr of state.project.tracks) if (tr.parent && groupIds.has(tr.parent) && !groupIds.has(tr.id)) {
+        groupIds.add(tr.id);
+        changed = true;
+      }
+    }
+    const itemTimes = groupedItems.map((it) => [it.id, it.start, it.end] as const);
+    const childTrackIds = new Set([...groupIds].filter((id) => id !== track.id));
+    const transitionTimes = state.project.transitions
+      .filter((tr) => childTrackIds.has(tr.trackId))
+      .map((tr) => [tr.id, tr.t] as const);
+    const groupData = state.project.tracks.filter((tr) => groupIds.has(tr.id)).map((tr) => [
+      tr.id,
+      tr.keys ? JSON.parse(JSON.stringify(tr.keys)) : null,
+      tr.fx ? JSON.parse(JSON.stringify(tr.fx)) : null,
+    ] as const);
+    const minStart = itemTimes.length ? Math.min(...itemTimes.map((it) => it[1])) : 0;
+    const x0 = e.clientX, y0 = e.clientY;
+    let started = false;
+    const mv = (ev: PointerEvent) => {
+      if (!started && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+      if (!started) { started = true; checkpoint(); }
+      const dt = Math.max(-minStart, (ev.clientX - x0) / pps);
+      const hit = document.elementsFromPoint(ev.clientX, ev.clientY)
+        .map((el) => (el as HTMLElement).closest<HTMLElement>("[data-track]"))
+        .find((el) => el?.dataset.track);
+      const target = hit?.dataset.track;
+      const rect = hit?.getBoundingClientRect();
+      const after = !!rect && ev.clientY > rect.top + rect.height / 2;
+      edit((p) => {
+        for (const [id, start, end] of itemTimes) {
+          const item = p.items.find((it) => it.id === id);
+          if (item) { item.start = start + dt; item.end = end + dt; }
+        }
+        for (const [id, keys0, fx0] of groupData) {
+          const group = p.tracks.find((tr) => tr.id === id);
+          if (!group) continue;
+          if (keys0) group.keys = JSON.parse(JSON.stringify(keys0)); else delete group.keys;
+          if (fx0) group.fx = JSON.parse(JSON.stringify(fx0)); else delete group.fx;
+          for (const keyframes of Object.values(group.keys ?? {})) keyframes?.forEach((key) => { key.t = Math.max(0, key.t + dt); });
+          for (const effect of group.fx ?? []) effect.keys?.forEach((key) => { key.t = Math.max(0, key.t + dt); });
+        }
+        for (const [id, at] of transitionTimes) {
+          const transition = p.transitions.find((tr) => tr.id === id);
+          if (transition) transition.t = Math.max(0, at + dt);
+        }
+        if (target && target !== track.id) moveGroupTrack(p, track.id, target, after);
+      }, false);
+    };
+    const up = () => {
+      removeEventListener("pointermove", mv);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
+    };
+    addEventListener("pointermove", mv);
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
+  };
   const dragKey = (e: React.PointerEvent, k: number) => {
     if (e.button !== 0) return;
     e.stopPropagation(); e.preventDefault();
@@ -1674,10 +1746,9 @@ function GroupBar({ project, track, x, pps }: { project: Project; track: Track; 
     <div
       className={"clip gclip" + (selGroup === track.id ? " sel" : "")} data-group={track.id}
       style={{ left: x(s0), width: Math.max(4, (e0 - s0) * pps), ["--c" as string]: "var(--violet)" }}
-      title="The whole group · click to animate it"
-      onPointerDown={(e) => { if (e.button !== 0) return; e.stopPropagation(); select(null); setUI({ selGroup: track.id }); }}
+      title="The whole group · drag to move it in time or above/below other tracks"
+      onPointerDown={dragGroup}
     >
-      {!track.open && kids.map((c) => <i key={c.id} className="gmini" style={{ left: (c.start - s0) * pps, width: (c.end - c.start) * pps }} />)}
       <span className="cliphit" title={`${track.name} · ${kids.length} items`} />
       {keys.map((k) => <i key={k} className={"kd" + (keyAt(keys, t) === k ? " now" : "")} style={{ left: x(k) - x(s0) }} title={`Group keyframe at ${fmtClock(k)}`} onPointerDown={(e) => dragKey(e, k)}
         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); askConfirm(e, "Delete this group keyframe?", () => deleteGroupKey(track.id, k)); }} />)}

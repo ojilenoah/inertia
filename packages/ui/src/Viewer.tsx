@@ -4,7 +4,7 @@ import { anim } from "./anim";
 import { useStacked } from "./layout";
 import type { PinchDetail } from "./touch";
 import type { Background, Item, ItemState, Project, Prop } from "@moshion/engine";
-import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain, magicFrame, blurTrail, cameraAt, lookAt, shapeAt, bentoAt, textShown, stackAt as stackAtTime, stackCompare, boardPos, boardRotation, boardToCanvas, canvasToBoard, canvases, itemsForCanvas, itemHidden, itemLocked, resolveFx, resolveScene, transLayers, transitionAt, wipeArea, amountAt, ITEM_PERSPECTIVE } from "@moshion/engine";
+import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain, magicFrame, blurTrail, cameraAt, lookAt, shapeAt, bentoAt, textShown, stackAt as stackAtTime, stackCompare, boardPos, boardRotation, boardToCanvas, canvasToBoard, canvases, itemsForCanvas, itemHidden, itemLocked, resolveFx, resolveScene, transLayers, transitionAt, wipeArea, amountAt, ITEM_PERSPECTIVE, itemWithGroupFx } from "@moshion/engine";
 import type { Layer } from "@moshion/engine";
 import { BentoView, ChartView, ParticlesView } from "./newitems";
 import { BoardPlane, boardPointAt, fitCam, viewportDeltaAt, viewportPointAt, useStills, type Cam } from "./Board";
@@ -110,7 +110,7 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
   return (
     <div className="obj" data-id={item.id} style={{
       ...style,
-      transform: `perspective(${ITEM_PERSPECTIVE}px) translateZ(${state.z}px) scale(${state.scale}) scaleX(${item.mirrorX ? -1 : 1}) scaleY(${item.mirrorY ? -1 : 1})`,
+      transform: `perspective(${ITEM_PERSPECTIVE}px) translateZ(${state.z}px) scale(${state.scale}) scaleX(${item.mirrorX && !isPinned(item) ? -1 : 1}) scaleY(${item.mirrorY && !isPinned(item) ? -1 : 1})`,
       transformOrigin: "center center",
       borderRadius: 0,
       overflow: "visible",
@@ -636,8 +636,9 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
       ? Math.min(item.radius ?? 0, item.w / 2, item.h / 2)
       : undefined,
     // flat items get a 2D transform (and no 3D layer), so their edges stay crisp however big they get
-    transform: (isFlat(s) ? `rotate(${s.rz}deg) scale(${s.scale})` : xf(s)) + (pinH ? ` ${pinCSS(pinH)}` : "") +
-      (item.mirrorX ? " scaleX(-1)" : "") + (item.mirrorY ? " scaleY(-1)" : ""), opacity: glassLens && item.kind === "text" ? 0 : s.opacity,
+    transform: (isFlat(s) ? `rotate(${s.rz}deg) scale(${s.scale})` : xf(s)) +
+      (item.mirrorX && !isPinned(raw) ? " scaleX(-1)" : "") + (item.mirrorY && !isPinned(raw) ? " scaleY(-1)" : "") +
+      (pinH ? ` ${pinCSS(pinH)}` : ""), opacity: glassLens && item.kind === "text" ? 0 : s.opacity,
     ...(isFlat(s) ? { transformStyle: "flat", ["--bf" as string]: "visible", ["--backd" as string]: "none" } : {}),
     filter: [item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "", lookFilter(item), mediaFilter, s.blur ? `blur(${s.blur}px)` : "", flashOverlay ? `url(#white-flash-${item.id})` : glowOverlay ? `url(#glow-flash-${item.id})` : ""].filter(Boolean).join(" ") || undefined, mixBlendMode: item.blend && item.blend !== "normal" ? item.blend : undefined,
     ...extra,
@@ -760,7 +761,7 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
   return (
     <div className="obj" data-id={item.id} style={style}>
       {cropping && isImg && <div className="imgghost" style={imgLayer} />}
-      <div className="face" style={{ background: glassLens ? "transparent" : isImg ? keyedMedia ? "transparent" : "#d9d7d2" : item.fill, backgroundSize: item.fit ?? "cover", backgroundRepeat: "no-repeat", backgroundPosition: "center", ...cut, outline: item.stroke?.width && !sd && !hol && borderDraw >= 0.999 && borderFrom <= 0.001 ? `${item.stroke.width}px solid ${item.stroke.color}` : undefined, outlineOffset: item.stroke?.width && !sd && !hol ? -item.stroke.width : undefined, boxShadow: extrusion(item, item.look?.extrude ?? 0, /^#/.test(item.fill) ? item.fill : "#555"), overflow: item.look?.extrude ? "visible" : undefined }}>
+      <div className="face" style={{ background: glassLens ? "transparent" : isImg ? "transparent" : item.fill, backgroundSize: item.fit ?? "cover", backgroundRepeat: "no-repeat", backgroundPosition: "center", ...cut, outline: item.stroke?.width && !sd && !hol && borderDraw >= 0.999 && borderFrom <= 0.001 ? `${item.stroke.width}px solid ${item.stroke.color}` : undefined, outlineOffset: item.stroke?.width && !sd && !hol ? -item.stroke.width : undefined, boxShadow: extrusion(item, item.look?.extrude ?? 0, /^#/.test(item.fill) ? item.fill : "#555"), overflow: item.look?.extrude ? "visible" : undefined }}>
         {isImg && <div style={imgLayer} />}
         {item.kind === "image" && <MediaLookOverlays item={item} local={local} showOverlays={!keyedMedia && !flashOverlay && !glowOverlay} />}
         {item.stroke?.width && (sd || hol || borderDraw < 0.999 || borderFrom > 0.001) ? (
@@ -1774,9 +1775,9 @@ export function Viewer() {
   return (
     <motion.section {...anim.viewport} ref={viewerRef} className="card viewer" aria-label="Canvas" style={{ position: "relative" }}>
       {/* item effects: one SVG filter per item, rebuilt for the current moment (they can animate) */}
-      <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", [...resolveFx(project.canvasFx, frameT) ?? [], ...activeTrackFx], frameT) ?? ""}${items.filter((it) => it.fx?.length).map((it) => {
+      <svg className="fxdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${itemFxFilter("fxi-canvas", [...resolveFx(project.canvasFx, frameT) ?? [], ...activeTrackFx], frameT) ?? ""}${items.map((it) => {
         const local = (ui.trimPreview != null ? frameT : preview?.itemId === it.id ? preview.t : frameT) - it.start;
-        const fx = resolveItemFx(it, local)?.filter((effect) => effect.kind !== "glass");
+        const fx = resolveItemFx(itemWithGroupFx(project, it, local + it.start), local)?.filter((effect) => effect.kind !== "glass");
         return itemFxFilter(`fxi-${it.id}`, fx, local);
       }).join("")}</defs>` }} />
       {project.items.filter((i) => i.kind === "audio" && i.src).map((i) => <AudioPlayer key={i.id} item={i} />)}
@@ -1935,6 +1936,7 @@ export function Viewer() {
            <div style={{ position: "absolute", inset: 0, transformStyle: "flat", transform: innerTransform, filter: [project.canvasFx?.some((f) => !f.off && f.amount > 0) || activeTrackFx.length ? "url(#fxi-canvas)" : "", looksTransform(project, frameT).filter ?? ""].join(" ").trim() || undefined, transition: orbit ? "transform .5s cubic-bezier(.2,.8,.2,1)" : undefined }}>
             {stackAtTime(project, frameT, items).map(({ it, alpha, ghost }) => {
               const tt = ui.trimPreview != null ? frameT : preview?.itemId === it.id ? preview.t : blobPreview?.itemId === it.id ? blobPreview.t : frameT;
+              const viewItem = itemWithGroupFx(project, it, tt);
               const s0 = itemState(project, it, tt);
               if (!s0.visible) return null;
               // a hidden mask: invisible, but there to be picked (Ctrl-click) — faint with onion skin on
@@ -1948,20 +1950,20 @@ export function Viewer() {
               // (text on a path: the copy is its letters on the path, never the plain text at its own spot)
               if (ghost) return path
                 ? <TextOnPath key={it.id + "~layer"} item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} />
-                : <ItemView key={it.id + "~layer"} item={{ ...it, id: `${it.id}~layer` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ clipPath: clip, pointerEvents: "none" }} />;
+                : <ItemView key={it.id + "~layer"} item={{ ...viewItem, id: `${it.id}~layer` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ clipPath: clip, pointerEvents: "none" }} />;
               // on the board a locked item stays inside its canvas card (nothing of it spills over the edge)
               const Wrap = board && itemLocked(project, it) ? BoardClip : Fragment;
               return (
                 <Wrap key={it.id}>
                   {/* repeater copies, behind the item */}
-                  {!path && repeatCopies(project, it, tt).map((c) => <ItemView key={`${it.id}~r${c.i}`} item={{ ...it, id: `${it.id}~r${c.i}` }} s={c.s} local={c.t - it.start} editing={false} cropping={false} extra={{ pointerEvents: "none", clipPath: clip }} />)}
+                  {!path && repeatCopies(project, it, tt).map((c) => <ItemView key={`${it.id}~r${c.i}`} item={{ ...itemWithGroupFx(project, it, c.t), id: `${it.id}~r${c.i}` }} s={c.s} local={c.t - it.start} editing={false} cropping={false} extra={{ pointerEvents: "none", clipPath: clip }} />)}
                   {!!it.motionBlur && !path && blurTrail(project, it, tt).map((b) => (
-                    <ItemView key={`${it.id}~mb${b.i}`} item={{ ...it, id: `${it.id}~mb${b.i}` }} s={{ ...b.s, opacity: b.s.opacity * alpha * b.a }} local={b.t - it.start} editing={false} cropping={false} extra={{ clipPath: maskClipPath(project, it, b.s, b.t), pointerEvents: "none" }} />
+                    <ItemView key={`${it.id}~mb${b.i}`} item={{ ...itemWithGroupFx(project, it, b.t), id: `${it.id}~mb${b.i}` }} s={{ ...b.s, opacity: b.s.opacity * alpha * b.a }} local={b.t - it.start} editing={false} cropping={false} extra={{ clipPath: maskClipPath(project, it, b.s, b.t), pointerEvents: "none" }} />
                   ))}
                   {ui.onion && maskOf(project, it) && <ItemView key={`${it.id}~whole`} item={{ ...it, id: `${it.id}~whole` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ opacity: 0.22, pointerEvents: "none" }} />}
-                  {["shape", "rect", "ellipse", "star", "text"].includes(it.kind) && resolveItemFx(it, tt - it.start)?.some((f) => f.kind === "glass" && !f.off && f.amount > 0) && <LiveGlassOverlay project={project} sourceProject={rawProject} t={tt} k={k} item={it} />}
+                  {["shape", "rect", "ellipse", "star", "text"].includes(it.kind) && resolveItemFx(viewItem, tt - it.start)?.some((f) => f.kind === "glass" && !f.off && f.amount > 0) && <LiveGlassOverlay project={project} sourceProject={rawProject} t={tt} k={k} item={viewItem} />}
                   <TextMaskDefs project={project} item={it} s={s} t={tt} />
-                  <ItemView item={it} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} selected={it.id === selected && ui.multi.length < 2} extra={{ clipPath: clip, ...(textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
+                  <ItemView item={viewItem} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} selected={it.id === selected && ui.multi.length < 2} extra={{ clipPath: clip, ...(textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
                   {path && <>
                     <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} />
                     {!!s.whiteFlash && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} flashOverlay />}

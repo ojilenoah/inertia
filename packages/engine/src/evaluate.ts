@@ -1,6 +1,7 @@
 import { followOffset } from "./motion";
 import { easeFn, smoothValue } from "./easing";
 import { neonFlicker } from "./textanim";
+import { fxAmountAt } from "./itemfx";
 import type { Ease, Item, ItemState, Keyframe, Project, Prop, Seconds, Track } from "./types";
 import { PROPS } from "./types";
 
@@ -45,6 +46,19 @@ export function groupChain(project: Project, item: Item): Track[] {
     out.push(g); tr = g;
   }
   return out;
+}
+
+/** Item effects inherited from groups, resolved at absolute time. */
+export function itemWithGroupFx(project: Project, item: Item, t: Seconds): Item {
+  const inherited = groupChain(project, item).reverse().flatMap((group) =>
+    (group.fx ?? []).map((fx) => ({ ...fx, amount: fxAmountAt(fx, t), keys: undefined })),
+  );
+  const blend = groupChain(project, item).map((group) => group.blend).find((mode) => mode && mode !== "normal");
+  return {
+    ...item,
+    ...(inherited.length ? { fx: [...(item.fx ?? []), ...inherited] } : {}),
+    ...(item.blend && item.blend !== "normal" ? {} : blend ? { blend } : {}),
+  };
 }
 /** The items of a group, including those in groups inside it. */
 export function itemsInGroup(project: Project, groupId: string): Item[] {

@@ -79,6 +79,26 @@ export function setPinCorner(item: Item, t: Seconds, corner: number, off: P2) {
   setNum(item, PIN_KEYS[corner * 2 + 1], t, off[1]);
 }
 
+/** Reflect the pinned quad itself, preserving every corner's animation. */
+export function mirrorPinnedItem(item: Item, axis: "horizontal" | "vertical") {
+  const horizontal = axis === "horizontal";
+  const component = horizontal ? 0 : 1;
+  const field = (corner: number) => PIN_KEYS[corner * 2 + component];
+  const values = item as unknown as Record<string, number | undefined>;
+  for (let corner = 0; corner < 4; corner++) {
+    const key = field(corner);
+    const origin = horizontal
+      ? (corner === 0 || corner === 3 ? -item.w / 2 : item.w / 2)
+      : (corner < 2 ? -item.h / 2 : item.h / 2);
+    const reflect = (value: number) => -2 * origin - value;
+    values[key] = reflect(values[key] ?? 0);
+    for (const point of item.numKeys?.[key] ?? []) point.v = reflect(point.v);
+  }
+  const mirror = horizontal ? "mirrorX" : "mirrorY";
+  const flags = item as Item & { mirrorX?: boolean; mirrorY?: boolean };
+  flags[mirror] = !flags[mirror] || undefined;
+}
+
 /** Take the pin off completely (every corner back, its keyframes gone). */
 export function clearPin(item: Item) {
   const rec = item as unknown as Record<string, number | undefined>;

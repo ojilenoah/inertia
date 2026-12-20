@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
-import type { Background, BentoRegion, BentoSpec, Bezier, Ease, EaseName, InOutKind, Item, ItemAnim, ItemSceneLook, ItemSceneLookKind, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
-import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape } from "@moshion/engine";
+import type { Background, BentoRegion, BentoSpec, Bezier, Ease, EaseName, InOutKind, Item, ItemAnim, ItemSceneLook, ItemSceneLookKind, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit, Track } from "@moshion/engine";
+import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape, moveGroupLayer } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
 import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, rangeItalicAt, rangeWeightAt, setColor, setNum, setRangeColor, setRangeFont, setRangeItalic, setRangeWeight } from "@moshion/engine";
 import type { ItemFx } from "@moshion/engine";
@@ -13,7 +13,7 @@ import { ShapeIcon } from "./Shapes";
 import { ScreenColorPickerButton } from "./screenColorPicker";
 import { savePreset } from "./presets";
 import { EASE_PRESETS, FX_OPTS, easeFn, fxOpt, lookAt, setLook, setText, textAt, keyLookAndText, toBezier } from "@moshion/engine";
-import { TEXT_MORPHS, clearPin, isPinned, morphChars, parentState, pinAt, setPinCorner } from "@moshion/engine";
+import { TEXT_MORPHS, clearPin, isPinned, mirrorPinnedItem, morphChars, parentState, pinAt, setPinCorner } from "@moshion/engine";
 import type { TextMorphKind } from "@moshion/engine";
 import { PINNABLE } from "./Viewer";
 import { BLEND_GROUPS, TEXT_ANIM_LABEL, TEXT_LOOP_LABEL, loopLabel, stepLabel, keyTimes, keyAt,
@@ -178,7 +178,12 @@ export function TrackBar() {
   const item = project.items.find((i) => i.id === selected);
   const grouped = item ? !!groupOf(project, item) : false;
   const group = !item && selGroup ? project.tracks.find((t) => t.id === selGroup && t.kind === "group") : undefined;
-  const secs = item ? sectionsFor(item, grouped) : group ? [{ id: "transform" as PanelSection, label: "Animate the whole group", icon: "move" }, { id: "mask" as PanelSection, label: "Mask the whole group", icon: "mask" }] : [];
+  const secs = item ? sectionsFor(item, grouped) : group ? [
+    { id: "transform" as PanelSection, label: "Transform the whole group", icon: "move" },
+    { id: "effects" as PanelSection, label: "Effects, opacity & blend", icon: "sparkle" },
+    { id: "layer" as PanelSection, label: "Layer", icon: "layers" },
+    { id: "mask" as PanelSection, label: "Mask the whole group", icon: "mask" },
+  ] : [];
   const W = secs.length * 25 + 8 + 4 * 25;
   // the keyframe the playhead is touching (same rule as the yellow highlight on the timeline)
   const t = useStore((x) => x.t);
@@ -342,12 +347,20 @@ function ItemSceneLooksSection({ item }: { item: Item }) {
 }
 
 /** Item effects: tap to add, then tune each one; they stack top to bottom. */
-function ItemFxSection({ item, canvas }: { item?: Item; canvas?: boolean }) {
+function ItemFxSection({ item, group, canvas }: { item?: Item; group?: Track; canvas?: boolean }) {
   const { edit } = st();
   const project = useStore((x) => x.project);
-  const list = (canvas ? project.canvasFx : item?.fx) ?? [];
+  const list = (canvas ? project.canvasFx : group?.fx ?? item?.fx) ?? [];
   const setFx = (fn: (fx: ItemFx[]) => void, commit = true) => edit((d) => {
     if (canvas) { d.canvasFx = JSON.parse(JSON.stringify(d.canvasFx ?? [])); fn(d.canvasFx!); if (!d.canvasFx!.length) delete d.canvasFx; return; }
+    if (group) {
+      const target = d.tracks.find((tr) => tr.id === group.id);
+      if (!target) return;
+      target.fx = JSON.parse(JSON.stringify(target.fx ?? []));
+      fn(target.fx!);
+      if (!target.fx!.length) delete target.fx;
+      return;
+    }
     const ui = st().ui;
     const ids = ui.multi.length ? ui.multi : item?.id ? [item.id] : [];
     for (const id of ids) {
@@ -364,10 +377,10 @@ function ItemFxSection({ item, canvas }: { item?: Item; canvas?: boolean }) {
         <div className="psub" style={{ marginTop: 0 }}>Motion blur</div>
         <Row label="Amount"><Slider value={item.motionBlur ?? 0} min={0} max={1} step={0.05} fmt={(v) => (v ? `${Math.round(v * 100)}%` : "off")} onChange={(v) => edit((d) => { const it = d.items.find((q) => q.id === item.id); if (it) it.motionBlur = v || undefined; }, false)} /></Row>
       </>}
-      <div className="psub">{canvas ? "Effects on the whole frame" : "Item effects"}</div>
+      <div className="psub">{canvas ? "Effects on the whole frame" : group ? "Effects on the whole group" : "Item effects"}</div>
       <div className="fxgrid">
         {ITEM_FX.map((x) => {
-          if (x.kind === "glass" && (canvas || !item || !["text", "shape", "rect", "ellipse", "star"].includes(item.kind))) return null;
+          if (x.kind === "glass" && (canvas || (!item && !group) || (item && !["text", "shape", "rect", "ellipse", "star"].includes(item.kind)))) return null;
           const on = list.some((f) => f.kind === x.kind);
           return (
             <button key={x.kind} className={on ? "on" : ""} title={x.hint}
@@ -1248,13 +1261,46 @@ export function EditPanel() {
       const G = (p: Prop) => prop(null, group.id, p);
       const gnums = (ps: [Prop, string][], step: number, fmt?: (v: number) => string, parse?: (n: number) => number) =>
         <div className={ps.length > 1 ? "f3" : ""}>{ps.map(([p, l]) => <Num key={p} label={l} value={G(p).get()} step={step} fmt={fmt} parse={parse} onChange={(v) => G(p).set(v)} />)}</div>;
+      if (panel.section === "mask") return <GroupMask groupId={group.id} />;
+      if (panel.section === "layer") {
+        const actions: [Parameters<typeof moveGroupLayer>[2], string][] = [
+          ["front", "Bring to front"], ["forward", "Move forward"], ["backward", "Move backward"], ["back", "Send to back"],
+        ];
+        return <>
+          <div className="psub" style={{ marginTop: 0 }}>Stacking order · the whole group moves as one layer</div>
+          <div className="chips">{actions.map(([dir, label]) => <button key={dir} className="chip" onClick={() => {
+            if (!moveGroupLayer(structuredClone(st().project), group.id, dir)) { toast(dir === "front" || dir === "forward" ? "Group is already in front" : "Group is already at the back"); return; }
+            edit((d) => { moveGroupLayer(d, group.id, dir); });
+          }}>{label}</button>)}</div>
+        </>;
+      }
+      if (panel.section === "effects" || panel.section === "opacity") return <>
+        <div className="atabs2" role="tablist">
+          {([["fx", "Effects"], ["blend", "Opacity & blend"]] as const).map(([key, label]) =>
+            <button key={key} role="tab" className={fxTab === key ? "on" : ""} onClick={() => setFxTab(key)}>{label}</button>)}
+        </div>
+        {fxTab === "fx" ? <ItemFxSection group={group} /> : <>
+          <Row label="Opacity"><Slider value={G("opacity").get()} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => G("opacity").set(v)} /></Row>
+          <div className="psub">Blend · how it mixes with what's under it</div>
+          <div className="blends">
+            {BLEND_GROUPS.map(([category, modes]) => <div key={category || "normal"} className="bgroup">
+              {category && <span className="bgl">{category}</span>}
+              <div className="bbtns">{modes.map(([mode, label]) =>
+                <button key={mode} className={(group.blend ?? "normal") === mode ? "on" : ""} title={label} onClick={() =>
+                  edit((d) => { const target = d.tracks.find((tr) => tr.id === group.id); if (target) target.blend = mode; })
+                }><i className="bsw"><b style={{ mixBlendMode: mode }} /></i>{label}</button>)}</div>
+            </div>)}
+          </div>
+        </>}
+        <div className="chips" style={{ marginTop: 6 }}><button className="chip" onClick={() => { edit((d) => ungroupTrack(d, group.id)); setUI({ panel: null, selGroup: null }); }}>Ungroup</button></div>
+      </>;
+      if (panel.section !== "transform" && panel.section !== "rotate") return null;
       return (
         <>
           <Row label="Position">{gnums([["x", "X"], ["y", "Y"], ["z", "Z"]], 1)}</Row>
           <Row label="Rotation">{gnums([["rx", "X"], ["ry", "Y"], ["rz", "Z"]], 0.5, deg)}</Row>
           <Row label="Scale">{gnums([["scale", "%"]], 0.005, pct, (n) => n / 100)}</Row>
           <Row label="Opacity">{gnums([["opacity", "%"]], 0.005, pct, (n) => Math.min(Math.max(n / 100, 0), 1))}</Row>
-          <GroupMask groupId={group.id} />
           <div className="chips" style={{ marginTop: 6 }}><button className="chip" onClick={() => { edit((d) => ungroupTrack(d, group.id)); setUI({ panel: null }); }}>Ungroup</button></div>
         </>
       );
@@ -1725,10 +1771,20 @@ export function EditPanel() {
             {item?.kind !== "motion" && <Row label="Position" kf={kf(["x", "y", "z"])}>{nums([["x", "X"], ["y", "Y"], ["z", "Z"]], 1)}</Row>}
             <Row label="Scale" kf={kf(["scale"])}>{nums([["scale", "%"]], 0.005, pct, (n) => n / 100)}</Row>
             {item && item.kind !== "motion" && item.kind !== "camera" && <Row label="Mirror"><div className="chips">
-              <button type="button" className={"chip" + (item.mirrorX ? " on" : "")} aria-pressed={!!item.mirrorX} title="Mirror left to right"
-                onClick={() => setF((it) => { it.mirrorX = !it.mirrorX; })}>Horizontal</button>
-              <button type="button" className={"chip" + (item.mirrorY ? " on" : "")} aria-pressed={!!item.mirrorY} title="Mirror top to bottom"
-                onClick={() => setF((it) => { it.mirrorY = !it.mirrorY; })}>Vertical</button>
+              <button type="button" className={"chip" + (item.mirrorX ? " on" : "")}
+                aria-pressed={!!item.mirrorX}
+                title={isPinned(item) ? "Bake a horizontal mirror into the corner geometry" : "Mirror left to right"}
+                onClick={() => setF((it) => {
+                  if (isPinned(it)) mirrorPinnedItem(it, "horizontal");
+                  else it.mirrorX = !it.mirrorX;
+                })}>Horizontal</button>
+              <button type="button" className={"chip" + (item.mirrorY ? " on" : "")}
+                aria-pressed={!!item.mirrorY}
+                title={isPinned(item) ? "Bake a vertical mirror into the corner geometry" : "Mirror top to bottom"}
+                onClick={() => setF((it) => {
+                  if (isPinned(it)) mirrorPinnedItem(it, "vertical");
+                  else it.mirrorY = !it.mirrorY;
+                })}>Vertical</button>
             </div></Row>}
             {item?.kind !== "motion" && <Row label="Size"><div className="f2 wh">
               <Num label="W" value={item.w} onChange={(v) => setF((it) => { const w = Math.max(1, Math.round(v)); if (it.lockRatio) it.h = Math.max(1, Math.round((it.h * w) / it.w)); it.w = w; }, false)} />

@@ -1,7 +1,7 @@
 import type { Item, ItemState, Project } from "@moshion/engine";
-import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, amountAt, hexA, shapeAt, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE } from "@moshion/engine";
+import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, amountAt, hexA, shapeAt, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE, itemWithGroupFx } from "@moshion/engine";
 import type { MorphChar } from "@moshion/engine";
-import { pinHAt, pinMap, pinMatrix } from "@moshion/engine";
+import { pinHAt, pinMap, pinMatrix, isPinned } from "@moshion/engine";
 import { morphLayout } from "./textmorph";
 import { reshapeOutline } from "./extras";
 import { activeBackground, backgroundCSS, bgVideoTime, itemState, pieceFx, splitPieces, textAnimOf, textUnit } from "@moshion/engine";
@@ -939,8 +939,6 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
   } else {
     const u = urlOf(it.fill);
     if (u) {
-      const keyed = resolveItemFx(it, t - it.start)?.some((f) => f.amount > 0 && (f.kind === "chroma" || f.kind === "lumakey"));
-      if (!keyed) { ctx.fillStyle = "#d9d7d2"; ctx.fillRect(-it.w / 2, -it.h / 2, it.w, it.h); }
       const img = images.get(u);
       if (img) drawImageFit(ctx, img, img.naturalWidth, img.naturalHeight, it);
     } else if (it.fill !== "transparent") {
@@ -998,7 +996,7 @@ function drawPerspective(ctx: Ctx, f: CanvasRenderingContext2D, pw: number, ph: 
   // flat-canvas pixel (from its centre) → canvas pixel
   const toOut = (u: number, v: number): [number, number] | null => {
     const p = pinMap(H, u, v); if (!p) return null;
-    const [x, y] = project3D(s, p[0], p[1]);
+    const [x, y] = project3D(s, p[0] * (it.mirrorX && !isPinned(it) ? -1 : 1), p[1] * (it.mirrorY && !isPinned(it) ? -1 : 1));
     return [M.a * x + M.c * y + M.e, M.b * x + M.d * y + M.f];
   };
   const hw = it.w / 2, hh = it.h / 2;
@@ -1060,11 +1058,14 @@ function drawPlacedItem(ctx: Ctx, flat: HTMLCanvasElement, pw: number, ph: numbe
     const p = placed;
     ctx.translate(p.O[0], p.O[1]);
     ctx.transform(p.ax[0] * p.f, p.ax[1] * p.f, p.by[0] * p.f, p.by[1] * p.f, 0, 0);
-    ctx.rotate((p.rz * Math.PI) / 180); ctx.scale(1 / q, 1 / q);
+    ctx.rotate((p.rz * Math.PI) / 180);
+    ctx.scale(it.mirrorX && !isPinned(it) ? -1 : 1, it.mirrorY && !isPinned(it) ? -1 : 1);
+    ctx.scale(1 / q, 1 / q);
     ctx.drawImage(flat, 0, 0, pw, ph, -pw / 2, -ph / 2, pw, ph);
   } else if (!tilted) {
     const depthScale = ITEM_PERSPECTIVE / Math.max(1, ITEM_PERSPECTIVE - s.z);
-    ctx.translate(s.x, s.y); ctx.rotate((s.rz * Math.PI) / 180); ctx.scale((s.scale * depthScale) / q, (s.scale * depthScale) / q);
+    ctx.translate(s.x, s.y); ctx.rotate((s.rz * Math.PI) / 180);
+    ctx.scale((s.scale * depthScale * (it.mirrorX && !isPinned(it) ? -1 : 1)) / q, (s.scale * depthScale * (it.mirrorY && !isPinned(it) ? -1 : 1)) / q);
     ctx.drawImage(flat, 0, 0, pw, ph, -pw / 2, -ph / 2, pw, ph);
   } else {
     drawPerspective(ctx, f, pw, ph, q, it, s, pinH ?? [1, 0, 0, 0, 1, 0, 0, 0, 1], rs);
@@ -1203,7 +1204,7 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
   if (flat.width < pw || flat.height < ph) { flat.width = Math.max(flat.width, pw); flat.height = Math.max(flat.height, ph); }
   f.setTransform(1, 0, 0, 1, 0, 0); f.clearRect(0, 0, flat.width, flat.height); f.globalAlpha = 1; f.globalCompositeOperation = "source-over"; f.filter = "none";
   f.setTransform(q, 0, 0, q, (fw / 2) * q, (fh / 2) * q);
-  f.scale((back ? -1 : 1) * (it.mirrorX ? -1 : 1), it.mirrorY ? -1 : 1);
+  if (back) f.scale(-1, 1);
   await paintFlat(f, it, s, t, rs, back);
   f.setTransform(1, 0, 0, 1, 0, 0); f.filter = "none";
   // item effects (shiny edges, glass, glitch…): the editor's SVG filter, applied to the flat item
@@ -1386,10 +1387,21 @@ function overlays(ctx: Ctx, project: Project, t: number, rs: RenderSession) {
 
 /** Render the frame at time t into `out` (scaled to its size). */
 /** One frame of the video. Between canvases with a transition, both sides are drawn and blended. */
-export async function renderFrame(out: HTMLCanvasElement, project: Project, t: number, rs: RenderSession, trans = true, includeBackground = true, includeItems = true, includeOverlays = true) {
+export async function renderFrame(
+  out: HTMLCanvasElement,
+  project: Project,
+  t: number,
+  rs: RenderSession,
+  trans = true,
+  includeBackground = true,
+  includeItems = true,
+  includeOverlays = true,
+  itemIds?: ReadonlySet<string>,
+  applyCamera = true,
+) {
   const s = trans ? transitionAt(project, t) : null;
   if (!s) {
-    await renderPlain(out, project, t, rs, includeBackground, includeItems, includeOverlays);
+    await renderPlain(out, project, t, rs, includeBackground, includeItems, includeOverlays, itemIds, applyCamera);
     if (includeBackground && includeItems) applyVideoLabLooks(out, project, t, rs);
     return;
   }
@@ -1499,7 +1511,17 @@ export function applyGlassBelow(world: HTMLCanvasElement, item: Item, state: Ite
   return renderer.render(world, shape, updateBackdrop);
 }
 
-async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number, rs: RenderSession, includeBackground = true, includeItems = true, includeOverlays = true) {
+async function renderPlain(
+  out: HTMLCanvasElement,
+  projectIn: Project,
+  t: number,
+  rs: RenderSession,
+  includeBackground = true,
+  includeItems = true,
+  includeOverlays = true,
+  itemIds?: ReadonlySet<string>,
+  applyCamera = true,
+) {
   const project = resolveScene(projectIn, t);
   const W = project.width, H = project.height, k = out.width / W;
   const world = rs.world, w = world.getContext("2d")!;
@@ -1525,19 +1547,22 @@ async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number
   }
   if (includeItems) {
   // items, lower tracks first
-  const items = project.items.filter((i) => i.kind !== "audio" && i.kind !== "motion" && i.kind !== "camera" && !itemHidden(project, i)).sort(stackCompare(project, t));
+  const items = project.items.filter((i) =>
+    i.kind !== "audio" && i.kind !== "motion" && i.kind !== "camera" && !itemHidden(project, i) && (!itemIds || itemIds.has(i.id)),
+  ).sort(stackCompare(project, t));
   const masks = maskItems(project);
   // the camera moves the view of everything above the background
-  const cam = cameraAt(project, t);
+  const cam = applyCamera ? cameraAt(project, t) : null;
   w.save();
   if (cam) { w.translate(W / 2, H / 2); w.rotate((-cam.rz * Math.PI) / 180); w.scale(1 / cam.scale, 1 / cam.scale); w.translate(-cam.x, -cam.y); }
   for (const { it, alpha } of stackAt(project, t, items)) {
     if (masks.has(it.id)) continue; // mask shapes only cut other items
     const s0 = itemState(project, it, t);
     if (!s0.visible) continue;
+    const fxItem = itemWithGroupFx(project, it, t);
     // an item changing layer is drawn at both places for a moment, crossfading
     const s = alpha < 1 ? { ...s0, opacity: s0.opacity * alpha } : s0;
-    const glassFx = resolveItemFx(it, t - it.start)?.find((f) => f.kind === "glass" && !f.off);
+    const glassFx = resolveItemFx(fxItem, t - it.start)?.find((f) => f.kind === "glass" && !f.off);
     if (glassFx?.amount) {
       let mask: HTMLCanvasElement | undefined;
       if (!glassAnalytic(it, t - it.start)) {
@@ -1574,14 +1599,16 @@ async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number
     }
     const drawAll = async (g: Ctx) => {
       const lens = !!glassFx && glassFx.amount > 0 && ["shape", "rect", "ellipse", "star", "text"].includes(it.kind);
-      const lensItem = lens ? { ...it, fill: "transparent", color: "transparent", textFill: undefined, textGradient: undefined, textBg: undefined, textShadow: undefined, stroke: undefined } : it;
+      const lensItem = lens ? { ...fxItem, fill: "transparent", color: "transparent", textFill: undefined, textGradient: undefined, textBg: undefined, textShadow: undefined, stroke: undefined } : fxItem;
       for (const c of repeatCopies(project, it, t)) await drawItem(g, lensItem, c.s, c.t, rs);
       for (const b of blurTrail(project, it, t)) await drawItem(g, lensItem, { ...b.s, opacity: b.s.opacity * alpha * b.a }, b.t, rs);
       const path = it.kind === "text" && (it.onPath || it.follow) ? pathGlyphs(project, resolveItem(it, t - it.start), t, rs.sans) : null;
       if (path) {
         g.save();
         g.translate(s.x, s.y);
-        g.scale(it.mirrorX ? -1 : 1, it.mirrorY ? -1 : 1);
+        g.rotate((s.rz * Math.PI) / 180);
+        g.scale(it.mirrorX && !isPinned(it) ? -1 : 1, it.mirrorY && !isPinned(it) ? -1 : 1);
+        g.rotate((-s.rz * Math.PI) / 180);
         g.translate(-s.x, -s.y);
         await drawPathTextItem(g, resolveItem(it, t - it.start), s, path, t - it.start, rs);
         g.restore();
