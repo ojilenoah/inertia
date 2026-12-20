@@ -193,7 +193,6 @@ export function rippleShift(p: Project, T: Seconds, d: number) {
   for (const f of p.effects) { if (at(f.start, T)) { f.start += d; f.end += d; } f.keys?.forEach((k) => { if (at(k.t, T)) k.t += d; }); }
   for (const f of p.canvasFx ?? []) f.keys?.forEach((k) => { if (at(k.t, T)) k.t += d; });
   if (p.canvasKeys) p.canvasKeys = p.canvasKeys.map((k) => (at(k, T) ? k + d : k));
-  for (const m of p.markers ?? []) if (at(m.t, T)) m.t += d;
   if (p.autoLength === false) p.duration = Math.max(0.1, p.duration + d);
 }
 /** Make sure the canvas row has real parts (a project starts as one implicit canvas). */

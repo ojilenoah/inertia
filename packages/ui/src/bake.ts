@@ -1,4 +1,4 @@
-import { addTrack, dropEmptyTracks, itemHidden, itemState, itemsInGroup, orderTracks, uid } from "@moshion/engine";
+import { addTrack, dropEmptyTracks, itemHidden, itemState, itemsInGroup, orderTracks, trackLocked, uid } from "@moshion/engine";
 import type { Item } from "@moshion/engine";
 import { closeSession, prepare, renderFrame } from "./render";
 import { useStore } from "./store";
@@ -23,8 +23,7 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
     return;
   }
   const locked = sourceItems.some((item) => {
-    const track = s.project.tracks.find((candidate) => candidate.id === item.trackId);
-    return item.locked || track?.locked;
+    return item.locked || trackLocked(s.project, item.trackId);
   });
   if (locked) {
     s.toast("Unlock the selected items before merging them");
@@ -40,21 +39,32 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
   }
   const project = structuredClone(s.project);
   const width = project.width, height = project.height;
+  const renderProject = structuredClone(project);
+  if (groupId) {
+    const carriedGroups = new Set([groupId]);
+    let parent = project.tracks.find((track) => track.id === groupId)?.parent;
+    while (parent && !carriedGroups.has(parent)) {
+      carriedGroups.add(parent);
+      parent = project.tracks.find((track) => track.id === parent)?.parent;
+    }
+    for (const track of renderProject.tracks) if (carriedGroups.has(track.id)) {
+      delete track.keys;
+      delete track.base;
+      delete track.mask;
+      delete track.fx;
+      delete track.blend;
+      delete track.parentLink;
+    }
+  }
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   let session: Awaited<ReturnType<typeof prepare>> | undefined;
   try {
-    session = await prepare(project, width, height);
+    session = await prepare(renderProject, width, height);
     session.transparent = true;
-    const renderProject = {
-      ...project,
-      backgrounds: [],
-      effects: [],
-      canvasFx: [],
-      items: project.items,
-    };
-    await renderFrame(canvas, renderProject, time, session, false, false, true, false, selectedIds, false);
+    const frameProject = { ...renderProject, backgrounds: [], effects: [], canvasFx: [] };
+    await renderFrame(canvas, frameProject, time, session, false, false, true, false, selectedIds, false);
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("Could not read the rendered frame");
     const pixels = context.getImageData(0, 0, width, height).data;
@@ -124,7 +134,10 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
       merged.trackId = trackId;
       const newTrack = p.tracks.find((track) => track.id === trackId)!;
       p.tracks = p.tracks.filter((track) => track.id !== trackId);
-      const index = rootTrackId ? p.tracks.findIndex((track) => track.id === rootTrackId) : -1;
+      if (groupId) newTrack.parent = groupId;
+      const index = groupId
+        ? p.tracks.findIndex((track) => track.id === groupId) + 1
+        : rootTrackId ? p.tracks.findIndex((track) => track.id === rootTrackId) : -1;
       p.tracks.splice(index < 0 ? 0 : index, 0, newTrack);
       p.items = p.items.filter((item) => !removedIds.has(item.id));
       p.items.push(merged);
@@ -148,7 +161,9 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
       orderTracks(p);
     });
     s.select(id);
-    s.toast("Merged the current appearance into one shape · Ctrl+Z to undo");
+    s.toast(groupId
+      ? "Merged into one shape · group motion retained · Ctrl+Z to undo"
+      : "Merged the current appearance into one shape · Ctrl+Z to undo");
   } catch (error) {
     s.toast(`Couldn't merge the selected items: ${message(error)}`);
   } finally {

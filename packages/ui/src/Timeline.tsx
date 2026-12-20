@@ -1166,15 +1166,93 @@ function AnimZone({ item, slot, w, pps }: { item: Item; slot: "in" | "out"; w: n
   );
 }
 
-/** A marker on the ruler: click to jump, drag to move, double-click to rename, right-click to delete. */
+/** A marker on the ruler: click to jump, drag to move, double-click to edit, right-click for actions. */
 function Marker({ mk, left }: { mk: { id: string; t: number; label: string; note?: string; chapter?: boolean }; left: number }) {
   const [open, setOpen] = useState<{ x: number; y: number } | null>(null);
-  const { edit, setT, checkpoint } = useStore.getState();
+  const [context, setContext] = useState<{ x: number; y: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const rightPress = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> | null; fired: boolean } | null>(null);
+  const cancelRightPress = useRef<(() => void) | null>(null);
+  const suppressContext = useRef(false);
+  const { edit, setT, checkpoint, toast } = useStore.getState();
   const upd = (fn: (m: { label: string; note?: string; chapter?: boolean }) => void, commit = true) => edit((p) => { const m = p.markers?.find((q) => q.id === mk.id); if (m) fn(m); }, commit);
+  const remove = () => {
+    edit((p) => { p.markers = (p.markers ?? []).filter((q) => q.id !== mk.id); });
+    setContext(null);
+    toast(`Marker deleted · Ctrl+Z to undo`);
+  };
+  const setLoopStart = () => {
+    const s = useStore.getState(), loop = s.ui.loop;
+    s.setUI({ loop: { a: mk.t, b: Math.max(mk.t + 0.1, loop?.b ?? s.project.duration), on: true } });
+    setContext(null);
+    toast(`Loop starts at ${mk.t.toFixed(2)}s`);
+  };
+  const setLoopEnd = () => {
+    const s = useStore.getState(), loop = s.ui.loop;
+    s.setUI({ loop: { a: Math.min(loop?.a ?? 0, Math.max(0, mk.t - 0.1)), b: mk.t, on: true } });
+    setContext(null);
+    toast(`Loop ends at ${mk.t.toFixed(2)}s`);
+  };
+  useEffect(() => () => { cancelRightPress.current?.(); }, []);
+  useEffect(() => {
+    if (!context) return;
+    const off = (e: PointerEvent) => { if (!menuRef.current?.contains(e.target as Node)) setContext(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setContext(null); };
+    const id = setTimeout(() => addEventListener("pointerdown", off, true), 0);
+    addEventListener("keydown", esc);
+    return () => { clearTimeout(id); removeEventListener("pointerdown", off, true); removeEventListener("keydown", esc); };
+  }, [context]);
   return (
     <div className={"marker" + (mk.chapter ? " chapter" : "") + (mk.note ? " noted" : "") + (open ? " mo-focus" : "")} style={{ left }}
-      title={`${mk.label}${mk.chapter ? " · chapter" : ""}${mk.note ? ` · ${mk.note}` : ""} · ${mk.t.toFixed(2)}s · drag to move · double-click for name, note & chapter · right-click to delete`}
+      title={`${mk.label}${mk.chapter ? " · chapter" : ""}${mk.note ? ` · ${mk.note}` : ""} · ${mk.t.toFixed(2)}s · drag to move · double-click for name, note & chapter · right-click for options · hold right-click to delete`}
       onPointerDown={(e) => {
+        if (e.button === 2) {
+          e.preventDefault();
+          e.stopPropagation();
+          suppressContext.current = false;
+          const press = { x: e.clientX, y: e.clientY, timer: null as ReturnType<typeof setTimeout> | null, fired: false };
+          const finish = () => {
+            if (rightPress.current !== press) return;
+            if (press.timer) clearTimeout(press.timer);
+            rightPress.current = null;
+            cancelRightPress.current = null;
+            removeEventListener("pointerup", finish);
+            removeEventListener("pointercancel", cancel);
+            if (!press.fired) setContext({ x: press.x, y: press.y });
+          };
+          const cancel = () => {
+            if (rightPress.current !== press) return;
+            if (press.timer) clearTimeout(press.timer);
+            rightPress.current = null;
+            cancelRightPress.current = null;
+            removeEventListener("pointerup", finish);
+            removeEventListener("pointercancel", cancel);
+          };
+          press.timer = setTimeout(() => {
+            if (rightPress.current !== press) return;
+            press.fired = true;
+            suppressContext.current = true;
+            setContext(null);
+            rightPress.current = null;
+            cancelRightPress.current = null;
+            removeEventListener("pointerup", finish);
+            removeEventListener("pointercancel", cancel);
+            const blockContext = (ev: MouseEvent) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              suppressContext.current = false;
+              removeEventListener("contextmenu", blockContext, true);
+            };
+            addEventListener("contextmenu", blockContext, true);
+            setTimeout(() => removeEventListener("contextmenu", blockContext, true), 1500);
+            remove();
+          }, 650);
+          rightPress.current = press;
+          cancelRightPress.current = cancel;
+          addEventListener("pointerup", finish);
+          addEventListener("pointercancel", cancel);
+          return;
+        }
         if (e.button !== 0) return;
         e.stopPropagation();
         const x0 = e.clientX, t0 = mk.t, pps = useStore.getState().ui.pps;
@@ -1187,9 +1265,22 @@ function Marker({ mk, left }: { mk: { id: string; t: number; label: string; note
         addEventListener("pointermove", mv); addEventListener("pointerup", up);
       }}
       onDoubleClick={(e) => { e.stopPropagation(); setOpen({ x: e.clientX, y: e.clientY }); }}
-      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); askConfirm(e, `Delete marker “${mk.label}”?`, () => edit((p) => { p.markers = (p.markers ?? []).filter((q) => q.id !== mk.id); })); }}>
+      onContextMenu={(e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (suppressContext.current) { suppressContext.current = false; return; }
+        setContext({ x: e.clientX, y: e.clientY });
+      }}>
       <i />
       <span>{mk.label}</span>
+      {context && createPortal(
+        <div ref={menuRef} className="cmenu" role="menu" style={{ left: Math.max(8, Math.min(context.x, innerWidth - 230)), top: Math.max(8, Math.min(context.y, innerHeight - 160)) }} onContextMenu={(e) => e.preventDefault()}>
+          <div className="cm-head">{mk.label}</div>
+          <button className="cm-row" role="menuitem" onClick={setLoopStart}><span>Set as loop start</span><kbd>I</kbd></button>
+          <button className="cm-row" role="menuitem" onClick={setLoopEnd}><span>Set as loop end</span><kbd>O</kbd></button>
+          <div className="cm-sep" />
+          <button className="cm-row" role="menuitem" onClick={() => { setOpen(context); setContext(null); }}><span>Edit marker</span></button>
+          <button className="cm-row danger" role="menuitem" onClick={remove}><span>Delete marker</span></button>
+        </div>, topLayer())}
       {open && createPortal(
         <div className="pop mkpop" style={{ position: "fixed", left: Math.min(open.x, innerWidth - 250), top: Math.min(open.y + 10, innerHeight - 220) }} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
           <input autoFocus defaultValue={mk.label} placeholder="Name" onFocus={() => checkpoint()} onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") setOpen(null); }} onChange={(e) => upd((m) => { m.label = e.target.value || "Marker"; }, false)} />
