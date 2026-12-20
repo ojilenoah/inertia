@@ -14,6 +14,7 @@ import { Icon } from "./Icon";
 import { savePreset } from "./presets";
 import { align, copyKeyframe, copyStyle, pasteKeyframe, pasteStyle, toggleLock, groupSelection, ungroupSelection } from "./editing";
 import { importFiles, pickMedia } from "./media";
+import { mergeGroupIntoShape } from "./bake";
 
 export function layer(itemId: string, dir: LayerMove) {
   const s = useStore.getState();
@@ -85,6 +86,7 @@ function replaceItem(itemId: string, asset: Asset) {
     delete target.fillGrad;
     delete target.radius;
     delete target.hollow;
+    delete target.baked;
     delete target.trackers;
     delete target.numKeys?.radius;
     delete target.numKeys?.hollow;
@@ -207,6 +209,7 @@ export function CanvasMenu() {
           <div className="cm-sep" />
           {multiN > 1 && useStore.getState().ui.multi.includes(it.id) && row(`Group ${multiN} items`, "Ctrl+G", () => groupSelection())}
           {groupOf(project, it) && row(`Ungroup ${groupOf(project, it)!.name}`, "Ctrl+Shift+G", () => ungroupSelection())}
+          {groupOf(project, it) && row(`Merge ${groupOf(project, it)!.name} into one shape`, "", () => mergeGroupIntoShape(groupOf(project, it)!.id))}
           {/* masks: this item cut by another, or this item cutting a group */}
           {it.mask
             ? row(`Unmask (by ${project.items.find((i) => i.id === it.mask!.by)?.name ?? project.tracks.find((g) => g.id === it.mask!.by)?.name ?? "a shape"})`, "", () => useStore.getState().edit((p) => { const q = p.items.find((i) => i.id === it.id); if (q) delete q.mask; }))

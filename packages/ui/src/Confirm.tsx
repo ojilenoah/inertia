@@ -18,7 +18,10 @@ export function ConfirmBubble() {
   useEffect(() => { subs.add(setA); return () => { subs.delete(setA); }; }, []);
   useEffect(() => {
     if (!a) return;
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") set(null); if (e.key === "Enter") { a.run(); set(null); } };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); set(null); }
+      if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); a.run(); set(null); }
+    };
     addEventListener("keydown", key, true);
     return () => removeEventListener("keydown", key, true);
   }, [a]);

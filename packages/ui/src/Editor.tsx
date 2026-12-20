@@ -10,12 +10,13 @@ import { syncPresets } from "./presets";
 import { syncBrand } from "./brand";
 import { loadBrandFonts } from "./fontfiles";
 import { copyKeyframe, copyStyle, nudge, pasteKeyframe, pasteStyle, copyPickedKeys, deletePickedKeys, pastePickedKeys, toggleLock, addMarker, loopIn, loopOut, groupSelection, ungroupSelection } from "./editing";
+import { mergeItemsIntoShape } from "./bake";
 import { Home } from "./Home";
 import { TitleBar, hasTitleBar } from "./TitleBar";
 import { installTouch } from "./touch";
 import { installSystemBars, setBarsDark } from "./systembars";
 import { PhoneDim } from "./PhoneDim";
-import { ConfirmBubble } from "./Confirm";
+import { ConfirmBubble, askConfirm } from "./Confirm";
 import { ExportDialog } from "./Export";
 import { openNewerCopy, putProject, restorePictures, startLibrarySync, syncWithDisk } from "./library";
 import { diskInit } from "./disk";
@@ -188,7 +189,14 @@ function useShortcuts() {
         }
         case "v": s.setUI({ tool: "select", hand: false }); break;
         case "h": s.setUI({ hand: !s.ui.hand, pinning: null, ctx: null }); s.toast(s.ui.hand ? "Select" : "Hand: drag to move around, scroll to zoom"); break;
-        case "b": s.setUI({ tool: "blade" }); break;
+        case "b": {
+          if (!mod && !e.altKey && s.ui.multi.length > 1) {
+            e.preventDefault();
+            const ids = [...s.ui.multi];
+            askConfirm({ clientX: innerWidth / 2, clientY: innerHeight / 2 }, `Merge ${ids.length} items into one shape?`, () => { void mergeItemsIntoShape(ids); }, "Merge", false);
+          } else s.setUI({ tool: "blade" });
+          break;
+        }
         case "r": s.setUI({ tool: "ripple" }); break;
         case "n": s.setUI({ snap: !s.ui.snap }); break;
         case "g": s.setUI({ grid: !s.ui.grid }); break;

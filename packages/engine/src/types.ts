@@ -212,6 +212,8 @@ export interface Item {
   shape?: import("./shapes").ShapeSpec;
   /** Shape keyframes: the shape changes between them (morphing). */
   shapeKeys?: { t: Seconds; spec: import("./shapes").ShapeSpec }[];
+  /** A raster-baked shape keeps its source artwork while hiding single-fill shape controls. */
+  baked?: boolean;
   /** Bento keyframes: divider positions and region styles can change over time. */
   bentoKeys?: { t: Seconds; spec: import("./bento").BentoSpec }[];
   /** kind "line": the drawn line and its style. */

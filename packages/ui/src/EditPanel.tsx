@@ -43,6 +43,7 @@ import { Icon } from "./Icon";
 import { TrackBody } from "./TrackPanel";
 import { Fader } from "./Fader";
 import { useStacked } from "./layout";
+import { mergeGroupIntoShape } from "./bake";
 
 const st = () => useStore.getState();
 const GLASS_PRESETS = [
@@ -139,10 +140,10 @@ const SW = ["#000000", "#FFFFFF", "#E0571A", "#F4C400", "#3A5BFF", "#7B4DFF", "#
 const SECTIONS: { id: PanelSection; label: string; icon: string; when?: (it: Item, grouped: boolean) => boolean }[] = [
   { id: "animate", label: "Animate: in, out & throughout", icon: "anim" },
   { id: "text", label: "Text", icon: "type", when: (it) => it.kind === "text" || !!it.text },
-  { id: "shape", label: "Shape", icon: "shapes", when: (it) => ["shape", "rect", "ellipse", "star"].includes(it.kind) && !it.line?.closed },
+  { id: "shape", label: "Shape", icon: "shapes", when: (it) => ["shape", "rect", "ellipse", "star"].includes(it.kind) && !it.line?.closed && !it.baked },
   { id: "bento", label: "Bento grid", icon: "grid", when: (it) => it.kind === "bento" },
   { id: "line", label: "Line", icon: "line", when: (it) => it.kind === "line" || !!it.line },
-  { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !["text", "line", "chart", "particles", "bento", "model"].includes(it.kind) },
+  { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !it.baked && !["text", "line", "chart", "particles", "bento", "model"].includes(it.kind) },
   { id: "transform", label: "Position, size & 3D", icon: "cube" },
   { id: "effects", label: "Effects, opacity & blend", icon: "sparkle" },
   { id: "layer", label: "Layer", icon: "layers" },
@@ -291,7 +292,10 @@ export function TrackBar() {
         <button className="ib danger" title="Delete item (Del)" onClick={() => deleteSelection()}><Icon name="trash" /></button>
       </>)}
       {group && (
-        <button className="ib" title="Ungroup (Ctrl+Shift+G)" onClick={() => { st().edit((d) => ungroupTrack(d, group.id)); st().setUI({ selGroup: null, panel: null }); }}><Icon name="group" /></button>
+        <>
+          <button className="ib" title="Merge group into one shape" onClick={() => mergeGroupIntoShape(group.id)}><Icon name="shapes" /></button>
+          <button className="ib" title="Ungroup (Ctrl+Shift+G)" onClick={() => { st().edit((d) => ungroupTrack(d, group.id)); st().setUI({ selGroup: null, panel: null }); }}><Icon name="group" /></button>
+        </>
       )}
     </motion.div>
   );
@@ -1093,13 +1097,24 @@ export function EditPanel() {
       if (ref.current?.contains(el) || el.closest?.(".fbar, .screen-pick-overlay")) return;
       const clickedObject = el.closest?.(".obj") as HTMLElement | null;
       if (panel.section === "bento" && panel.itemId && clickedObject?.dataset.id === panel.itemId) return;
+      if (clickedObject?.dataset.id) {
+        const next = project.items.find((candidate) => candidate.id === clickedObject.dataset.id);
+        if (next && next.id !== panel.itemId) {
+          if (sectionsFor(next, !!groupOf(project, next)).some((section) => section.id === panel.section)) {
+            setUI({ panel: { ...panel, itemId: next.id, trackId: undefined }, ctx: null });
+          } else {
+            setUI({ panel: null, ctx: { x: e.clientX, y: e.clientY, itemId: next.id } });
+          }
+          return;
+        }
+      }
       setUI({ panel: null });
     };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setUI({ panel: null }); };
     const id = setTimeout(() => addEventListener("pointerdown", off, true), 0);
     addEventListener("keydown", esc);
     return () => { clearTimeout(id); removeEventListener("pointerdown", off, true); removeEventListener("keydown", esc); };
-  }, [panel]);
+  }, [panel, project, setUI]);
 
   const item = panel?.itemId ? project.items.find((i) => i.id === panel.itemId) : undefined;
   const currentText = item?.kind === "text" ? textAt(item, t - item.start).text : "";
