@@ -14,7 +14,6 @@ import { toggleMod, useMods, useTouch } from "./touch";
 import { GridButton } from "./Grid";
 import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
-import { RULER_DEFAULTS } from "@moshion/engine";
 
 /* ---------------- header: projects, title, views, export ---------------- */
 /** Save, then back to the projects screen. */
@@ -313,9 +312,6 @@ export function Rail() {
       {tools.map(([k, ic, label]) => (
         <button key={k} className="ib" title={`Add ${label}`} aria-label={`Add ${label}`} onClick={() => addItem(SHAPES[k])}><Icon name={ic} /></button>
       ))}
-      <button className="ib" title="Add ruler" aria-label="Add ruler" onClick={() => addItem({
-        kind: "ruler", name: "Ruler", w: 700, h: 140, fill: "transparent", ruler: { ...RULER_DEFAULTS },
-      })}><Icon name="grid" /></button>
       <button className="ib" title="Motion path" aria-label="Add motion path" onClick={() => addMotion()}><Icon name="motion" /></button>
       <button className="ib" title={hasCamera ? "Select main camera" : "Add main camera"} aria-label={hasCamera ? "Select main camera" : "Add main camera"} onClick={() => addCamera()}><Icon name="camera" /></button>
       <button className="ib" title="Add effect" aria-label="Add effect" onClick={() => {

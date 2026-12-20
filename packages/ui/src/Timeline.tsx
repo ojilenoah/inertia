@@ -80,7 +80,7 @@ function visibleRows(p: Project, selected: string | null, graph: boolean, selGro
     for (let par = tr.parent, n = 0; par && n < 20; n++) { const g = p.tracks.find((x) => x.id === par); if (!g) break; if (!g.open) return; par = g.parent; }
     rows.push({ kind: "track", track: tr, h: tr.kind === "group" && ROW_H >= 30 ? 30 : ROW_H });
     if (graph && !sel && tr.kind === "group" && selGroup === tr.id && Object.values(tr.keys ?? {}).some((k) => k && k.length)) rows.push({ kind: "graph", item: groupAsItem(p, tr), h: GRAPH_H, group: tr.id });
-    if (graph && sel && sel.trackId === tr.id && sel.kind !== "audio" && sel.kind !== "camera" && (Object.values(sel.keys).some((k) => k && k.length) || !!sel.numKeys?.pathOffset?.length || !!sel.numKeys?.pathGap?.length || !!sel.numKeys?.rulerValue?.length)) rows.push({ kind: "graph", item: sel, h: GRAPH_H });
+    if (graph && sel && sel.trackId === tr.id && sel.kind !== "audio" && sel.kind !== "camera" && (Object.values(sel.keys).some((k) => k && k.length) || !!sel.numKeys?.pathOffset?.length || !!sel.numKeys?.pathGap?.length)) rows.push({ kind: "graph", item: sel, h: GRAPH_H });
   };
   const tracks = sortTracks(p, sort);
   const selectedCamera = sel?.kind === "camera" ? sel : null;
@@ -88,18 +88,22 @@ function visibleRows(p: Project, selected: string | null, graph: boolean, selGro
   rows.unshift({ kind: "camera", kindOf: "main", h: ROW_H });
   if (shotsTrack && !cameraCollapsed) push(shotsTrack);
   const audioGroup = tracks.find((tr) => tr.name === "Audio" && tr.kind === "group");
-  const audioTrackIds = new Set(audioGroup
-    ? tracks.filter((tr) => tr.parent === audioGroup.id).map((tr) => tr.id)
-    : tracks.filter((tr) => isAudioTrack(p, tr)).map((tr) => tr.id));
+  const inAudioGroup = (track: Track) => {
+    for (let parent = track.parent, depth = 0; parent && depth < 20; depth++) {
+      if (parent === audioGroup?.id) return true;
+      parent = tracks.find((candidate) => candidate.id === parent)?.parent;
+    }
+    return false;
+  };
   tracks
-    .filter((tr) => tr !== shotsTrack && tr.name !== "Camera" && tr.name !== "Audio" && tr.kind !== "group" && !audioTrackIds.has(tr.id))
+    .filter((tr) => tr !== shotsTrack && tr.name !== "Camera" && tr !== audioGroup && !inAudioGroup(tr) && (tr.kind === "group" || !isAudioTrack(p, tr)))
     .forEach(push);
   if (graph && selectedCamera && (Object.values(selectedCamera.keys).some((k) => k && k.length) || !!selectedCamera.numKeys?.pathOffset?.length || !!selectedCamera.numKeys?.pathGap?.length)) {
     rows.push({ kind: "graph", item: selectedCamera, h: GRAPH_H });
   }
   if (audioGroup) {
     push(audioGroup);
-    if (!audioCollapsed) tracks.filter((tr) => tr.parent === audioGroup.id).forEach(push);
+    if (!audioCollapsed) tracks.filter((tr) => inAudioGroup(tr)).forEach(push);
   } else {
     const audio = tracks.filter((tr) => isAudioTrack(p, tr));
     audio.forEach(push);
@@ -192,7 +196,7 @@ export function Timeline() {
     userZoomed.current = true;
     p = Math.min(Math.max(p, 2), 2 * 10 ** ZMAX);
     const ta = tOf(anchorX);
-      setUI({ pps: p, viewStart: Math.max(0, ta - (anchorX - PAD) / p), timelineFit: false });
+      setUI({ pps: p, viewStart: Math.max(0, ta - (anchorX - PAD) / p), timelineFit: "manual" });
   }
 
   function scrub(e: { clientX: number }) {
@@ -227,23 +231,19 @@ export function Timeline() {
    */
   /** Fit: fit normal content below the permanent Main Camera; the Main Camera itself is infinite and excluded. */
   function fitAll() {
-    if (ui.timelineFit) {
+    const currentMode = ui.timelineFit ?? "manual";
+    const nextMode = currentMode === "manual" ? "duration" : currentMode === "duration" ? "content" : "manual";
+    if (nextMode === "manual") {
       userZoomed.current = true;
-      setUI({ timelineFit: false, pps: 100, viewStart: 0 });
+      setUI({ timelineFit: "manual", pps: 100, viewStart: 0 });
       return;
     }
-    const mainCameraTracks = new Set(project.tracks.filter((tr) => tr.name === "Camera").map((tr) => tr.id));
-    const end = Math.max(
-      0.5,
-      ...project.items.filter((i) => i.kind !== "camera" || !mainCameraTracks.has(i.trackId)).map((i) => i.end),
-      ...(project.backgrounds ?? []).map((b) => b.end),
-      ...project.effects.map((f) => f.end),
-    );
+    const end = Math.max(0.5, nextMode === "duration" ? project.duration : contentEnd(project));
     userZoomed.current = true;
     const w = lanesRef.current?.clientWidth || W;
     if (w !== W) setW(w);
-    setUI({ pps: Math.max(2, (w - PAD - 14) / end), viewStart: 0, timelineFit: true });
-          }
+    setUI({ pps: Math.max(2, (w - PAD - 14) / end), viewStart: 0, timelineFit: nextMode });
+  }
 
   function startRuler(e: React.PointerEvent) {
     if (!(phone || e.pointerType === "touch")) return startScrub(e);
@@ -764,14 +764,16 @@ export function Timeline() {
           <button className="ib zoomstep" title="Zoom out" aria-label="Zoom out" onClick={() => zoomTo(pps / 2.5)}><span aria-hidden="true">−</span></button>
           <ZoomFader value={pps2v(pps)} onChange={(v) => zoomTo(v2pps(v))} />
           <button className="ib zoomstep" title="Zoom in" aria-label="Zoom in" onClick={() => zoomTo(pps * 2.5)}><span aria-hidden="true">+</span></button>
-          <button className={"chip" + (ui.timelineFit ? " on fit-on" : "")} title={ui.timelineFit ? "Turn Fit off" : "Fit everything in view"} onClick={fitAll}>Fit</button>
+          <button className={"chip" + (ui.timelineFit && ui.timelineFit !== "manual" ? " on fit-on" : "")}
+            title={ui.timelineFit === "duration" ? "Fitting to project duration · click for all content" : ui.timelineFit === "content" ? "Fitting to all content · click to reset zoom" : "Fit project duration"}
+            onClick={fitAll}>Fit</button>
         </div>
         </>)}
       </div>
 
       <div className={"tlbody" + (ui.hdrW < 56 ? " narrow" : "") + (ui.hdrW < 74 ? " noid" : "")} style={{ gridTemplateColumns: `${headW}px minmax(0,1fr)` }}>
         <div className="heads">
-          <div className="rulerpad">{phone ? <button className="chip fitpad" title="Fit everything in view" onClick={fitAll}>Fit</button> : <SortButton />}</div>
+          <div className="rulerpad">{phone ? <button className="chip fitpad" title="Cycle timeline fit modes" onClick={fitAll}>Fit</button> : <SortButton />}</div>
           <div className="hrows" ref={headsRef} onWheel={(e) => { rowsRef.current!.scrollTop += e.deltaY; }}>
             <AnimatePresence initial={false}>
             {rows.map((row, i) => row.kind === "graph"
@@ -1688,18 +1690,18 @@ function GroupBar({ project, track, x, pps }: { project: Project; track: Track; 
  * Channels: position is one, everything else per property. Text running along a path also gets
  * "along" (where it is round the path, in %) and "gap" (how far off the edge) — numbers keyframed on the item.
  */
-type Channel = Prop | "pos" | "along" | "gap" | "ruler";
+type Channel = Prop | "pos" | "along" | "gap";
 const POS: Prop[] = ["x", "y", "z"];
 const PCOL: Record<Channel, string> = {
   pos: "#3A5BFF", x: "#3A5BFF", y: "#0E9AA8", z: "#8A8780", rx: "#E0571A", ry: "#D9338A", rz: "#E2A100", scale: "#7B4DFF", opacity: "#1F9D63",
-  along: "#FF5A1F", gap: "#9B59D0", ruler: "#C9B46B",
+  along: "#FF5A1F", gap: "#9B59D0",
 };
 /** The keyframed number behind a path channel. */
-const NUMCH: Partial<Record<Channel, NumKey>> = { along: "pathOffset", gap: "pathGap", ruler: "rulerValue" };
-export const chLabel = (c: Channel) => (c === "pos" ? "Position" : c === "along" ? "Along the path" : c === "gap" ? "Gap from the edge" : c === "ruler" ? "Ruler value" : PROP_LABEL[c]);
+const NUMCH: Partial<Record<Channel, NumKey>> = { along: "pathOffset", gap: "pathGap" };
+export const chLabel = (c: Channel) => (c === "pos" ? "Position" : c === "along" ? "Along the path" : c === "gap" ? "Gap from the edge" : PROP_LABEL[c]);
 /** Short names for the graph's channel list. */
-const CH_SHORT: Record<string, string> = { pos: "Pos", x: "X", y: "Y", z: "Z", rx: "Rot X", ry: "Rot Y", rz: "Rot Z", scale: "Scale", opacity: "Opac", along: "Along", gap: "Gap", ruler: "Value" };
-const CH_ABBR: Record<string, string> = { pos: "P", x: "X", y: "Y", z: "Z", rx: "RX", ry: "RY", rz: "RZ", scale: "S", opacity: "O", along: "A", gap: "G", ruler: "V" };
+const CH_SHORT: Record<string, string> = { pos: "Pos", x: "X", y: "Y", z: "Z", rx: "Rot X", ry: "Rot Y", rz: "Rot Z", scale: "Scale", opacity: "Opac", along: "Along", gap: "Gap" };
+const CH_ABBR: Record<string, string> = { pos: "P", x: "X", y: "Y", z: "Z", rx: "RX", ry: "RY", rz: "RZ", scale: "S", opacity: "O", along: "A", gap: "G" };
 /** The real properties behind a channel (position keys x and y, plus z when z is animated). Path channels have none. */
 export function channelProps(item: Item, c: Channel): Prop[] {
   return NUMCH[c] ? [] : c === "pos" ? (item.keys.z?.length ? POS : ["x", "y"]) : [c as Prop];
@@ -1715,7 +1717,6 @@ export function addChannelKey(it: Item, c: Channel, local: number): boolean {
 function channels(item: Item): Channel[] {
   const out: Channel[] = [];
   const onPath = item.kind === "text" && !!item.onPath;
-  if (item.kind === "ruler" && item.numKeys?.rulerValue?.length) out.push("ruler");
   // text on a path: where it is along the path comes first (its own position doesn't move it)
   if (item.kind === "text" && (item.onPath || item.follow) && item.numKeys?.pathOffset?.length) out.push("along");
   if (onPath && item.numKeys?.pathGap?.length) out.push("gap");
@@ -1723,7 +1724,7 @@ function channels(item: Item): Channel[] {
   for (const p of PROPS) if (!POS.includes(p) && item.keys[p]?.length) out.push(p);
   return out;
 }
-const fmtCh = (c: Channel, v: number) => (c === "along" ? `${Math.round(v * 10) / 10}%` : c === "gap" ? `${Math.round(v)}px` : c === "pos" ? `${Math.round(v)}px` : c === "ruler" ? `${Number(v.toFixed(2))}` : fmtVal(c, v));
+const fmtCh = (c: Channel, v: number) => (c === "along" ? `${Math.round(v * 10) / 10}%` : c === "gap" ? `${Math.round(v)}px` : c === "pos" ? `${Math.round(v)}px` : fmtVal(c, v));
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
 /**
  * Keys of a channel. Position becomes one curve: at each position key, the value is

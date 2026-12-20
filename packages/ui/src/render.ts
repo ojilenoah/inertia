@@ -1,5 +1,5 @@
 import type { Item, ItemState, Project } from "@moshion/engine";
-import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, amountAt, hexA, shapeAt, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE, numAt, rulerLayout } from "@moshion/engine";
+import { arrowHeads, bentoAt, bentoLineProgress, bentoPencilStrokes, bentoRegionLayouts, bentoStrokePaths, dashArray, fxOpt, amountAt, hexA, shapeAt, shapeD, subLine, taperedEnds, ITEM_PERSPECTIVE } from "@moshion/engine";
 import type { MorphChar } from "@moshion/engine";
 import { pinHAt, pinMap, pinMatrix } from "@moshion/engine";
 import { morphLayout } from "./textmorph";
@@ -743,25 +743,27 @@ function drawText(ctx: Ctx, it: Item, s: ItemState, sans: string, local = 0, med
   // per-piece animation: count pieces over the whole text so the stagger matches the editor
   const unit = textAnimOf(it) ? textUnit(it) : null;
   const total = unit === "line" ? lines.length : unit ? splitPieces(full, unit).filter((p) => p.anim).length : 0;
+  const styledLetters = !!(lettersC || fonts || weights || italics);
   let pi = -1;
   const baseFont = ctx.font;
   const fontFor = (family: string | undefined, index: number) => `${(italics?.get(index) ?? it.italic) ? "italic " : ""}${weights?.get(index) ?? it.fontWeight ?? 800} ${size}px ${family ? `"${family}", sans-serif` : baseFont.slice(baseFont.indexOf("px ") + 3)}`;
   const pieceWidth = (text: string, start: number) => {
     let width = 0;
-    [...text].forEach((ch, i) => {
-      const family = fonts?.get(start + i);
-      ctx.font = fontFor(family, start + i);
+    if (styledLetters) [...text].forEach((ch, i) => {
+      ctx.font = fontFor(fonts?.get(start + i), start + i);
       width += ctx.measureText(ch).width;
     });
+    else width = ctx.measureText(text).width;
     ctx.font = baseFont;
     return width;
   };
-  const drawPieceText = (text: string, start: number, x: number) => {
-    if (!fonts) { ctx.fillText(text, x, 0); return; }
+  const drawPieceText = (text: string, start: number, x: number, color?: string) => {
+    if (!styledLetters) { ctx.fillText(text, x, 0); return; }
     let dx = x;
     [...text].forEach((ch, i) => {
-      const family = fonts.get(start + i);
-      ctx.font = fontFor(family, start + i);
+      const index = start + i;
+      ctx.font = fontFor(fonts?.get(index), index);
+      ctx.fillStyle = color ?? lettersC?.get(index) ?? fill;
       const width = ctx.measureText(ch).width;
       ctx.fillText(ch, dx, 0);
       if (it.stroke?.width) ctx.strokeText(ch, dx, 0);
@@ -785,7 +787,7 @@ function drawText(ctx: Ctx, it: Item, s: ItemState, sans: string, local = 0, med
           if (f.o > 0.001) {
             ctx.save();
             ctx.globalAlpha *= Math.min(1, f.o);
-            if (f.blur) ctx.filter = `blur(${f.blur}px)`;
+            if (f.blur) ctx.filter = `blur(${(f.blur * devScale(ctx)).toFixed(2)}px)`;
             ctx.translate(bx + off + pw / 2 + f.dx, by + f.dy);
             ctx.rotate((f.r * Math.PI) / 180);
             if (f.sk) ctx.transform(1, 0, Math.tan((f.sk * Math.PI) / 180), 1, 0, 0);
@@ -793,7 +795,7 @@ function drawText(ctx: Ctx, it: Item, s: ItemState, sans: string, local = 0, med
             if (it.textShadow) textShadowOn(ctx, it.textShadow);
             ctx.fillStyle = f.color ?? fill;
             if (it.stroke?.width) { ctx.shadowColor = "transparent"; ctx.lineWidth = it.stroke.width; ctx.strokeStyle = it.stroke.color; ctx.lineJoin = "round"; }
-            drawPieceText(f.text ?? p.text, pieceOffset, -pw / 2);
+            drawPieceText(f.text ?? p.text, pieceOffset, -pw / 2, f.color);
             ctx.restore();
           }
         }
@@ -920,38 +922,6 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
     return;
   }
   if (back) { ctx.fillStyle = "#fff"; fillShape(ctx, it); return; } // the white back of a card
-  if (it.kind === "ruler") {
-    const layout = rulerLayout(it.ruler, it.w, it.h, numAt(it, "rulerValue", t - it.start));
-    ctx.save();
-    ctx.translate(-it.w / 2, -it.h / 2);
-    ctx.lineCap = "round";
-    if (layout.circle) {
-      ctx.beginPath(); ctx.arc(layout.circle.cx, layout.circle.cy, layout.circle.radius, 0, Math.PI * 2);
-      ctx.strokeStyle = layout.color; ctx.lineWidth = 1; ctx.globalAlpha = 0.45; ctx.stroke(); ctx.globalAlpha = 1;
-    } else if (layout.axis) {
-      ctx.beginPath(); ctx.moveTo(layout.axis[0], layout.axis[1]); ctx.lineTo(layout.axis[2], layout.axis[3]);
-      ctx.strokeStyle = layout.color; ctx.lineWidth = 1; ctx.globalAlpha = 0.55; ctx.stroke(); ctx.globalAlpha = 1;
-    }
-    for (const tick of layout.ticks) {
-      ctx.beginPath(); ctx.moveTo(tick.x1, tick.y1); ctx.lineTo(tick.x2, tick.y2);
-      ctx.strokeStyle = tick.active ? layout.highlightColor : layout.color;
-      ctx.lineWidth = tick.major ? 2 : 1.25;
-      ctx.globalAlpha = tick.major ? 0.95 : 0.65; ctx.stroke(); ctx.globalAlpha = 1;
-    }
-    ctx.textBaseline = "middle";
-    for (const label of layout.labels) {
-      ctx.fillStyle = label.active ? layout.highlightColor : layout.color;
-      ctx.font = `${label.active ? 700 : 500} ${layout.fontSize}px ${rs.sans}`;
-      ctx.textAlign = label.anchor === "middle" ? "center" : label.anchor;
-      ctx.fillText(label.text, label.x, label.y);
-    }
-    ctx.beginPath(); ctx.moveTo(layout.marker.x1, layout.marker.y1); ctx.lineTo(layout.marker.x2, layout.marker.y2);
-    ctx.strokeStyle = layout.highlightColor; ctx.lineWidth = 2; ctx.globalAlpha = 1; ctx.stroke();
-    ctx.beginPath(); ctx.arc(layout.marker.x2, layout.marker.y2, layout.marker.radius, 0, Math.PI * 2);
-    ctx.fillStyle = layout.highlightColor; ctx.fill();
-    ctx.restore();
-    return;
-  }
   const depth = Math.min(Math.round(it.look?.extrude ?? 0), 60);
   if (depth) {
     const st = depthStep(it, /^#/.test(it.fill) ? it.fill : "#555");
@@ -1194,7 +1164,9 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
     ctx.globalCompositeOperation = BLEND[raw.blend ?? "normal"] ?? "source-over";
     const depthScale = ITEM_PERSPECTIVE / Math.max(1, ITEM_PERSPECTIVE - s.z);
     ctx.translate(s.x, s.y);
-    ctx.scale(s.scale * depthScale, s.scale * depthScale);
+    ctx.scale(s.scale * depthScale * (raw.mirrorX ? -1 : 1), s.scale * depthScale * (raw.mirrorY ? -1 : 1));
+    const filter = filterOf(raw, s);
+    if (filter !== "none") ctx.filter = scalePx(filter, devScale(ctx));
     ctx.drawImage(
       view.canvas,
       -raw.w * MODEL_CANVAS_SCALE / 2,
@@ -1231,7 +1203,7 @@ async function drawItem(ctx: Ctx, raw: Item, s: ItemState, t: number, rs: Render
   if (flat.width < pw || flat.height < ph) { flat.width = Math.max(flat.width, pw); flat.height = Math.max(flat.height, ph); }
   f.setTransform(1, 0, 0, 1, 0, 0); f.clearRect(0, 0, flat.width, flat.height); f.globalAlpha = 1; f.globalCompositeOperation = "source-over"; f.filter = "none";
   f.setTransform(q, 0, 0, q, (fw / 2) * q, (fh / 2) * q);
-  if (back) f.scale(-1, 1); // the back is seen mirrored, so un-mirror its contents
+  f.scale((back ? -1 : 1) * (it.mirrorX ? -1 : 1), it.mirrorY ? -1 : 1);
   await paintFlat(f, it, s, t, rs, back);
   f.setTransform(1, 0, 0, 1, 0, 0); f.filter = "none";
   // item effects (shiny edges, glass, glitch…): the editor's SVG filter, applied to the flat item
@@ -1606,7 +1578,14 @@ async function renderPlain(out: HTMLCanvasElement, projectIn: Project, t: number
       for (const c of repeatCopies(project, it, t)) await drawItem(g, lensItem, c.s, c.t, rs);
       for (const b of blurTrail(project, it, t)) await drawItem(g, lensItem, { ...b.s, opacity: b.s.opacity * alpha * b.a }, b.t, rs);
       const path = it.kind === "text" && (it.onPath || it.follow) ? pathGlyphs(project, resolveItem(it, t - it.start), t, rs.sans) : null;
-      if (path) await drawPathTextItem(g, resolveItem(it, t - it.start), s, path, t - it.start, rs);
+      if (path) {
+        g.save();
+        g.translate(s.x, s.y);
+        g.scale(it.mirrorX ? -1 : 1, it.mirrorY ? -1 : 1);
+        g.translate(-s.x, -s.y);
+        await drawPathTextItem(g, resolveItem(it, t - it.start), s, path, t - it.start, rs);
+        g.restore();
+      }
       else await drawItem(g, lensItem, s, t, rs, it.onPath ? pathPlace(project, it, t) : null);
     };
     if (tmk) {

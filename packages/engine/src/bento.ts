@@ -8,6 +8,8 @@ export interface BentoDivider {
   id: string;
   a: BentoPoint;
   b: BentoPoint;
+  /** Editable anchors along this divider, as fractions from a to b. */
+  nodes?: number[];
   regionId?: string;
   axis?: "horizontal" | "vertical";
   position?: number;

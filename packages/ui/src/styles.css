@@ -930,6 +930,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb, input[type="range"]:foc
 .lcrow { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
 .lcrow .fpick { flex: 1; min-width: 0; }
 .lcpreview { font: 700 13px var(--sans); max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lcpreview.sel { max-width: 100%; padding: 2px 5px; border-radius: 4px; background: color-mix(in srgb, var(--violet) 18%, transparent); }
 
 /* markers & loop region */
 .marker { position: absolute; top: 0; height: 30px; z-index: 6; cursor: pointer; }

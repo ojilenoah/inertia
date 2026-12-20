@@ -14,7 +14,6 @@ export * from "./motion";
 export * from "./pin";
 export * from "./shapes";
 export * from "./bento";
-export * from "./ruler";
 export * from "./itemfx";
 export * from "./scene";
 export * from "./board";

@@ -386,16 +386,14 @@ export function trackLocked(project: Project, trackId: string): boolean {
 /* ---------------- video length ---------------- */
 /** Where the last item ends (0 when there are none). */
 export function contentEnd(project: Project): Seconds {
-  // items, and every canvas after the first (a new canvas makes the video longer)
-  const bgs = project.backgrounds ?? [];
-  const canv = bgs.length > 1 ? Math.max(...bgs.map((b) => b.end)) : 0;
+  // Backgrounds and the permanent Main Camera do not determine the scene duration.
   const mainTrackId = project.tracks.find((tr) => tr.name === "Camera")?.id;
   return Math.max(
-    canv,
     project.items.reduce((m, i) => Math.max(m, i.kind === "camera" && i.trackId === mainTrackId ? 0 : i.end), 0),
+    ...project.effects.map((effect) => effect.end),
   );
 }
-/** With automatic length, the video ends where the last item ends. An empty project keeps its length. */
+/** With automatic length, the video ends where the last content item or scene effect ends. */
 export function fitLength(project: Project) {
   if (project.autoLength === false) return;
   const end = contentEnd(project);
@@ -499,8 +497,8 @@ export function dropEmptyTracks(project: Project): boolean {
 }
 
 export function normalizeProject(project: Project) {
-  // liquid glass items were taken out of the app: older projects lose theirs
-  project.items = project.items.filter((it) => (it.kind as string) !== "glass");
+  // Removed canvas-only item kinds are discarded when an older project is opened.
+  project.items = project.items.filter((it) => (it.kind as string) !== "glass" && (it.kind as string) !== "ruler");
   for (const it of project.items) {
     migrateTextAnim(it);
     for (const step of [it.anim?.in, it.anim?.out]) {
@@ -665,7 +663,7 @@ export type TrackSort = "layer" | "type" | "start" | "created" | "name";
 export const TRACK_SORTS: { id: TrackSort; label: string }[] = [
   { id: "layer", label: "Layer" }, { id: "type", label: "Type" }, { id: "start", label: "Start" }, { id: "created", label: "Created" }, { id: "name", label: "Name" },
 ];
-const KIND_ORDER: ItemKind[] = ["text", "rect", "ellipse", "star", "shape", "line", "ruler", "image", "video", "motion", "audio"];
+const KIND_ORDER: ItemKind[] = ["text", "rect", "ellipse", "star", "shape", "line", "image", "video", "motion", "audio"];
 /** The tracks in the order a sort shows them (groups keep their tracks under them). */
 export function sortTracks(project: Project, mode: TrackSort): Track[] {
   if (mode === "layer") return project.tracks;

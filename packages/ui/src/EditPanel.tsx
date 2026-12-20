@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 import type { Background, BentoRegion, BentoSpec, Bezier, Ease, EaseName, InOutKind, Item, ItemAnim, ItemSceneLook, ItemSceneLookKind, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit } from "@moshion/engine";
-import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape, RULER_DEFAULTS } from "@moshion/engine";
+import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
 import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, rangeItalicAt, rangeWeightAt, setColor, setNum, setRangeColor, setRangeFont, setRangeItalic, setRangeWeight } from "@moshion/engine";
 import type { ItemFx } from "@moshion/engine";
@@ -134,31 +134,6 @@ function FontPicker({ value, onChange, compact = false }: { value: string; onCha
 }
 const SW = ["#000000", "#FFFFFF", "#E0571A", "#F4C400", "#3A5BFF", "#7B4DFF", "#1F9D63", "#D9338A"];
 
-function addRulerValueKey(item: Item, local: number) {
-  const keys = (item.numKeys ??= {}).rulerValue ??= [];
-  const value = numAt(item, "rulerValue", local);
-  if (!keys.length && local > 1e-4) keys.push({ t: 0, v: item.rulerValue ?? 0, ease: "ease" });
-  const hit = keys.find((key) => Math.abs(key.t - local) < 1e-3);
-  if (hit) hit.v = value;
-  else { keys.push({ t: local, v: value, ease: "ease" }); keys.sort((a, b) => a.t - b.t); }
-}
-
-function toggleRulerValueKey(item: Item, absoluteTime: number) {
-  const local = Math.min(Math.max(absoluteTime - item.start, 0), item.end - item.start);
-  const snapped = keyAt(keyTimes(item), local) ?? local;
-  const keys = item.numKeys?.rulerValue;
-  const hit = keys?.find((key) => Math.abs(key.t - snapped) < 1e-3);
-  if (hit && keys) {
-    keys.splice(keys.indexOf(hit), 1);
-    if (!keys.length) {
-      item.rulerValue = hit.v;
-      delete item.numKeys!.rulerValue;
-    }
-    return;
-  }
-  addRulerValueKey(item, snapped);
-}
-
 /* ======================= floating bar above the selected item ======================= */
 
 const SECTIONS: { id: PanelSection; label: string; icon: string; when?: (it: Item, grouped: boolean) => boolean }[] = [
@@ -166,9 +141,8 @@ const SECTIONS: { id: PanelSection; label: string; icon: string; when?: (it: Ite
   { id: "text", label: "Text", icon: "type", when: (it) => it.kind === "text" || !!it.text },
   { id: "shape", label: "Shape", icon: "shapes", when: (it) => ["shape", "rect", "ellipse", "star"].includes(it.kind) && !it.line?.closed },
   { id: "bento", label: "Bento grid", icon: "grid", when: (it) => it.kind === "bento" },
-  { id: "ruler", label: "Ruler", icon: "grid", when: (it) => it.kind === "ruler" },
   { id: "line", label: "Line", icon: "line", when: (it) => it.kind === "line" || !!it.line },
-  { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !["text", "line", "chart", "particles", "bento", "ruler", "model"].includes(it.kind) },
+  { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !["text", "line", "chart", "particles", "bento", "model"].includes(it.kind) },
   { id: "transform", label: "Position, size & 3D", icon: "cube" },
   { id: "effects", label: "Effects, opacity & blend", icon: "sparkle" },
   { id: "layer", label: "Layer", icon: "layers" },
@@ -221,7 +195,6 @@ export function TrackBar() {
         const local = onKey ?? Math.min(Math.max(t - it.start, 0), it.end - it.start);
         for (const p of animated.length ? animated : KEY_DEFAULT) addKey(it, p, local);
         keyLookAndText(it, local);
-        if (it.kind === "ruler") addRulerValueKey(it, local);
       });
       st().toast(onKey != null ? "Already a keyframe here · it was refreshed" : "Keyframe added · move or change the item at other times to animate it");
     } else if (group) {
@@ -466,19 +439,27 @@ function ItemFxSection({ item, canvas }: { item?: Item; canvas?: boolean }) {
 }
 
 /** Selected-letter styles follow the item's keyframes when present. */
-function LetterStyles({ item, local }: { item: Item; local: number }) {
+type TextRangeSelection = { start: number; end: number };
+
+function ensureTextRange(item: Item, selection: TextRangeSelection) {
+  let range = item.textRanges?.find((r) => r.start === selection.start && r.end === selection.end);
+  if (!range) {
+    range = { id: uid("rg"), ...selection };
+    (item.textRanges ??= []).push(range);
+  }
+  return range.id;
+}
+
+function LetterStyles({ item, local, selection }: { item: Item; local: number; selection: TextRangeSelection | null }) {
   const { edit, toast } = st();
   const ranges = item.textRanges ?? [];
-  const text = item.text ?? "";
+  const text = textAt(item, local).text;
   const addFromSelection = (kind: "color" | "font" | "bold" | "italic", color?: string) => {
-    const ta = document.querySelector<HTMLTextAreaElement>(".epanel textarea.ptext");
-    const a = ta?.selectionStart ?? 0, b = ta?.selectionEnd ?? 0;
-    if (b <= a) { toast("Select some letters in the text box first"); return; }
+    if (!selection || selection.end <= selection.start) { toast("Select some letters in the text box or on the canvas first"); return; }
     edit((d) => {
       const it = d.items.find((q) => q.id === item.id);
       if (!it) return;
-      const id = uid("rg");
-      (it.textRanges ??= []).push({ id, start: a, end: b });
+      const id = ensureTextRange(it, selection);
       if (kind === "color") setRangeColor(it, id, st().t, color ?? "#111111");
       else if (kind === "font") setRangeFont(it, id, st().t, item.fontFamily ?? "Geist");
       else if (kind === "bold") setRangeWeight(it, id, st().t, 700);
@@ -489,12 +470,13 @@ function LetterStyles({ item, local }: { item: Item; local: number }) {
     <>
       <div className="psub">Letter styling</div>
       <div className="lcrow">
-        <span className="hint" style={{ margin: 0 }}>Select letters above. Styles keyframe with the item; without keyframes they last the whole clip.</span>
+        <span className="hint" style={{ margin: 0 }}>Select in the text box or on the canvas. Styles keyframe with the item; otherwise they last the whole clip.</span>
         <Color value={undefined} onChange={(c) => c && addFromSelection("color", c)} />
         <button className="chip" title="Apply a font to the selected letters" onClick={() => addFromSelection("font")}>Font</button>
         <button className="chip" title="Make the selected letters bold" onClick={() => addFromSelection("bold")}><strong>B</strong></button>
         <button className="chip" title="Italicize the selected letters" onClick={() => addFromSelection("italic")}><em>I</em></button>
       </div>
+      {selection && <div className="lcrow"><span className="lcpreview sel">Selected: “{text.slice(selection.start, selection.end)}”</span></div>}
       {ranges.map((rg) => (
         <div key={rg.id} className="lcrow">
           <span className="lcpreview" style={{
@@ -1046,6 +1028,7 @@ export function EditPanel() {
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [animTab, setAnimTab] = useState<"in" | "out" | "loop" | "change">("in");
   const [textTab, setTextTab] = useState<"type" | "fonts" | "colour" | "box" | "tricks">("type");
+  const [textSelection, setTextSelection] = useState<{ itemId: string; start: number; end: number } | null>(null);
   // Position card: position & size | 3D · Effects card: effects | opacity & blend
   const [posTab, setPosTab] = useState<"pos" | "3d" | "pin">("pos");
   const [fxTab, setFxTab] = useState<"fx" | "blend">(panel?.section === "opacity" ? "blend" : "fx");
@@ -1057,6 +1040,33 @@ export function EditPanel() {
   const { setUI, edit, toast, select } = st();
 
   useEffect(() => { setDrag(null); }, [panel?.section, panel?.itemId, panel?.trackId]);
+  useEffect(() => { setTextSelection(null); }, [panel?.itemId]);
+  useEffect(() => {
+    const itemId = panel?.section === "text" ? panel.itemId : null;
+    if (!itemId) return;
+    const capture = () => {
+      const textarea = ref.current?.querySelector<HTMLTextAreaElement>("textarea.ptext");
+      if (textarea && document.activeElement === textarea && textarea.selectionEnd > textarea.selectionStart) {
+        const start = textarea.selectionStart, end = textarea.selectionEnd;
+        setTextSelection((previous) => previous?.itemId === itemId && previous.start === start && previous.end === end
+          ? previous : { itemId, start, end });
+        return;
+      }
+      const editor = document.querySelector<HTMLElement>(`.obj[data-id="${CSS.escape(itemId)}"] .tspan.editing`);
+      const selection = document.getSelection();
+      if (!editor || !selection || selection.isCollapsed || !editor.contains(selection.anchorNode) || !editor.contains(selection.focusNode)) return;
+      const selected = selection.getRangeAt(0);
+      const before = document.createRange();
+      before.selectNodeContents(editor);
+      before.setEnd(selected.startContainer, selected.startOffset);
+      const start = before.toString().length, end = start + selected.toString().length;
+      if (end <= start) return;
+      setTextSelection((previous) => previous?.itemId === itemId && previous.start === start && previous.end === end
+        ? previous : { itemId, start, end });
+    };
+    document.addEventListener("selectionchange", capture);
+    return () => document.removeEventListener("selectionchange", capture);
+  }, [panel?.section, panel?.itemId]);
   useEffect(() => { setUI({ bentoRegion: null }); }, [panel?.itemId]);
   // the canvas preview only runs while the Animate card is open for that item
   useEffect(() => {
@@ -1079,6 +1089,13 @@ export function EditPanel() {
   }, [panel]);
 
   const item = panel?.itemId ? project.items.find((i) => i.id === panel.itemId) : undefined;
+  const currentText = item?.kind === "text" ? textAt(item, t - item.start).text : "";
+  const inlineSelection = item?.kind === "text" && textSelection?.itemId === item.id && textSelection.end <= currentText.length
+    ? { start: textSelection.start, end: textSelection.end }
+    : null;
+  const selectedTextRange = inlineSelection
+    ? item?.textRanges?.find((r) => r.start === inlineSelection.start && r.end === inlineSelection.end)
+    : undefined;
   const group = panel?.trackId ? project.tracks.find((x) => x.id === panel.trackId) : undefined;
   const W = panel?.section === "text" ? 380 : 340;
   const [h, setH] = useState(300);
@@ -1199,6 +1216,10 @@ export function EditPanel() {
     if (id && atPickedKeys(id, one, commit)) return;
     edit((d) => { const it = d.items.find((q) => q.id === id); if (it) fn(it); }, commit);
   };
+  const withInlineTextRange = (it: Item, updateRange: (rangeId: string) => void, updateItem: () => void) => {
+    if (!inlineSelection) { updateItem(); return; }
+    updateRange(ensureTextRange(it, inlineSelection));
+  };
   const kf = (props: Prop[]) => {
     if (!item) return <span />;
     const local = t - item.start;
@@ -1215,7 +1236,7 @@ export function EditPanel() {
   );
 
   const titles: Record<PanelSection, string> = {
-    animate: "Animate", text: "Text", fill: "Fill & border", transform: "Position, size & 3D", rotate: "Position, size & 3D", motion: "Motion path", shape: "Shape", bento: "Bento grid", ruler: "Ruler", line: "Line", opacity: "Opacity & blend",
+    animate: "Animate", text: "Text", fill: "Fill & border", transform: "Position, size & 3D", rotate: "Position, size & 3D", motion: "Motion path", shape: "Shape", bento: "Bento grid", line: "Line", opacity: "Opacity & blend",
     effects: "Effects", keys: "Keyframes", layer: "Layer", group: "Group", scene: "Canvas", media: "Sound & speed", chart: "Chart", particles: "Particles", mask: "Mask", track: "Motion tracking",
   };
 
@@ -1461,7 +1482,7 @@ export function EditPanel() {
             <Row label="Look"><Seg value={grid.style} options={[["rounded", "Rounded"], ["technical", "Pencil"]]} onChange={(v) => setB((b) => { b.style = v as BentoSpec["style"]; })} /></Row>
             {grid.style === "rounded" && <Row label="Roundness"><Slider value={grid.roundness} min={0} max={0.45} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setB((b) => { b.roundness = v; }, false)} /></Row>}
             {grid.dividers.length > 0 && <>
-              <div className="psub">Dividers · remove a cut to merge its regions</div>
+              <div className="psub">Dividers · right-click a divider to add a node, then drag its + across to split the grid</div>
               <div className="chips" style={{ flexWrap: "wrap" }}>
                 {grid.dividers.map((divider, index) => <button key={divider.id} className="chip" title="Remove this divider"
                   onClick={() => setB((b) => {
@@ -1572,10 +1593,17 @@ export function EditPanel() {
               <Slider value={numAt(item, "fontSize", t - item.start)} min={8} max={600} onChange={(v) => setF((it) => { setNum(it, "fontSize", st().t, v); }, false)} fmt={() => ""} />
               <Num label="px" value={numAt(item, "fontSize", t - item.start)} step={0.5} onChange={(v) => setF((it) => { setNum(it, "fontSize", st().t, Math.max(4, Math.round(v))); }, false)} />
             </div></Row>
-            <Row label="Weight"><Slider value={item.fontWeight ?? 800} min={100} max={900} step={100} onChange={(v) => setF((it) => { it.fontWeight = v; }, false)} /></Row>
+            {inlineSelection && <div className="lcrow"><span className="lcpreview sel">Selected: “{currentText.slice(inlineSelection.start, inlineSelection.end)}”</span></div>}
+            <Row label="Weight"><Slider value={selectedTextRange ? rangeWeightAt(selectedTextRange, t - item.start, item.fontWeight ?? 800) : item.fontWeight ?? 800} min={100} max={900} step={100} onChange={(v) => setF((it) => {
+              withInlineTextRange(it, (rangeId) => setRangeWeight(it, rangeId, t, v), () => { it.fontWeight = v; });
+            }, false)} /></Row>
             <Row label="Style">
               <div className="tgl">
-                <button className={item.italic ? "on" : ""} title="Italic" style={{ fontStyle: "italic" }} onClick={() => setF((it) => { it.italic = !it.italic; })}>I</button>
+                <button className={(selectedTextRange ? rangeItalicAt(selectedTextRange, t - item.start, item.italic ?? false) : item.italic) ? "on" : ""} title={inlineSelection ? "Italicize selected letters" : "Italic"} style={{ fontStyle: "italic" }}
+                  onClick={() => {
+                    const italic = selectedTextRange ? rangeItalicAt(selectedTextRange, t - item.start, item.italic ?? false) : item.italic ?? false;
+                    setF((it) => { withInlineTextRange(it, (rangeId) => setRangeItalic(it, rangeId, t, !italic), () => { it.italic = !italic; }); });
+                  }}>I</button>
                 <button className={item.underline ? "on" : ""} title="Underline" style={{ textDecoration: "underline" }} onClick={() => setF((it) => { it.underline = !it.underline; })}>U</button>
                 <span className="gap" />
                 {([["left", "Align left", "alignLeft"], ["center", "Centre", "alignCenter"], ["right", "Align right", "alignRight"]] as const).map(([a, tip, icon]) => (
@@ -1594,7 +1622,8 @@ export function EditPanel() {
 
               <button className="chip" style={{ marginTop: 8 }} onClick={() => setUI({ panel: null, editingText: item.id })}>Type on the canvas</button>
             </>}
-            {textTab === "fonts" && <FontPicker value={item.fontFamily ?? "Geist"} onChange={(f) => setF((it) => { it.fontFamily = f; })} />}
+            {textTab === "fonts" && <FontPicker value={selectedTextRange ? rangeFontAt(selectedTextRange, t - item.start, item.fontFamily ?? "Geist") : item.fontFamily ?? "Geist"}
+              onChange={(f) => setF((it) => { withInlineTextRange(it, (rangeId) => setRangeFont(it, rangeId, t, f), () => { it.fontFamily = f; }); })} />}
             {textTab === "colour" && <>
             <Row label="Type"><Seg value={item.textFill ? item.textFill.kind : grad ? "grad" : "solid"} options={[["solid", "Solid"], ["grad", "Gradient"], ["image", "Image"], ["video", "Video"]]} onChange={(v) => {
               if (v === "image") { pickImageFile().then((f) => { if (f) setF((it) => { it.textFill = { kind: "image", url: f.url }; delete it.textGradient; }); }); return; }
@@ -1612,8 +1641,11 @@ export function EditPanel() {
               </Row>
               <Row label="Zoom"><Slider value={item.textFill.zoom ?? 1} min={1} max={4} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setF((it) => { it.textFill = { ...it.textFill!, zoom: v }; }, false)} /></Row>
             </>}
-            {!grad && !item.textFill && <Row label="Colour"><Color value={colorAt(item, "color", t - item.start)} onChange={(c) => setF((it) => { setColor(it, "color", st().t, c ?? "#111111"); }, false)} /></Row>}
-            <LetterStyles item={item} local={t - item.start} />
+            {!grad && !item.textFill && <Row label="Colour"><Color value={selectedTextRange ? rangeColorAt(selectedTextRange, t - item.start, item.color ?? "#111111") : colorAt(item, "color", t - item.start)}
+              onChange={(c) => setF((it) => {
+                withInlineTextRange(it, (rangeId) => setRangeColor(it, rangeId, t, c ?? "#111111"), () => { setColor(it, "color", t, c ?? "#111111"); });
+              }, false)} /></Row>}
+            <LetterStyles item={item} local={t - item.start} selection={inlineSelection} />
             {grad && <>
               <Row label="From"><Color value={grad.from} onChange={(c) => setF((it) => { it.textGradient = { ...it.textGradient!, from: c ?? "#111111" }; }, false)} /></Row>
               <Row label="To"><Color value={grad.to} onChange={(c) => setF((it) => { it.textGradient = { ...it.textGradient!, to: c ?? "#E0571A" }; }, false)} /></Row>
@@ -1681,44 +1713,6 @@ export function EditPanel() {
             {!!item.stroke?.width && <Row label="Colour"><Color value={item.stroke.color} onChange={(c) => setF((it) => { it.stroke = { width: it.stroke?.width ?? 2, color: c ?? "#111111" }; }, false)} /></Row>}
           </>
         );
-      case "ruler": {
-        const ruler = item.ruler ?? RULER_DEFAULTS;
-        const local = Math.min(Math.max(t - item.start, 0), item.end - item.start);
-        const valueKeys = item.numKeys?.rulerValue ?? [];
-        const hasValueKey = valueKeys.length > 0;
-        const valueKeyHere = keyAt(valueKeys.map((key) => key.t), local) != null;
-        const valueKey = <button className={"kf" + (hasValueKey ? " has" : "") + (valueKeyHere ? " on" : "")}
-          title={valueKeyHere ? "Remove the ruler value keyframe" : "Add a ruler value keyframe at the playhead"}
-          aria-label={valueKeyHere ? "Remove ruler value keyframe" : "Add ruler value keyframe"}
-          onClick={() => setF((it) => toggleRulerValueKey(it, st().t))}><i /></button>;
-        return (
-          <>
-            <Row label="Form"><Seg value={ruler.orientation} options={[["horizontal", "Horizontal"], ["vertical", "Vertical"], ["circular", "Circular"]]}
-              onChange={(v) => setF((it) => {
-                it.ruler = { ...(it.ruler ?? RULER_DEFAULTS), orientation: v as "horizontal" | "vertical" | "circular" };
-                const length = Math.max(it.w, it.h);
-                if (v === "horizontal") it.h = Math.min(it.h, 140);
-                else if (v === "vertical") it.w = Math.min(it.w, 140);
-                else it.w = it.h = Math.min(500, Math.max(280, length));
-              })} /></Row>
-            <Row label="Range"><span className="hsize" style={{ gap: 4 }}>
-              <Num label="Min" value={ruler.min} step={1} onChange={(v) => setF((it) => { const r = it.ruler ?? RULER_DEFAULTS; it.ruler = { ...r, min: Math.min(v, r.max - 0.1) }; })} />
-              <Num label="Max" value={ruler.max} step={1} onChange={(v) => setF((it) => { const r = it.ruler ?? RULER_DEFAULTS; it.ruler = { ...r, max: Math.max(v, r.min + 0.1) }; })} />
-            </span></Row>
-            <Row label="Major step"><Num label="step" value={ruler.majorStep} step={1} onChange={(v) => setF((it) => { const r = it.ruler ?? RULER_DEFAULTS; it.ruler = { ...r, majorStep: Math.max(0.1, Math.min(v, r.max - r.min)) }; })} /></Row>
-            <Row label="Minor ticks"><Slider value={ruler.minorTicks} min={1} max={10} step={1} onChange={(v) => setF((it) => { it.ruler = { ...(it.ruler ?? RULER_DEFAULTS), minorTicks: v }; }, false)} /></Row>
-            <Row label="Snap to stops"><Seg value={ruler.snap ? "snap" : "free"} options={[["snap", "Snap"], ["free", "Free"]]}
-              onChange={(v) => setF((it) => { it.ruler = { ...(it.ruler ?? RULER_DEFAULTS), snap: v === "snap" }; })} /></Row>
-            <Row label="Value" kf={valueKey}>
-              <Slider value={Math.min(ruler.max, Math.max(ruler.min, numAt(item, "rulerValue", t - item.start)))} min={ruler.min} max={ruler.max}
-                step={ruler.snap ? Math.max(0.1, ruler.majorStep) : 0.1} fmt={(v) => `${Number(v.toFixed(2))}`}
-                onChange={(v) => setF((it) => { setNum(it, "rulerValue", st().t, v); }, false)} />
-            </Row>
-            <Row label="Tick colour"><Color value={ruler.color} onChange={(c) => setF((it) => { it.ruler = { ...(it.ruler ?? RULER_DEFAULTS), color: c ?? RULER_DEFAULTS.color }; }, false)} /></Row>
-            <Row label="Highlight"><Color value={ruler.highlightColor} onChange={(c) => setF((it) => { it.ruler = { ...(it.ruler ?? RULER_DEFAULTS), highlightColor: c ?? RULER_DEFAULTS.highlightColor }; }, false)} /></Row>
-          </>
-        );
-      }
       case "rotate":
       case "transform":
         return (
@@ -1730,6 +1724,12 @@ export function EditPanel() {
             {posTab === "pos" && <>
             {item?.kind !== "motion" && <Row label="Position" kf={kf(["x", "y", "z"])}>{nums([["x", "X"], ["y", "Y"], ["z", "Z"]], 1)}</Row>}
             <Row label="Scale" kf={kf(["scale"])}>{nums([["scale", "%"]], 0.005, pct, (n) => n / 100)}</Row>
+            {item && item.kind !== "motion" && item.kind !== "camera" && <Row label="Mirror"><div className="chips">
+              <button type="button" className={"chip" + (item.mirrorX ? " on" : "")} aria-pressed={!!item.mirrorX} title="Mirror left to right"
+                onClick={() => setF((it) => { it.mirrorX = !it.mirrorX; })}>Horizontal</button>
+              <button type="button" className={"chip" + (item.mirrorY ? " on" : "")} aria-pressed={!!item.mirrorY} title="Mirror top to bottom"
+                onClick={() => setF((it) => { it.mirrorY = !it.mirrorY; })}>Vertical</button>
+            </div></Row>}
             {item?.kind !== "motion" && <Row label="Size"><div className="f2 wh">
               <Num label="W" value={item.w} onChange={(v) => setF((it) => { const w = Math.max(1, Math.round(v)); if (it.lockRatio) it.h = Math.max(1, Math.round((it.h * w) / it.w)); it.w = w; }, false)} />
               <Num label="H" value={item.h} onChange={(v) => setF((it) => { const h = Math.max(1, Math.round(v)); if (it.lockRatio) it.w = Math.max(1, Math.round((it.w * h) / it.h)); it.h = h; }, false)} />

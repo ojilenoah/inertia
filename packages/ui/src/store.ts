@@ -9,7 +9,7 @@ export type Side = "left" | "right";
 export type Tool = "select" | "blade" | "ripple";
 export type GraphMode = "value" | "timing";
 export type Section = "exact";
-export type PanelSection = "animate" | "text" | "fill" | "transform" | "rotate" | "opacity" | "effects" | "keys" | "layer" | "group" | "scene" | "motion" | "shape" | "line" | "media" | "chart" | "particles" | "bento" | "ruler" | "mask" | "track";
+export type PanelSection = "animate" | "text" | "fill" | "transform" | "rotate" | "opacity" | "effects" | "keys" | "layer" | "group" | "scene" | "motion" | "shape" | "line" | "media" | "chart" | "particles" | "bento" | "mask" | "track";
 export type View = "home" | "edit" | "nodes" | "board";
 
 /** Picked keyframes: for each clip, the times (the item's own) that are picked. */
@@ -18,8 +18,6 @@ export type KeyPick = { itemId: string; times: number[] }[];
 export const pickedOn = (ks: KeyPick | null | undefined, id: string) => ks?.find((q) => q.itemId === id)?.times ?? [];
 /** How many keyframes are picked in all. */
 export const pickedCount = (ks: KeyPick | null | undefined) => (ks ?? []).reduce((n, q) => n + q.times.length, 0);
-
-const canvasEnd = (project: Project) => project.backgrounds?.length ? Math.max(...project.backgrounds.map((bg) => bg.end)) : project.duration;
 
 export interface UIState {
   view: View;
@@ -38,7 +36,7 @@ export interface UIState {
   tool: Tool;
   graph: boolean;
   /** Which curve the keyframe graph edits: "pos" is position as a whole. */
-  graphProp: Prop | "pos" | "along" | "gap" | "ruler";
+  graphProp: Prop | "pos" | "along" | "gap";
   /** Keyframe graph: actual values or normalized time progress. */
   graphMode: GraphMode;
   hdrW: number;
@@ -52,8 +50,8 @@ export interface UIState {
   viewK: number;
   /** How the timeline lists tracks (only the view: "layer" is the real front-to-back order). */
   trackSort: TrackSort;
-  /** Timeline is fitted edge-to-edge; adding or selecting a clip does not change this automatically. */
-  timelineFit?: boolean;
+  /** Current timeline Fit mode; adding or selecting a clip does not change it automatically. */
+  timelineFit?: "manual" | "duration" | "content";
   /** Temporary guard while placing/importing an item: timeline zoom and scroll cannot change. */
   timelinePreserve?: boolean;
   /** Audio tracks are grouped above the background row; collapsed shows their combined waveform. */
@@ -181,7 +179,7 @@ function makeStore() {
     future: [],
     ui: {
       view: inProjectAtLoad() ? "edit" : "home", side: "left", theme: prefersDark ? "dark" : "light",
-      pps: 100, viewStart: 0, snap: true, grid: false, gridOpts: { style: "dots", size: 90, color: "blue", opacity: 0.45, snap: true, thirds: false }, tool: "select", timelineFit: false, timelinePreserve: false,
+      pps: 100, viewStart: 0, snap: true, grid: false, gridOpts: { style: "dots", size: 90, color: "blue", opacity: 0.45, snap: true, thirds: false }, tool: "select", timelineFit: "manual", timelinePreserve: false,
       graph: true, graphProp: "pos", graphMode: "value", hdrW: 64, uiScale: 1, phoneVid: null, orbit: false, viewK: 1, trackSort: "layer", audioCollapsed: false, assets: false, selTracks: [], mode3d: false, bentoRegion: null, multi: [], selGroup: null, inGroup: null, cropping: null, panel: null, ctx: null, editingText: null, wheel: null, modal: null, animPreview: null, trimPreview: null, exporting: false, onion: false, loop: null, leaveAsk: false, pathDraw: null, lineTool: null, toast: null, canvasResizeLocked: false,
     },
     setT: (t) => set((s) => { s.t = Math.max(0, Math.min(s.project.duration, t)); }),
@@ -198,21 +196,23 @@ function makeStore() {
     edit: (fn, commit = true) => {
       if (commit) get().checkpoint();
       set((s) => {
-        const previousCanvasEnd = canvasEnd(s.project);
-        const fullLengthCameras = new Set(s.project.items.filter((i) => i.kind === "camera" && i.start <= 1e-4 && Math.abs(i.end - previousCanvasEnd) <= 1e-4).map((i) => i.id));
+        const previousItemIds = new Set(s.project.items.map((item) => item.id));
+        const previousEffectIds = new Set(s.project.effects.map((effect) => effect.id));
         fn(s.project);
         if (hasLanes(s.project)) flattenLanes(s.project);
         if (s.project.tracks.some((t) => t.kind === "audio")) unifyTracks(s.project);
         fitLength(s.project); if (s.t > s.project.duration) s.t = s.project.duration;
+        if (s.project.autoLength === false) {
+          const mainTrackId = s.project.tracks.find((track) => track.name === "Camera")?.id;
+          const addedEnd = Math.max(
+            0,
+            ...s.project.items.filter((item) => !previousItemIds.has(item.id) && !(item.kind === "camera" && item.trackId === mainTrackId)).map((item) => item.end),
+            ...s.project.effects.filter((effect) => !previousEffectIds.has(effect.id)).map((effect) => effect.end),
+          );
+          s.project.duration = Math.max(s.project.duration, addedEnd);
+        }
         ensureMainCamera(s.project);
         ensureAudioGroup(s.project);
-        const currentCanvasEnd = canvasEnd(s.project);
-        if (currentCanvasEnd > previousCanvasEnd) {
-          for (const id of fullLengthCameras) {
-            const camera = s.project.items.find((i) => i.id === id);
-            if (camera && Math.abs(camera.end - previousCanvasEnd) <= 1e-4) camera.end = currentCanvasEnd;
-          }
-        }
         ensureCameraTransitionKeys(s.project);
         dropMaskParents(s.project); // masks aren't parents (that was tried and taken back): clear any links it made
         if (s.project.items.some((i) => i.kind === "motion" && !i.pathV2)) upgradePaths(s.project);
@@ -307,6 +307,8 @@ const desktopApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in win
 type Prefs = Pick<UIState, "mode3d" | "side" | "theme" | "hdrW" | "uiScale" | "phoneVid" | "viewK" | "canvasResizeLocked" | "trackSort" | "timelineFit" | "audioCollapsed" | "graph" | "graphMode" | "snap" | "grid" | "assets" | "gridOpts">;
 if (firstLoad) try {
   const saved = JSON.parse(localStorage.getItem(UI_KEY) ?? "null") as Partial<Prefs> | null;
+  const savedFit = (saved as { timelineFit?: unknown } | null)?.timelineFit;
+  if (typeof savedFit === "boolean" && saved) saved.timelineFit = savedFit ? "content" : "manual";
   if (saved && desktopApp) delete saved.mode3d;
   if (saved && (saved.hdrW ?? 0) >= 150) delete saved.hdrW; // the old wide default
   if (saved?.hdrW != null && saved.hdrW < 48) saved.hdrW = 48; // narrow enough to still show show/lock

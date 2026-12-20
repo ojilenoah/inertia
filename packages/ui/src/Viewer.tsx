@@ -8,7 +8,7 @@ import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain,
 import type { Layer } from "@moshion/engine";
 import { BentoView, ChartView, ParticlesView } from "./newitems";
 import { BoardPlane, boardPointAt, fitCam, viewportDeltaAt, viewportPointAt, useStills, type Cam } from "./Board";
-import { itemFxFilter, keyTimes, letterColors, letterFonts, letterItalics, letterWeights, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, rulerLayout, setNum } from "@moshion/engine";
+import { itemFxFilter, keyTimes, letterColors, letterFonts, letterItalics, letterWeights, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, setNum } from "@moshion/engine";
 import { subLine } from "@moshion/engine";
 import { arrowHeads, dashArray, fxOpt, hexA, lineShape, setText, taperedEnds } from "@moshion/engine";
 import type { SceneEffect } from "@moshion/engine";
@@ -110,7 +110,7 @@ function ModelItemView({ item, state, style, selected }: { item: Item; state: It
   return (
     <div className="obj" data-id={item.id} style={{
       ...style,
-      transform: `perspective(${ITEM_PERSPECTIVE}px) translateZ(${state.z}px) scale(${state.scale})`,
+      transform: `perspective(${ITEM_PERSPECTIVE}px) translateZ(${state.z}px) scale(${state.scale}) scaleX(${item.mirrorX ? -1 : 1}) scaleY(${item.mirrorY ? -1 : 1})`,
       transformOrigin: "center center",
       borderRadius: 0,
       overflow: "visible",
@@ -579,23 +579,6 @@ function ItemView(props: ItemViewProps) {
   </>;
 }
 
-function RulerGraphic({ item, local }: { item: Item; local: number }) {
-  const layout = rulerLayout(item.ruler, item.w, item.h, numAt(item, "rulerValue", local));
-  return (
-    <svg aria-hidden="true" viewBox={`0 0 ${item.w} ${item.h}`} width="100%" height="100%" preserveAspectRatio="none" style={{ overflow: "visible", pointerEvents: "none" }}>
-      {layout.circle
-        ? <circle cx={layout.circle.cx} cy={layout.circle.cy} r={layout.circle.radius} fill="none" stroke={layout.color} strokeWidth={1} opacity={0.45} />
-        : layout.axis && <line x1={layout.axis[0]} y1={layout.axis[1]} x2={layout.axis[2]} y2={layout.axis[3]} stroke={layout.color} strokeWidth={1} opacity={0.55} />}
-      {layout.ticks.map((tick, index) => <line key={`tick-${index}`} x1={tick.x1} y1={tick.y1} x2={tick.x2} y2={tick.y2}
-        stroke={tick.active ? layout.highlightColor : layout.color} strokeWidth={tick.major ? 2 : 1.25} strokeLinecap="round" opacity={tick.major ? 0.95 : 0.65} />)}
-      {layout.labels.map((label, index) => <text key={`label-${index}`} x={label.x} y={label.y} textAnchor={label.anchor} dominantBaseline="central"
-        fill={label.active ? layout.highlightColor : layout.color} fontFamily="var(--sans)" fontSize={layout.fontSize} fontWeight={label.active ? 700 : 500}>{label.text}</text>)}
-      <line x1={layout.marker.x1} y1={layout.marker.y1} x2={layout.marker.x2} y2={layout.marker.y2} stroke={layout.highlightColor} strokeWidth={2} strokeLinecap="round" />
-      <circle cx={layout.marker.x2} cy={layout.marker.y2} r={layout.marker.radius} fill={layout.highlightColor} />
-    </svg>
-  );
-}
-
 function WhiteFlashFilter({ id, color }: { id: string; color: string }) {
   return <svg aria-hidden="true" style={{ position: "absolute", width: 0, height: 0, overflow: "hidden" }}>
     <defs><filter id={`white-flash-${id}`} colorInterpolationFilters="sRGB"><feFlood floodColor={color} result="flash" /><feComposite in="flash" in2="SourceAlpha" operator="in" /></filter></defs>
@@ -653,7 +636,8 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
       ? Math.min(item.radius ?? 0, item.w / 2, item.h / 2)
       : undefined,
     // flat items get a 2D transform (and no 3D layer), so their edges stay crisp however big they get
-    transform: (isFlat(s) ? `rotate(${s.rz}deg) scale(${s.scale})` : xf(s)) + (pinH ? ` ${pinCSS(pinH)}` : ""), opacity: glassLens && item.kind === "text" ? 0 : s.opacity,
+    transform: (isFlat(s) ? `rotate(${s.rz}deg) scale(${s.scale})` : xf(s)) + (pinH ? ` ${pinCSS(pinH)}` : "") +
+      (item.mirrorX ? " scaleX(-1)" : "") + (item.mirrorY ? " scaleY(-1)" : ""), opacity: glassLens && item.kind === "text" ? 0 : s.opacity,
     ...(isFlat(s) ? { transformStyle: "flat", ["--bf" as string]: "visible", ["--backd" as string]: "none" } : {}),
     filter: [item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "", lookFilter(item), mediaFilter, s.blur ? `blur(${s.blur}px)` : "", flashOverlay ? `url(#white-flash-${item.id})` : glowOverlay ? `url(#glow-flash-${item.id})` : ""].filter(Boolean).join(" ") || undefined, mixBlendMode: item.blend && item.blend !== "normal" ? item.blend : undefined,
     ...extra,
@@ -733,7 +717,6 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
       </div>
     );
   }
-  if (item.kind === "ruler") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><RulerGraphic item={item} local={local} /></div>;
   if (item.kind === "chart") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ChartView item={item} local={local} /></div>;
   if (item.kind === "particles") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><ParticlesView item={item} local={local} /></div>;
   if (item.kind === "bento") return <div className="obj" data-id={item.id} style={{ ...style, borderRadius: 0 }}><BentoView item={item} local={local} draw={s.draw} directions={{
@@ -1520,7 +1503,9 @@ export function Viewer() {
     const others = project.items.filter((o) => !ids.includes(o.id) && o.kind !== "audio").flatMap((o) => {
       const os = itemState(project, o, t);
       if (!os.visible) return [];
-      const hw = (o.w * os.scale) / 2, hh = (o.h * os.scale) / 2;
+      const angle = (os.rz * Math.PI) / 180, c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
+      const hw = (o.w * Math.abs(os.scale) * c + o.h * Math.abs(os.scale) * s) / 2;
+      const hh = (o.w * Math.abs(os.scale) * s + o.h * Math.abs(os.scale) * c) / 2;
       return [{ xs: [os.x - hw, os.x, os.x + hw], ys: [os.y - hh, os.y, os.y + hh] }];
     });
     const movers = ids.map((id) => { const it = project.items.find((i) => i.id === id)!; return { id, x0: ownValue(it, "x", t), y0: ownValue(it, "y", t) }; });
@@ -1538,7 +1523,9 @@ export function Viewer() {
           x = Math.round((x + gx - ox) / S) * S + ox - gx; y = Math.round((y + gy - oy) / S) * S + oy - gy;
         }
         // snap edges and centre to the canvas centre and to every other item on screen
-        const tol = 10 / k, hw = (item.w * st.scale) / 2, hh = (item.h * st.scale) / 2;
+        const tol = 10 / (k * camZoom), angle = (st.rz * Math.PI) / 180, c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
+        const hw = (item.w * Math.abs(st.scale) * c + item.h * Math.abs(st.scale) * s) / 2;
+        const hh = (item.w * Math.abs(st.scale) * s + item.h * Math.abs(st.scale) * c) / 2;
         let bx = tol, by = tol;
         const tryX = (T: number) => { for (const o of [-hw, 0, hw]) { const dd = Math.abs(x + gx + o - T); if (dd < bx) { bx = dd; x = T - o - gx; g.v = T; } } };
         const tryY = (T: number) => { for (const o of [-hh, 0, hh]) { const dd = Math.abs(y + gy + o - T); if (dd < by) { by = dd; y = T - o - gy; g.h = T; } } };
@@ -2122,7 +2109,7 @@ export function Viewer() {
             {sel?.kind === "video" && ui.tracking?.itemId === sel.id && ui.multi.length < 2 && <TrackOverlay item={sel} k={k} />}
             {/* corner pin: its corners while pinning; just the pinned outline otherwise */}
             {sel && PINNABLE(sel) && selState?.visible && ui.multi.length < 2 && (ui.pinning === sel.id || isPinned(sel)) && (
-              <PinEditor item={sel} s={selState} k={k} edit={ui.pinning === sel.id} />
+              <PinEditor item={sel} s={selState} k={k} edit={ui.pinning === sel.id} onGuides={setGuides} />
             )}
             {sel && sel.kind !== "model" && sel.kind !== "motion" && !(sel.kind === "line" && (sel.line?.pts.length ?? 0) < 2) &&
               !(sel.kind === "bento" && (ui.pinning === sel.id || isPinned(sel))) && selState?.visible && ui.cropping !== sel.id && (

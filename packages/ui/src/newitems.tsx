@@ -81,7 +81,9 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
   const [drawing, setDrawing] = useState<{ a: BentoPoint; b: BentoPoint } | null>(null);
   const [hover, setHover] = useState<{ ids: string[]; part: "line" | "a" | "b" | "intersection"; point?: BentoPoint; radius: number } | null>(null);
   const [selectedDividerIds, setSelectedDividerIds] = useState<string[]>([]);
+  const [selectedNode, setSelectedNode] = useState<{ dividerId: string; index: number } | null>(null);
   const [drawingTarget, setDrawingTarget] = useState<{ dividerId?: string; edge?: "top" | "right" | "bottom" | "left" } | null>(null);
+  const overlayRef = useRef<SVGSVGElement>(null);
   const clipId = `bento-frame-${item.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   const clipCells = spec.style === "rounded";
   const frameD = shapeD({ type: "rect", round: spec.style === "rounded" ? spec.roundness : 0 }, item.w, item.h, local).d;
@@ -133,23 +135,44 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
       if (target?.kind === "bento") setBento(target, state.t, next);
     }, false);
     setSelectedDividerIds((selectedIds) => selectedIds.filter((id) => !ids.includes(id)));
+    if (selectedNode && ids.includes(selectedNode.dividerId)) setSelectedNode(null);
+    return true;
+  };
+  const deleteSelectedNode = () => {
+    if (!selectedNode) return false;
+    const divider = spec.dividers.find((candidate) => candidate.id === selectedNode.dividerId);
+    if (divider?.nodes?.[selectedNode.index] === undefined) return false;
+    const nodes = [...divider.nodes];
+    nodes.splice(selectedNode.index, 1);
+    const next = {
+      ...spec,
+      dividers: spec.dividers.map((candidate) => {
+        if (candidate.id !== divider.id) return candidate;
+        const updated = { ...candidate };
+        if (nodes.length) updated.nodes = nodes;
+        else delete updated.nodes;
+        return updated;
+      }),
+    };
+    mutate(next, true);
+    setSelectedNode(null);
     return true;
   };
   useEffect(() => {
-    if (!editing || !selectedDividerIds.length) return;
+    if (!editing || (!selectedDividerIds.length && !selectedNode)) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setSelectedDividerIds([]); return; }
+      if (event.key === "Escape") { setSelectedDividerIds([]); setSelectedNode(null); return; }
       if (event.key !== "Delete" && event.key !== "Backspace") return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (!deleteDividerIds(selectedDividerIds)) return;
+      if (!deleteSelectedNode() && !deleteDividerIds(selectedDividerIds)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
     addEventListener("keydown", onKeyDown, true);
     return () => removeEventListener("keydown", onKeyDown, true);
-  }, [editing, selectedDividerIds, item.id]);
+  }, [editing, selectedDividerIds, selectedNode, item.id]);
   useEffect(() => {
-    if (!editing) setSelectedDividerIds([]);
+    if (!editing) { setSelectedDividerIds([]); setSelectedNode(null); }
   }, [editing]);
   const svgPoint = (svg: SVGSVGElement, clientX: number, clientY: number): BentoPoint => {
     const matrix = svg.getScreenCTM();
@@ -184,6 +207,14 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
   };
   const oppositeEdge = (edge: Edge): Edge => ({ left: "right", right: "left", top: "bottom", bottom: "top" } as Record<Edge, Edge>)[edge];
   const isHorizontal = (divider: BentoSpec["dividers"][number]) => Math.abs(divider.a[1] - divider.b[1]) <= Math.abs(divider.a[0] - divider.b[0]);
+  const nodeAt = (divider: BentoSpec["dividers"][number], fraction: number): BentoPoint => [
+    divider.a[0] + (divider.b[0] - divider.a[0]) * fraction,
+    divider.a[1] + (divider.b[1] - divider.a[1]) * fraction,
+  ];
+  const nodeFraction = (divider: BentoSpec["dividers"][number], point: BentoPoint) => {
+    const dx = divider.b[0] - divider.a[0], dy = divider.b[1] - divider.a[1];
+    return Math.max(0.01, Math.min(0.99, ((point[0] - divider.a[0]) * dx + (point[1] - divider.a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  };
   const snapLevel = (value: number, horizontal: boolean, source: BentoSpec, regionId: string, excludeId?: string) => {
     const parent = source.regions.find((region) => region.id === regionId);
     if (!parent) return value;
@@ -237,6 +268,56 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
       next = addBentoDivider(next, a, b, current.id);
     }
     if (next !== spec) mutate(next, true);
+  };
+  const addDividerNode = (event: React.MouseEvent<SVGPathElement>, dividerId: string) => {
+    if (!editing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedDividerIds([]);
+    const svg = event.currentTarget.ownerSVGElement;
+    const divider = spec.dividers.find((candidate) => candidate.id === dividerId);
+    if (!svg || !divider) return;
+    const fraction = nodeFraction(divider, svgPoint(svg, event.clientX, event.clientY));
+    const existing = divider.nodes ?? [];
+    const nearby = existing.findIndex((value) => Math.abs(value - fraction) < 0.02);
+    if (nearby >= 0) { setSelectedNode({ dividerId, index: nearby }); return; }
+    const nodes = [...existing, fraction].sort((a, b) => a - b);
+    const index = nodes.findIndex((value) => value === fraction);
+    mutate({ ...spec, dividers: spec.dividers.map((candidate) => candidate.id === dividerId ? { ...candidate, nodes } : candidate) }, true);
+    setSelectedNode({ dividerId, index });
+  };
+  const startNodeMove = (event: React.PointerEvent<SVGGraphicsElement>, dividerId: string, index: number) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    setSelectedNode({ dividerId, index });
+    const svg = event.currentTarget.ownerSVGElement;
+    if (!svg) return;
+    const state = useStore.getState();
+    const current = state.project.items.find((candidate) => candidate.id === item.id);
+    if (current?.kind !== "bento") return;
+    const startSpec = bentoAt(current, state.t - current.start);
+    const source = startSpec.dividers.find((candidate) => candidate.id === dividerId);
+    if (!source?.nodes || source.nodes[index] == null) return;
+    const originalNodes = [...source.nodes];
+    const pointerStart = [event.clientX, event.clientY];
+    let moved = false;
+    const move = (pointer: PointerEvent) => {
+      if (!moved && Math.hypot(pointer.clientX - pointerStart[0], pointer.clientY - pointerStart[1]) < 3) return;
+      if (!moved) { moved = true; state.checkpoint(); }
+      const fraction = nodeFraction(source, svgPoint(svg, pointer.clientX, pointer.clientY));
+      const nodes = [...originalNodes];
+      nodes[index] = fraction;
+      mutate({ ...startSpec, dividers: startSpec.dividers.map((candidate) => candidate.id === dividerId ? { ...candidate, nodes } : candidate) }, false);
+    };
+    const up = () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
   };
   const startDividerMove = (event: React.PointerEvent<SVGElement>, dividerIds: string[]) => {
     event.stopPropagation();
@@ -343,15 +424,15 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
     addEventListener("pointerup", up);
     addEventListener("pointercancel", cancel);
   };
-  const beginDividerDrawFromLine = (event: React.PointerEvent<SVGPathElement>, dividerId: string) => {
-    if (!editing || event.button !== 2) return;
+  const beginDividerDrawFromLine = (event: React.PointerEvent<SVGGraphicsElement>, dividerId: string, anchor?: BentoPoint) => {
+    if (!editing || (anchor ? event.button !== 0 : event.button !== 2)) return;
     event.stopPropagation();
     event.preventDefault();
     setSelectedDividerIds([]);
     const source = spec.dividers.find((divider) => divider.id === dividerId);
     const svg = event.currentTarget.ownerSVGElement;
     if (!source || !svg) return;
-    const point = svgPoint(svg, event.clientX, event.clientY);
+    const point = anchor ?? svgPoint(svg, event.clientX, event.clientY);
     const sourceHorizontal = isHorizontal(source);
     const sourceMin = sourceHorizontal
       ? Math.min(source.a[0], source.b[0])
@@ -359,9 +440,9 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
     const sourceMax = sourceHorizontal
       ? Math.max(source.a[0], source.b[0])
       : Math.max(source.a[1], source.b[1]);
-    const start: BentoPoint = sourceHorizontal
+    const start: BentoPoint = anchor ?? (sourceHorizontal
       ? [Math.max(sourceMin, Math.min(sourceMax, point[0])), source.a[1]]
-      : [source.a[0], Math.max(sourceMin, Math.min(sourceMax, point[1]))];
+      : [source.a[0], Math.max(sourceMin, Math.min(sourceMax, point[1]))]);
     const vertical = sourceHorizontal;
     const startAxis = vertical ? start[1] : start[0];
     const candidates: { coordinate: number; dividerId?: string; edge?: Edge }[] = vertical
@@ -468,7 +549,7 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
     }
   };
   return (
-    <svg tabIndex={editing ? 0 : undefined} aria-keyshortcuts="Delete Backspace" viewBox={`0 0 ${item.w} ${item.h}`} preserveAspectRatio="none" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible", pointerEvents: editing ? "auto" : "none", cursor: hover ? "move" : drawing ? "crosshair" : undefined, touchAction: "none" }}
+    <svg ref={overlayRef} tabIndex={editing ? 0 : undefined} aria-keyshortcuts="Delete Backspace" viewBox={`0 0 ${item.w} ${item.h}`} preserveAspectRatio="none" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible", pointerEvents: editing ? "auto" : "none", cursor: hover ? "move" : drawing ? "crosshair" : undefined, touchAction: "none" }}
       aria-label="Bento grid" onPointerDown={pointerDown} onPointerMove={handlePointerMove} onPointerLeave={() => setHover(null)}
       onContextMenu={(event) => { if (editing) { event.preventDefault(); event.stopPropagation(); } }}>
       <defs>
@@ -513,7 +594,8 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
       </g>}
       {editing && <g fill="none" stroke="transparent" strokeWidth={16} pointerEvents="stroke" vectorEffect="non-scaling-stroke">
         {spec.dividers.map((divider) => <path key={divider.id} d={`M${divider.a[0] * item.w} ${divider.a[1] * item.h}L${divider.b[0] * item.w} ${divider.b[1] * item.h}`}
-          onPointerDown={(event) => beginDividerDrawFromLine(event, divider.id)} />)}
+          onPointerDown={(event) => { if (event.button === 2) event.stopPropagation(); }}
+          onContextMenu={(event) => addDividerNode(event, divider.id)} />)}
       </g>}
       {editing && !isDrawing && <g fill="none" pointerEvents="none">
         {spec.dividers.map((divider) => {
@@ -530,6 +612,26 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
         {drawingTarget?.edge === "right" && <path d={`M${item.w} 0V${item.h}`} stroke="#2864ff" strokeWidth={Math.max(2, spec.lineWidth)} />}
         {drawingTarget?.edge === "bottom" && <path d={`M0 ${item.h}H${item.w}`} stroke="#2864ff" strokeWidth={Math.max(2, spec.lineWidth)} />}
         {drawingTarget?.edge === "left" && <path d={`M0 0V${item.h}`} stroke="#2864ff" strokeWidth={Math.max(2, spec.lineWidth)} />}
+      </g>}
+      {editing && !isDrawing && !drawing && <g>
+        {spec.dividers.flatMap((divider) => (divider.nodes ?? []).map((fraction, index) => {
+          const node = nodeAt(divider, fraction), x = node[0] * item.w, y = node[1] * item.h;
+          const selected = selectedNode?.dividerId === divider.id && selectedNode.index === index;
+          const radius = overlayRef.current ? hitRadius(overlayRef.current, node) : 6;
+          const plusX = x + radius * (x > item.w * 0.8 ? -2.7 : 2.7);
+          return <g key={`${divider.id}-node-${index}`}>
+            <circle cx={x} cy={y} r={radius * 0.7} fill={selected ? "#2864ff" : "#fff"} stroke="#2864ff" strokeWidth={2} vectorEffect="non-scaling-stroke"
+              onPointerDown={(event) => startNodeMove(event, divider.id, index)} style={{ cursor: "move" }}>
+              <title>Grid node · drag to reposition · select to add a cut</title>
+            </circle>
+            {selected && <g onPointerDown={(event) => beginDividerDrawFromLine(event, divider.id, node)} style={{ cursor: "crosshair" }}>
+              <circle cx={plusX} cy={y} r={radius} fill="#2864ff" stroke="#fff" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+              <path d={`M${plusX - radius * 0.45} ${y}H${plusX + radius * 0.45}M${plusX} ${y - radius * 0.45}V${y + radius * 0.45}`}
+                stroke="#fff" strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+              <title>Drag + to connect this node to the opposite grid line</title>
+            </g>}
+          </g>;
+        }))}
       </g>}
       {drawing && spec.style === "technical"
         ? <g pointerEvents="none">{previewPencil.map((stroke) => <path key={stroke.id} d={stroke.d} fill={spec.lineColor} opacity={lineOpacity || 1} />)}</g>
