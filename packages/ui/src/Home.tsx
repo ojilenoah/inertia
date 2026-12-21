@@ -10,6 +10,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 import { openProject } from "./persist";
 import { importFiles, pickMedia, placeAsset, videoDimensions } from "./media";
+import { GitHubLink } from "./GitHubLink";
 
 const RATIOS = [
   { id: "9:16", label: "Vertical", hint: "Reels · TikTok · Shorts", w: 1080, h: 1920 },
@@ -201,7 +202,7 @@ export function Home() {
       <AnimatePresence>{askExport && disk.kind !== "choose" && <ExportFolderAsk onDone={() => setAskExport(false)} />}</AnimatePresence>
       <div className="hwrap">
         <header className="htop">
-          <span className="hbrand"><Mark /><b className="hlogo">inertia</b></span>
+          <span className="hbrand"><Mark /><b className="hlogo">inertia</b><GitHubLink label /></span>
           <span className="sp" />
           <span className="hdisk">
             {(disk.kind === "app" || disk.kind === "server") && <span className="hsaved" title={`Every project is also saved as a file in ${disk.where}`}><i />Saving to {folder}{disk.kind === "app" && isDesktopApp() && <button className="hlink" onClick={changeFolder}>Change</button>}</span>}

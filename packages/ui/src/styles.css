@@ -61,6 +61,7 @@ button.chip:hover { color: var(--ink); }
 /* ---------- header ---------- */
 .head { grid-area: head; display: flex; align-items: center; gap: 6px; padding: 0 5px 0 6px; min-width: 0; }
 .head .headtheme { width: 28px; height: 28px; flex: none; }
+.head-actions .github-link { width: 28px; height: 28px; flex: none; }
 .head-project { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; }
 .head-project .ptitle { flex: 0 1 190px; margin: 0 6px; min-width: 0; }
 .head-project .pname { width: 100%; min-width: 0; }
@@ -622,6 +623,9 @@ input[type="range"]:focus-visible::-webkit-slider-thumb, input[type="range"]:foc
 .hwrap { max-width: 880px; margin: 0 auto; padding: 22px 28px 72px; }
 .htop { display: flex; align-items: center; gap: 6px; margin-bottom: 40px; }
 .hbrand { display: flex; align-items: center; gap: 9px; }
+.github-link { text-decoration: none; }
+.github-link.labeled { width: auto; height: 28px; padding: 0 8px; gap: 5px; border-radius: 6px; color: var(--ink-2); font: 500 12px var(--sans); white-space: nowrap; }
+.github-link.labeled:hover { background: var(--panel-2); color: var(--ink); }
 .hmark { color: var(--ink); flex: none; }
 .hlogo { font: 700 17px var(--sans); letter-spacing: -.045em; }
 .hlink { font: 500 12.5px var(--sans); color: var(--ink-3); }

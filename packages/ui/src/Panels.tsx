@@ -12,6 +12,7 @@ import { Icon, PlayIcon } from "./Icon";
 import { canScaleUi, useStacked } from "./layout";
 import { toggleMod, useMods, useTouch } from "./touch";
 import { GridButton } from "./Grid";
+import { GitHubLink } from "./GitHubLink";
 import { AnimatePresence, motion } from "motion/react";
 import { anim } from "./anim";
 
@@ -101,6 +102,7 @@ export function Header({ inTitleBar = false }: { inTitleBar?: boolean }) {
         <SaveWarning />
         {!inTitleBar && <PositionSwitcher />}
         {!inTitleBar && <ThemeSwitcher />}
+        {!inTitleBar && <GitHubLink />}
         <button className="btn dark" onClick={() => setUI({ exporting: true })}><Icon name="export" />Export</button>
       </div>
     </header>

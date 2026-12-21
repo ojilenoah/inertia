@@ -5,7 +5,7 @@ target/
 .DS_Store
 apps/app/src-tauri/gen/android/.gradle/
 apps/app/src-tauri/gen/android/app/build/
-.claude/settings.local.json
+.claude/
 .env
 .env.*
 apps/app/dist/
