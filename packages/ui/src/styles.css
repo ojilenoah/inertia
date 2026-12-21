@@ -624,8 +624,30 @@ input[type="range"]:focus-visible::-webkit-slider-thumb, input[type="range"]:foc
 .htop { display: flex; align-items: center; gap: 6px; margin-bottom: 40px; }
 .hbrand { display: flex; align-items: center; gap: 9px; }
 .github-link { text-decoration: none; }
-.github-link.labeled { width: auto; height: 28px; padding: 0 8px; gap: 5px; border-radius: 6px; color: var(--ink-2); font: 500 12px var(--sans); white-space: nowrap; }
-.github-link.labeled:hover { background: var(--panel-2); color: var(--ink); }
+.github-link.labeled {
+  display: inline-flex; width: auto; height: 32px; padding: 0 9px; gap: 7px;
+  border: 1px solid var(--line-2); border-radius: 999px;
+  color: var(--ink); background: color-mix(in srgb, var(--panel) 88%, var(--panel-2));
+  font: 600 12px var(--sans); white-space: nowrap;
+}
+.github-link.labeled:hover { background: var(--panel-2); border-color: var(--line); color: var(--ink); }
+.github-link .github-mark { display: block; flex: none; fill: currentColor; stroke: none; }
+.github-name { letter-spacing: -.01em; }
+.github-stars {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px;
+  border-radius: 999px; background: color-mix(in srgb, #e6a923 12%, var(--panel));
+  color: var(--ink-2); font: 600 10.5px/1 var(--mono); font-variant-numeric: tabular-nums;
+  animation: github-star-ambient 3s ease-in-out infinite;
+}
+.github-stars svg { color: #875500; flex: none; }
+.mo[data-theme="dark"] .github-stars svg { color: #ffd166; }
+@keyframes github-star-ambient {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(230, 169, 35, 0); }
+  50% { box-shadow: 0 0 9px 1px rgba(230, 169, 35, .22); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .github-stars { animation: none; }
+}
 .hmark { color: var(--ink); flex: none; }
 .hlogo { font: 700 17px var(--sans); letter-spacing: -.045em; }
 .hlink { font: 500 12.5px var(--sans); color: var(--ink-3); }
