@@ -28,7 +28,24 @@ import { GlassCompositor, type GlassShape } from "./glass";
  */
 
 type Ctx = CanvasRenderingContext2D;
+export type RenderViewport = { x: number; y: number; width: number; height: number };
 const GRAIN_JUMPS = [[0, 0], [-70, 40], [38, -88], [-22, -46], [82, 26], [-52, 76]] as const;
+type RenderPlan = { tracks: Project["tracks"]; items: Item[]; masks: Set<string> };
+const renderPlans = new WeakMap<Item[], RenderPlan>();
+
+function renderPlan(project: Project): RenderPlan {
+  const cached = renderPlans.get(project.items);
+  if (cached?.tracks === project.tracks) return cached;
+  const plan = {
+    tracks: project.tracks,
+    items: project.items.filter((item) =>
+      item.kind !== "audio" && item.kind !== "motion" && item.kind !== "camera" && !itemHidden(project, item),
+    ),
+    masks: maskItems(project),
+  };
+  renderPlans.set(project.items, plan);
+  return plan;
+}
 
 /* ---------------- CSS gradients → canvas ---------------- */
 function splitTop(s: string): string[] {
@@ -187,6 +204,7 @@ export interface RenderSession {
   fxTmp: HTMLCanvasElement;
   flash: HTMLCanvasElement;
   glow: HTMLCanvasElement;
+  glassMask: HTMLCanvasElement;
   glassRenderer?: GlassCompositor;
   /** Leave the background see-through (PNG frames). */
   transparent?: boolean;
@@ -239,7 +257,7 @@ export async function prepare(project: Project, width: number, height: number): 
   const grain = await new Promise<HTMLImageElement | null>((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = GRAIN; });
   const stage = document.querySelector(".stage");
   const kEditor = stage ? stage.getBoundingClientRect().width / project.width : 0.3;
-  return { videos, engine, readers: new Map(), modelViewports: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), sans, grain, grainPatterns: new WeakMap(), grainTransforms: new Map(), screenPx: 1 / Math.max(0.05, kEditor) };
+  return { videos, engine, readers: new Map(), modelViewports: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), glassMask: mk(), sans, grain, grainPatterns: new WeakMap(), grainTransforms: new Map(), screenPx: 1 / Math.max(0.05, kEditor) };
 }
 
 /**
@@ -1408,10 +1426,11 @@ export async function renderFrame(
   includeOverlays = true,
   itemIds?: ReadonlySet<string>,
   applyCamera = true,
+  viewport?: RenderViewport,
 ) {
   const s = trans ? transitionAt(project, t) : null;
   if (!s) {
-    await renderPlain(out, project, t, rs, includeBackground, includeItems, includeOverlays, itemIds, applyCamera);
+    await renderPlain(out, project, t, rs, includeBackground, includeItems, includeOverlays, itemIds, applyCamera, viewport);
     if (includeBackground && includeItems) applyVideoLabLooks(out, project, t, rs);
     return;
   }
@@ -1531,12 +1550,13 @@ async function renderPlain(
   includeOverlays = true,
   itemIds?: ReadonlySet<string>,
   applyCamera = true,
+  viewport?: RenderViewport,
 ) {
   const project = resolveScene(projectIn, t);
-  const W = project.width, H = project.height, k = out.width / W;
+  const W = project.width, H = project.height, k = out.width / (viewport?.width ?? W);
   const world = rs.world, w = world.getContext("2d")!;
   w.setTransform(1, 0, 0, 1, 0, 0); w.clearRect(0, 0, world.width, world.height);
-  w.setTransform(k, 0, 0, k, 0, 0);
+  w.setTransform(k, 0, 0, k, -(viewport?.x ?? 0) * k, -(viewport?.y ?? 0) * k);
   if (includeBackground) {
     const bg = activeBackground(project, t);
     // the background is drawn by the browser's CSS engine, like in the editor (fallback: our own gradients)
@@ -1557,10 +1577,9 @@ async function renderPlain(
   }
   if (includeItems) {
   // items, lower tracks first
-  const items = project.items.filter((i) =>
-    i.kind !== "audio" && i.kind !== "motion" && i.kind !== "camera" && !itemHidden(project, i) && (!itemIds || itemIds.has(i.id)),
-  ).sort(stackCompare(project, t));
-  const masks = maskItems(project);
+  const plan = renderPlan(projectIn);
+  const items = (itemIds ? plan.items.filter((item) => itemIds.has(item.id)) : plan.items).sort(stackCompare(project, t));
+  const masks = plan.masks;
   // the camera moves the view of everything above the background
   const cam = applyCamera ? cameraAt(project, t) : null;
   w.save();
@@ -1576,10 +1595,15 @@ async function renderPlain(
     if (glassFx?.amount) {
       let mask: HTMLCanvasElement | undefined;
       if (!glassAnalytic(it, t - it.start)) {
-        mask = document.createElement("canvas");
-        mask.width = world.width; mask.height = world.height;
+        mask = rs.glassMask;
+        if (mask.width !== world.width || mask.height !== world.height) {
+          mask.width = world.width;
+          mask.height = world.height;
+        }
         const mg = mask.getContext("2d");
         if (!mg) throw new Error("Could not create the Liquid Glass item mask.");
+        mg.setTransform(1, 0, 0, 1, 0, 0);
+        mg.clearRect(0, 0, mask.width, mask.height);
         mg.setTransform(w.getTransform());
         const maskItem: Item = { ...it, fill: "#fff", color: "#fff", textFill: undefined, textGradient: undefined, textBg: undefined, textShadow: undefined, stroke: undefined, look: undefined, fx: undefined };
         await drawItem(mg, maskItem, { ...s, opacity: 1 }, t, rs);

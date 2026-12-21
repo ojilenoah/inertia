@@ -1,6 +1,6 @@
-import { addTrack, dropEmptyTracks, groupChain, itemHidden, itemState, itemsInGroup, orderTracks, PROPS, trackLocked, uid } from "@moshion/engine";
+import { addTrack, dropEmptyTracks, groupChain, ITEM_PERSPECTIVE, itemHidden, itemState, itemsInGroup, lookAt, orderTracks, PROPS, trackLocked, uid } from "@moshion/engine";
 import type { Item, Keyframe, Prop, Project, Track } from "@moshion/engine";
-import { closeSession, prepare, renderFrame } from "./render";
+import { closeSession, prepare, renderFrame, type RenderViewport } from "./render";
 import { useStore } from "./store";
 
 const RENDERABLE = new Set(["shape", "rect", "ellipse", "star", "line", "image", "video", "text", "chart", "particles", "bento", "model"]);
@@ -80,6 +80,39 @@ function transferGroupMotion(project: Project, item: Item, groupId: string) {
   }
 }
 
+function bakeViewport(project: Project, itemIds: ReadonlySet<string>, time: number): RenderViewport {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const item of project.items) {
+    if (!itemIds.has(item.id)) continue;
+    const state = itemState(project, item, time);
+    const look = lookAt(item, time - item.start);
+    const margin = Math.ceil(
+      Math.max(item.w, item.h) * 0.35 + 80 +
+      ((look.blur ?? 0) + (state.blur ?? 0)) * 3 +
+      (look.extrude ?? 0) + (look.glow ?? 0) * 2 + (look.shadow ?? 0) * 3,
+    );
+    const halfWidth = item.w / 2 + margin, halfHeight = item.h / 2 + margin;
+    for (const [u, v] of [[-halfWidth, -halfHeight], [halfWidth, -halfHeight], [halfWidth, halfHeight], [-halfWidth, halfHeight]]) {
+      let x = u * state.scale, y = v * state.scale, z = 0;
+      let c = Math.cos(state.rz * Math.PI / 180), s = Math.sin(state.rz * Math.PI / 180);
+      [x, y] = [x * c - y * s, x * s + y * c];
+      c = Math.cos(state.ry * Math.PI / 180); s = Math.sin(state.ry * Math.PI / 180);
+      [x, z] = [x * c + z * s, -x * s + z * c];
+      c = Math.cos(state.rx * Math.PI / 180); s = Math.sin(state.rx * Math.PI / 180);
+      [y, z] = [y * c - z * s, y * s + z * c];
+      const perspective = ITEM_PERSPECTIVE / Math.max(1, ITEM_PERSPECTIVE - state.z - z);
+      const px = state.x + x * perspective, py = state.y + y * perspective;
+      left = Math.min(left, px); top = Math.min(top, py);
+      right = Math.max(right, px); bottom = Math.max(bottom, py);
+    }
+  }
+  if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(right) || !Number.isFinite(bottom)) {
+    throw new Error("Could not determine the selected items' render bounds");
+  }
+  const x = Math.floor(left), y = Math.floor(top);
+  return { x, y, width: Math.max(1, Math.ceil(right) - x), height: Math.max(1, Math.ceil(bottom) - y) };
+}
+
 /** Rasterize the selected items at the playhead into one transparent, editable shape item. */
 export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
   const s = useStore.getState();
@@ -109,7 +142,6 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
     return;
   }
   const project = structuredClone(s.project);
-  const width = project.width, height = project.height;
   const sourceChains = sourceItems.map((item) => groupChain(project, item).map((group) => group.id));
   const motionGroupId = groupId ?? sourceChains[0]?.find((id) => sourceChains.every((chain) => chain.includes(id)));
   const motionGroups = motionGroupId ? groupsAbove(project, motionGroupId) : [];
@@ -122,29 +154,30 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
       delete track.parentLink;
     }
   }
+  const viewport = bakeViewport(renderProject, selectedIds, time);
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
   let session: Awaited<ReturnType<typeof prepare>> | undefined;
   try {
-    session = await prepare(renderProject, width, height);
+    session = await prepare(renderProject, viewport.width, viewport.height);
     session.transparent = true;
     const frameProject = { ...renderProject, backgrounds: [], effects: [], canvasFx: [] };
-    await renderFrame(canvas, frameProject, time, session, false, false, true, false, selectedIds, false);
+    await renderFrame(canvas, frameProject, time, session, false, false, true, false, selectedIds, false, viewport);
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("Could not read the rendered frame");
-    const pixels = context.getImageData(0, 0, width, height).data;
-    let left = width, top = height, right = -1, bottom = -1;
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        if (pixels[(y * width + x) * 4 + 3] === 0) continue;
+    const pixels = context.getImageData(0, 0, viewport.width, viewport.height).data;
+    let left = viewport.width, top = viewport.height, right = -1, bottom = -1;
+    for (let y = 0; y < viewport.height; y++) {
+      for (let x = 0; x < viewport.width; x++) {
+        if (pixels[(y * viewport.width + x) * 4 + 3] === 0) continue;
         left = Math.min(left, x); top = Math.min(top, y);
         right = Math.max(right, x); bottom = Math.max(bottom, y);
       }
     }
     if (right < left || bottom < top) throw new Error("The selected items aren't visible at the playhead");
     left = Math.max(0, left - 1); top = Math.max(0, top - 1);
-    right = Math.min(width - 1, right + 1); bottom = Math.min(height - 1, bottom + 1);
+    right = Math.min(viewport.width - 1, right + 1); bottom = Math.min(viewport.height - 1, bottom + 1);
     const crop = document.createElement("canvas");
     crop.width = right - left + 1; crop.height = bottom - top + 1;
     const cropContext = crop.getContext("2d");
@@ -182,8 +215,8 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
       fill,
       tint: "--teal",
       base: {
-        x: left + crop.width / 2,
-        y: top + crop.height / 2,
+        x: viewport.x + left + crop.width / 2,
+        y: viewport.y + top + crop.height / 2,
         z: 0,
         rx: 0,
         ry: 0,
