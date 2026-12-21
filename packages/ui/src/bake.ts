@@ -1,4 +1,4 @@
-import { addTrack, dropEmptyTracks, groupChain, ITEM_PERSPECTIVE, itemHidden, itemState, itemsInGroup, lookAt, orderTracks, PROPS, trackLocked, uid } from "@moshion/engine";
+import { addTrack, dropEmptyTracks, groupChain, groupPivot, ITEM_PERSPECTIVE, itemHidden, itemState, itemsInGroup, lookAt, orderTracks, PROPS, trackLocked, uid } from "@moshion/engine";
 import type { Item, Keyframe, Prop, Project, Track } from "@moshion/engine";
 import { closeSession, prepare, renderFrame, type RenderViewport } from "./render";
 import { useStore } from "./store";
@@ -80,17 +80,14 @@ function transferGroupMotion(project: Project, item: Item, groupId: string) {
   }
 }
 
-function bakeViewport(project: Project, itemIds: ReadonlySet<string>, time: number): RenderViewport {
+function bakeViewport(project: Project, itemIds: ReadonlySet<string>, time: number, anchorGroupId?: string): RenderViewport {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const item of project.items) {
     if (!itemIds.has(item.id)) continue;
     const state = itemState(project, item, time);
     const look = lookAt(item, time - item.start);
-    const margin = Math.ceil(
-      Math.max(item.w, item.h) * 0.35 + 80 +
-      ((look.blur ?? 0) + (state.blur ?? 0)) * 3 +
-      (look.extrude ?? 0) + (look.glow ?? 0) * 2 + (look.shadow ?? 0) * 3,
-    );
+    const margin = Math.ceil(((look.blur ?? 0) + (state.blur ?? 0)) * 3 +
+      (look.extrude ?? 0) + (look.glow ?? 0) * 2 + (look.shadow ?? 0) * 3);
     const halfWidth = item.w / 2 + margin, halfHeight = item.h / 2 + margin;
     for (const [u, v] of [[-halfWidth, -halfHeight], [halfWidth, -halfHeight], [halfWidth, halfHeight], [-halfWidth, halfHeight]]) {
       let x = u * state.scale, y = v * state.scale, z = 0;
@@ -109,8 +106,12 @@ function bakeViewport(project: Project, itemIds: ReadonlySet<string>, time: numb
   if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(right) || !Number.isFinite(bottom)) {
     throw new Error("Could not determine the selected items' render bounds");
   }
-  const x = Math.floor(left), y = Math.floor(top);
-  return { x, y, width: Math.max(1, Math.ceil(right) - x), height: Math.max(1, Math.ceil(bottom) - y) };
+  const group = anchorGroupId ? project.tracks.find((track) => track.id === anchorGroupId) : undefined;
+  const anchor = group?.kind === "group" ? groupPivot(project, group, time) : { x: (left + right) / 2, y: (top + bottom) / 2 };
+  const halfWidth = Math.ceil(Math.max(anchor.x - left, right - anchor.x) + 2);
+  const halfHeight = Math.ceil(Math.max(anchor.y - top, bottom - anchor.y) + 2);
+  const width = Math.max(2, halfWidth * 2), height = Math.max(2, halfHeight * 2);
+  return { x: anchor.x - width / 2, y: anchor.y - height / 2, width, height };
 }
 
 /** Rasterize the selected items at the playhead into one transparent, editable shape item. */
@@ -154,7 +155,7 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
       delete track.parentLink;
     }
   }
-  const viewport = bakeViewport(renderProject, selectedIds, time);
+  const viewport = bakeViewport(renderProject, selectedIds, time, motionGroupId);
   const canvas = document.createElement("canvas");
   canvas.width = viewport.width;
   canvas.height = viewport.height;
@@ -166,24 +167,7 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
     await renderFrame(canvas, frameProject, time, session, false, false, true, false, selectedIds, false, viewport);
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("Could not read the rendered frame");
-    const pixels = context.getImageData(0, 0, viewport.width, viewport.height).data;
-    let left = viewport.width, top = viewport.height, right = -1, bottom = -1;
-    for (let y = 0; y < viewport.height; y++) {
-      for (let x = 0; x < viewport.width; x++) {
-        if (pixels[(y * viewport.width + x) * 4 + 3] === 0) continue;
-        left = Math.min(left, x); top = Math.min(top, y);
-        right = Math.max(right, x); bottom = Math.max(bottom, y);
-      }
-    }
-    if (right < left || bottom < top) throw new Error("The selected items aren't visible at the playhead");
-    left = Math.max(0, left - 1); top = Math.max(0, top - 1);
-    right = Math.min(viewport.width - 1, right + 1); bottom = Math.min(viewport.height - 1, bottom + 1);
-    const crop = document.createElement("canvas");
-    crop.width = right - left + 1; crop.height = bottom - top + 1;
-    const cropContext = crop.getContext("2d");
-    if (!cropContext) throw new Error("Could not create the merged shape image");
-    cropContext.drawImage(canvas, left, top, crop.width, crop.height, 0, 0, crop.width, crop.height);
-    const fill = `url("${crop.toDataURL("image/png")}")`;
+    const fill = `url("${canvas.toDataURL("image/png")}")`;
     if (useStore.getState().project !== s.project) {
       s.toast("The project changed while merging; select the items and try again");
       return;
@@ -210,13 +194,13 @@ export async function mergeItemsIntoShape(itemIds: string[], groupId?: string) {
       trackId: "",
       start,
       end,
-      w: crop.width,
-      h: crop.height,
+      w: viewport.width,
+      h: viewport.height,
       fill,
       tint: "--teal",
       base: {
-        x: viewport.x + left + crop.width / 2,
-        y: viewport.y + top + crop.height / 2,
+        x: viewport.x + viewport.width / 2,
+        y: viewport.y + viewport.height / 2,
         z: 0,
         rx: 0,
         ry: 0,
