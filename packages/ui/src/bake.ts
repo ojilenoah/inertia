@@ -1,4 +1,4 @@
-import { addTrack, dropEmptyTracks, groupChain, groupPivot, ITEM_PERSPECTIVE, itemHidden, itemState, itemsInGroup, lookAt, orderTracks, PROPS, trackLocked, uid } from "@moshion/engine";
+import { addTrack, dropEmptyTracks, groupChain, groupPivot, ITEM_PERSPECTIVE, itemHidden, itemState, itemsInGroup, lookAt, orderTracks, pinHAt, pinMap, PROPS, trackLocked, uid } from "@moshion/engine";
 import type { Item, Keyframe, Prop, Project, Track } from "@moshion/engine";
 import { closeSession, prepare, renderFrame, type RenderViewport } from "./render";
 import { useStore } from "./store";
@@ -89,8 +89,11 @@ function bakeViewport(project: Project, itemIds: ReadonlySet<string>, time: numb
     const margin = Math.ceil(((look.blur ?? 0) + (state.blur ?? 0)) * 3 +
       (look.extrude ?? 0) + (look.glow ?? 0) * 2 + (look.shadow ?? 0) * 3);
     const halfWidth = item.w / 2 + margin, halfHeight = item.h / 2 + margin;
+    const pin = item.kind === "line" || item.kind === "motion" ? null : pinHAt(item, time - item.start);
     for (const [u, v] of [[-halfWidth, -halfHeight], [halfWidth, -halfHeight], [halfWidth, halfHeight], [-halfWidth, halfHeight]]) {
-      let x = u * state.scale, y = v * state.scale, z = 0;
+      const pinned = pin ? pinMap(pin, u, v) : [u, v] as [number, number];
+      if (!pinned) continue;
+      let x = pinned[0] * state.scale, y = pinned[1] * state.scale, z = 0;
       let c = Math.cos(state.rz * Math.PI / 180), s = Math.sin(state.rz * Math.PI / 180);
       [x, y] = [x * c - y * s, x * s + y * c];
       c = Math.cos(state.ry * Math.PI / 180); s = Math.sin(state.ry * Math.PI / 180);
