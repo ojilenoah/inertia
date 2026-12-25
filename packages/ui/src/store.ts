@@ -9,7 +9,7 @@ export type Side = "left" | "right";
 export type Tool = "select" | "blade" | "ripple";
 export type GraphMode = "value" | "timing";
 export type Section = "exact";
-export type PanelSection = "animate" | "text" | "fill" | "transform" | "rotate" | "opacity" | "effects" | "keys" | "layer" | "group" | "scene" | "motion" | "shape" | "line" | "media" | "chart" | "particles" | "bento" | "mask" | "track";
+export type PanelSection = "animate" | "duration" | "text" | "fill" | "frame" | "transform" | "rotate" | "opacity" | "effects" | "keys" | "layer" | "group" | "scene" | "motion" | "shape" | "line" | "media" | "chart" | "particles" | "bento" | "mask" | "track";
 export type View = "home" | "edit" | "nodes" | "board";
 
 /** Picked keyframes: for each clip, the times (the item's own) that are picked. */
@@ -68,11 +68,12 @@ export interface UIState {
   mode3d: boolean;
   /** Selected Bento region. */
   bentoRegion?: string | null;
-  /** The edit panel opened from the floating bar (or a track header). */
-  /** `anchor`: the top/bottom of what opened it (the bar over a clip); the card opens above it. */
-  panel: { section: PanelSection; itemId: string | null; trackId?: string; bgId?: string; fxId?: string; canvas?: boolean; x: number; y: number; anchor?: { top: number; bottom: number };
-    /** opened from the item's popup menu (phones: the card opens right where the menu was) */
-    fromMenu?: boolean } | null;
+  /** The edit panel opened from a timeline clip or canvas item. */
+  panel: {
+    section: PanelSection; itemId: string | null; trackId?: string; bgId?: string; fxId?: string; canvas?: boolean; x: number; y: number;
+    /** The item's vertical bounds; the card opens below when possible, otherwise above. */
+    anchor?: { top: number; bottom: number };
+  } | null;
   /** Loop an item's In / Out / Throughout animation on the canvas while picking it. */
   animPreview: { itemId: string; slot: "in" | "out" | "loop" | "tin" | "tout" | "tloop" } | null;
   /** Temporary canvas-only frame while trimming a clip; the project playhead stays put. */
@@ -89,6 +90,8 @@ export interface UIState {
   cropping: string | null;
   /** Text item being typed into on the canvas. */
   editingText: string | null;
+  /** Selected character range in a text item, kept while its controls are focused. */
+  textSelection: { itemId: string; start: number; end: number } | null;
   /** Export window open. */
   exporting: boolean;
   /** Onion skin: faint copies of the selected item at its previous and next keyframes. */
@@ -180,7 +183,7 @@ function makeStore() {
     ui: {
       view: inProjectAtLoad() ? "edit" : "home", side: "left", theme: prefersDark ? "dark" : "light",
       pps: 100, viewStart: 0, snap: true, grid: false, gridOpts: { style: "dots", size: 90, color: "blue", opacity: 0.45, snap: true, thirds: false }, tool: "select", timelineFit: "manual", timelinePreserve: false,
-      graph: true, graphProp: "pos", graphMode: "value", hdrW: 64, uiScale: 1, phoneVid: null, orbit: false, viewK: 1, trackSort: "layer", audioCollapsed: false, assets: false, selTracks: [], mode3d: false, bentoRegion: null, multi: [], selGroup: null, inGroup: null, cropping: null, panel: null, ctx: null, editingText: null, wheel: null, modal: null, animPreview: null, trimPreview: null, exporting: false, onion: false, loop: null, leaveAsk: false, pathDraw: null, lineTool: null, toast: null, canvasResizeLocked: false,
+      graph: true, graphProp: "pos", graphMode: "value", hdrW: 64, uiScale: 1, phoneVid: null, orbit: false, viewK: 1, trackSort: "layer", audioCollapsed: false, assets: false, selTracks: [], mode3d: false, bentoRegion: null, multi: [], selGroup: null, inGroup: null, cropping: null, panel: null, ctx: null, editingText: null, textSelection: null, wheel: null, modal: null, animPreview: null, trimPreview: null, exporting: false, onion: false, loop: null, leaveAsk: false, pathDraw: null, lineTool: null, toast: null, canvasResizeLocked: false,
     },
     setT: (t) => set((s) => { s.t = Math.max(0, Math.min(s.project.duration, t)); }),
     togglePlay: () => set((s) => { s.playing = !s.playing; if (s.playing && s.t >= s.project.duration - 1e-3) s.t = 0; }),
@@ -296,9 +299,22 @@ export function deleteSelection(): number {
 // a freshly loaded project counts as saved until something changes
 if (firstLoad) useStore.setState({ savedProject: useStore.getState().project });
 
-/** Open the edit panel at a point (group tracks, the canvas track). */
+/** Open a track edit panel, anchoring canvas settings to the clicked background clip when applicable. */
 export function openPanelAt(e: { clientX: number; clientY: number }, target: { section: PanelSection; itemId: string | null; trackId?: string }) {
-  useStore.getState().setUI({ wheel: null, ctx: null, panel: { x: e.clientX, y: e.clientY, ...target } });
+  const clip = target.section === "scene"
+    ? (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>(".cvseg")
+    : null;
+  const bounds = clip?.getBoundingClientRect();
+  useStore.getState().setUI({
+    wheel: null, ctx: null,
+    panel: {
+      x: bounds?.width ? bounds.left + bounds.width / 2 : e.clientX,
+      y: bounds?.height ? bounds.top : e.clientY,
+      ...target,
+      ...(bounds?.height ? { anchor: { top: bounds.top, bottom: bounds.bottom } } : {}),
+      ...(clip ? { canvas: !clip.dataset.cv, bgId: clip.dataset.cv || undefined } : {}),
+    },
+  });
 }
 
 /* remember interface choices; the desktop app starts in 2D */

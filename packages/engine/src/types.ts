@@ -123,7 +123,6 @@ export interface Item {
   motionBlur?: number;
   /** A gradient fill (kept so it can be edited; the fill itself is the CSS gradient). */
   fillGrad?: { type: "linear" | "radial"; angle: number; stops: string[] };
-  /** Text tricks: count a number up, unscramble the letters, or a blinking typing cursor. */
   /** Follows another item: moves, turns and grows with it (measured from where both were when linked). */
   /** auto: made by a mask ("Takes this along") — goes away with the mask. */
   parentLink?: { id: string; x0: number; y0: number; rz0: number; s0: number; auto?: boolean };
@@ -135,7 +134,6 @@ export interface Item {
   bento?: import("./bento").BentoSpec;
   /** A property driven by another: `prop` changes by (source's change since its start) × amount. */
   links?: { prop: Prop; src: string; srcProp: Prop; amount: number }[];
-  textFx?: { kind: "count" | "scramble" | "cursor"; from?: number; to?: number; decimals?: number; prefix?: string; suffix?: string; dur?: Seconds };
   /** Text: drop shadow behind the letters. */
   textShadow?: { x: number; y: number; blur: number; color: string };
   /** Opacity of the text background box, 0..1. */
@@ -146,6 +144,8 @@ export interface Item {
   imgZoom?: number;
   /** How an image sits inside its frame. */
   fit?: "cover" | "contain";
+  /** A shape configured to hold clipped image items. */
+  frame?: boolean;
   /** CSS mix-blend-mode. */
   blend?: BlendMode;
   /** Per-item look effects. */
@@ -198,11 +198,19 @@ export interface Item {
   numKeys?: Partial<Record<import("./morph").NumKey, Keyframe[]>>;
   /** Keyframes for colours (text colour, fill, border). */
   colorKeys?: Partial<Record<import("./morph").ColorKey, { t: Seconds; v: string }[]>>;
-  /** Text: letter ranges with their own colour, font, weight, or italic style (start..end, end exclusive). */
+  /** Text: letter ranges with their own formatting, visual effects, colour, and font (start..end, end exclusive). */
   textRanges?: {
     id: string; start: number; end: number;
     color?: string; keys?: { t: Seconds; v: string }[];
     fontFamily?: string; fontKeys?: { t: Seconds; v: string }[];
+    fontSize?: number; fontSizeKeys?: Keyframe[];
+    letterSpacing?: number; letterSpacingKeys?: Keyframe[];
+    wordSpacing?: number; wordSpacingKeys?: Keyframe[];
+    lineHeight?: number; lineHeightKeys?: Keyframe[];
+    opacity?: number; opacityKeys?: Keyframe[];
+    blur?: number; blurKeys?: Keyframe[];
+    textCase?: "none" | "uppercase" | "lowercase" | "capitalize"; textCaseKeys?: { t: Seconds; v: "none" | "uppercase" | "lowercase" | "capitalize" }[];
+    underline?: boolean; underlineKeys?: { t: Seconds; v: boolean }[];
     fontWeight?: number; fontWeightKeys?: Keyframe[];
     italic?: boolean; italicKeys?: { t: Seconds; v: boolean }[];
   }[];
@@ -225,7 +233,7 @@ export interface Item {
   /** Keyframes for the look (blur, glow, shadow, depth); `look` is the value with no keyframes. */
   lookKeys?: Partial<Record<keyof Look, Keyframe[]>>;
   /** Text keyframes: the wording changes between them (letters fade out / in). */
-  textKeys?: { t: Seconds; text: string }[];
+  textKeys?: { t: Seconds; text: string; edit?: { start: number; end: number; insertedEnd: number } }[];
   /** How the text changes from one text keyframe to the next (default: smooth). */
   textMorph?: import("./morph").TextMorphKind;
   /** Corner pin: each corner's offset (px, in the item's own frame) — the item warps in perspective to fit. Keyframed in numKeys. */

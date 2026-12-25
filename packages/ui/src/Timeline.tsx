@@ -29,6 +29,7 @@ import { mediaTime as mediaTimeE } from "@moshion/engine";
 const ZMAX = 6.5;
 /** Zoom fader runs 0..ZSTEPS for fine control over the log zoom range. */
 const ZSTEPS = 10000;
+const ZOOM_STEP = 1.1;
 const v2pps = (v: number) => 2 * 10 ** ((v / ZSTEPS) * ZMAX);
 const pps2v = (p: number) => (Math.log10(p / 2) / ZMAX) * ZSTEPS;
 const GRAPH_H = 160;
@@ -197,6 +198,13 @@ export function Timeline() {
     p = Math.min(Math.max(p, 2), 2 * 10 ** ZMAX);
     const ta = tOf(anchorX);
       setUI({ pps: p, viewStart: Math.max(0, ta - (anchorX - PAD) / p), timelineFit: "manual" });
+  }
+
+  function zoomToPlayhead(p: number) {
+    userZoomed.current = true;
+    p = Math.min(Math.max(p, 2), 2 * 10 ** ZMAX);
+    const anchorX = Math.min(Math.max(x(t), PAD), Math.max(PAD, W - PAD));
+    setUI({ pps: p, viewStart: Math.max(0, t - (anchorX - PAD) / p), timelineFit: "manual" });
   }
 
   function scrub(e: { clientX: number }) {
@@ -650,7 +658,7 @@ export function Timeline() {
   const totalH = rows.reduce((a, r) => a + r.h, 0) + 24;
   const phx = x(t);
   const dec = pps > 200000 ? 6 : pps > 20000 ? 5 : pps > 2000 ? 4 : 3;
-  const tools: [typeof ui.tool, string, string][] = [["select", "cursor", "Select (V)"], ["blade", "scissors", "Blade: click an item to cut it there (B)"], ["ripple", "ripple", "Ripple: trims and deletes close the gap (R)"]];
+  const tools: [typeof ui.tool, string, string][] = [["select", "cursor", "Select (V)"], ["blade", "scissors", "Blade: click an item to cut it there"], ["ripple", "ripple", "Ripple: trims and deletes close the gap (R)"]];
 
   function renderSectionClip(item: Item, index: number, count: number, label?: string) {
     const left = x(item.start), w = (item.end - item.start) * pps;
@@ -761,9 +769,9 @@ export function Timeline() {
         <div className="sep" />{groupBtn()}
         <span className="sp" />
         <div className="zoomer">
-          <button className="ib zoomstep" title="Zoom out" aria-label="Zoom out" onClick={() => zoomTo(pps / 2.5)}><span aria-hidden="true">−</span></button>
+          <button className="ib zoomstep" title="Zoom out" aria-label="Zoom out" onClick={() => zoomTo(pps / ZOOM_STEP)}><span aria-hidden="true">−</span></button>
           <ZoomFader value={pps2v(pps)} onChange={(v) => zoomTo(v2pps(v))} />
-          <button className="ib zoomstep" title="Zoom in" aria-label="Zoom in" onClick={() => zoomTo(pps * 2.5)}><span aria-hidden="true">+</span></button>
+          <button className="ib zoomstep" title="Zoom in" aria-label="Zoom in" onClick={() => zoomTo(pps * ZOOM_STEP)}><span aria-hidden="true">+</span></button>
           <button className={"chip" + (ui.timelineFit && ui.timelineFit !== "manual" ? " on fit-on" : "")}
             title={ui.timelineFit === "duration" ? "Fitting to project duration · click for all content" : ui.timelineFit === "content" ? "Fitting to all content · click to reset zoom" : "Fit project duration"}
             onClick={fitAll}>Fit</button>
@@ -823,6 +831,23 @@ export function Timeline() {
           }}
           onWheel={(e) => {
             const r = lanesRef.current!.getBoundingClientRect();
+            const target = e.target as HTMLElement;
+            if (target.closest(".ruler:not(.bottom)")) {
+              e.preventDefault();
+              zoomToPlayhead(pps * Math.exp(-e.deltaY * 0.0015));
+              return;
+            }
+            if (target.closest(".ruler.bottom, .phtag.bot")) {
+              e.preventDefault();
+              if ((ui.timelineFit ?? "manual") === "manual") {
+                const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+                if (delta) {
+                  userZoomed.current = true;
+                  setUI({ viewStart: Math.max(0, viewStart + delta / pps) });
+                }
+              }
+              return;
+            }
             if (e.ctrlKey || e.metaKey || e.altKey) { e.preventDefault(); zoomTo(pps * Math.exp(-e.deltaY * 0.0025), e.clientX - r.left); }
             else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) userZoomed.current = true, setUI({ viewStart: Math.max(0, viewStart + (e.deltaX || e.deltaY) / pps) });
           }}
@@ -1528,7 +1553,14 @@ function CanvasBar({ id, x, t, close }: { id: string; x: number; t: number; clos
   return createPortal(
     <div ref={barRef} className="fbar cvbar" style={{ position: "fixed", left: Math.min(Math.max(x - W / 2, 8), innerWidth - W - 8), top: y }} onPointerDown={(e) => e.stopPropagation()}>
       <button className="ib" title="Canvas settings: background, frame rate, length, effects, and looks"
-        onClick={(e) => { const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect(); setUI({ panel: { section: "scene", itemId: null, canvas: !id, bgId: id || undefined, x: r.left + r.width / 2, y: r.top, anchor: { top: r.top, bottom: r.bottom } } }); close(); }}><Icon name="sparkle" /></button>
+        onClick={(e) => {
+          const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+          const clip = document.querySelector<HTMLElement>(`.cvseg[data-cv="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+          const anchor = clip?.height ? { top: clip.top, bottom: clip.bottom } : { top: r.top, bottom: r.bottom };
+          const x = clip?.width ? clip.left + clip.width / 2 : r.left + r.width / 2;
+          setUI({ panel: { section: "scene", itemId: null, canvas: !id, bgId: id || undefined, x, y: anchor.top, anchor } });
+          close();
+        }}><Icon name="sparkle" /></button>
       <span className="fsep" />
       <button className="ib" title="Add a canvas keyframe"
         onClick={() => { edit((p) => addCanvasKey(p, useStore.getState().t)); toast(onKey ? "Already a canvas keyframe here" : "Canvas keyframe added · change a look or effect amount at another time to animate it"); }}><Icon name="keyadd" /></button>

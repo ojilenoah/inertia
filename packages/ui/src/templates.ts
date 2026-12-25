@@ -41,7 +41,7 @@ export function addTemplate(id: string) {
     text("Author", "— Someone wise", S * 0.035, H * 0.62, { fontWeight: 500, anim: { in: { kind: "fade", dur: 0.6, at: 0.6 } } }),
   ];
   else if (id === "number") items = [
-    text("Number", "0", S * 0.22, H * 0.45, { color: accent, textFx: { kind: "count", from: 0, to: 1000, decimals: 0, suffix: "+", dur: 2 } }),
+    text("Number", "0+", S * 0.22, H * 0.45, { color: accent }),
     text("Caption", "happy customers", S * 0.05, H * 0.45 + S * 0.16, { fontWeight: 500, anim: { in: { kind: "slideUp", dur: 0.6, at: 0.3 } } }),
   ];
   else if (id === "end") items = [

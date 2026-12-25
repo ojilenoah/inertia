@@ -157,6 +157,7 @@ const ICONS: Record<string, LucideIcon> = {
   undo: Undo2,
   redo: Redo2,
   camera: Video,
+  duration: Clock3,
   history: History,
   sortLayer: Layers,
   sortType: Shapes,

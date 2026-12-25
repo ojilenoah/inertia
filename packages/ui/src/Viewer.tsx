@@ -8,7 +8,7 @@ import { mediaTime, groupPivot, sampleKeys, addKey, composeRotation, groupChain,
 import type { Layer } from "@moshion/engine";
 import { BentoView, ChartView, ParticlesView } from "./newitems";
 import { BoardPlane, boardPointAt, fitCam, viewportDeltaAt, viewportPointAt, useStills, type Cam } from "./Board";
-import { itemFxFilter, keyTimes, letterColors, letterFonts, letterItalics, letterWeights, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, setNum } from "@moshion/engine";
+import { itemFxFilter, keyTimes, letterBlurs, letterColors, letterFontSizes, letterFonts, letterItalics, letterLetterSpacings, letterLineHeights, letterOpacities, letterTextCases, letterUnderlines, letterWeights, letterWordSpacings, numAt, pathPivot, pathTransform, resolveItem, resolveItemFx, setNum } from "@moshion/engine";
 import { subLine } from "@moshion/engine";
 import { arrowHeads, dashArray, fxOpt, hexA, lineShape, setText, taperedEnds } from "@moshion/engine";
 import type { SceneEffect } from "@moshion/engine";
@@ -304,10 +304,16 @@ function pathTextClip(project: Project, it: Item, t: number): string | undefined
 }
 
 /** Text running along a line, motion path or shape outline: each letter placed by its own matrix. */
-function TextOnPath({ item, s, g, clip, fonts, local = 0, bounds, flashOverlay = false, glowOverlay = false }: { item: Item; s: ItemState; g: { glyphs: Glyph[]; size: number; textWidth: number; center: { x: number; y: number; angle: number } }; clip?: string; fonts?: Map<number, string> | null; local?: number; bounds?: { width: number; height: number }; flashOverlay?: boolean; glowOverlay?: boolean }) {
+function TextOnPath({ item, s, g, clip, fonts, local = 0, bounds, selected, flashOverlay = false, glowOverlay = false }: { item: Item; s: ItemState; g: { glyphs: Glyph[]; size: number; textWidth: number; center: { x: number; y: number; angle: number } }; clip?: string; fonts?: Map<number, string> | null; local?: number; bounds?: { width: number; height: number }; selected?: { start: number; end: number } | null; flashOverlay?: boolean; glowOverlay?: boolean }) {
   const fx = item.fx?.some((f) => !f.off && (f.amount > 0 || f.keys?.some((k) => k.v > 0))) ? `url(#fxi-${item.id})` : "";
   const shadow = item.textShadow ? `drop-shadow(${item.textShadow.x}px ${item.textShadow.y}px ${item.textShadow.blur}px ${item.textShadow.color})` : undefined;
   const colors = letterColors(item, local);
+  const sizes = letterFontSizes(item, local);
+  const letterSpacings = letterLetterSpacings(item, local);
+  const opacities = letterOpacities(item, local);
+  const blurs = letterBlurs(item, local);
+  const textCases = letterTextCases(item, local);
+  const underlines = letterUnderlines(item, local);
   const weights = letterWeights(item, local);
   const italics = letterItalics(item, local);
   const videoFrame = useVideoFrame(item.textFill?.kind === "video" ? item.textFill.src : undefined, item, item.start + local);
@@ -354,12 +360,17 @@ function TextOnPath({ item, s, g, clip, fonts, local = 0, bounds, flashOverlay =
           const matrix = `matrix(${q.m.map((v) => +v.toFixed(4)).join(" ")})`;
           const letterFill = q.color ?? colors?.get(q.i) ?? fill;
           const fontFamily = fonts?.get(q.i) ? `"${fonts.get(q.i)}", var(--sans)` : undefined;
-          const glyphFilter = [q.blur ? `blur(${q.blur}px)` : "", shadow].filter(Boolean).join(" ") || undefined;
-          return <g key={i} transform={matrix} opacity={q.a < 1 ? q.a : undefined}>
-            {item.textBg && <rect x={-q.w / 2 - pad} y={-g.size / 2 - pad} width={q.w + pad * 2} height={g.size + pad * 2} rx={item.radius ?? 0} fill={item.textBg} fillOpacity={item.bgOpacity ?? 1} />}
-            <text data-pathtext={item.id} style={{ pointerEvents: "auto", cursor: "grab", fontFamily, filter: glyphFilter }} fontWeight={weights?.get(q.i) ?? item.fontWeight ?? 800} fontStyle={(italics?.get(q.i) ?? item.italic) ? "italic" : "normal"} x={-q.w / 2} y={0}
-              fill={letterFill} stroke={item.stroke?.width ? item.stroke.color : undefined} strokeWidth={item.stroke?.width || undefined} strokeLinejoin="round">{q.ch}</text>
-            {item.underline && <rect x={-q.w / 2} y={g.size * 0.16} width={q.w} height={Math.max(1, g.size * 0.06)} fill={letterFill} filter={glyphFilter} />}
+          const glyphSize = sizes?.get(q.i) ?? q.fontSize ?? g.size;
+          const glyphFilter = [q.blur ? `blur(${q.blur}px)` : "", blurs?.get(q.i) ? `blur(${blurs.get(q.i)}px)` : "", shadow].filter(Boolean).join(" ") || undefined;
+          const glyphText = caseOfText(q.ch, textCases?.get(q.i) ?? item.textCase);
+          const isSelected = !!selected && q.i >= selected.start && q.i < selected.end;
+          const glyphOpacity = (opacities?.get(q.i) ?? 1) * q.a;
+          return <g key={i} transform={matrix} opacity={glyphOpacity < 1 ? glyphOpacity : undefined}>
+            {isSelected && <rect x={-q.w / 2 - pad / 2} y={-glyphSize * 0.65} width={q.w + pad} height={glyphSize * 1.3} rx={2} fill="var(--sel)" fillOpacity={0.3} />}
+            {item.textBg && <rect x={-q.w / 2 - pad} y={-glyphSize / 2 - pad} width={q.w + pad * 2} height={glyphSize + pad * 2} rx={item.radius ?? 0} fill={item.textBg} fillOpacity={item.bgOpacity ?? 1} />}
+            <text data-pathtext={item.id} style={{ pointerEvents: "auto", cursor: "grab", fontFamily, letterSpacing: `${letterSpacings?.get(q.i) ?? item.letterSpacing ?? -0.04}em`, filter: glyphFilter }} fontSize={glyphSize} fontWeight={weights?.get(q.i) ?? item.fontWeight ?? 800} fontStyle={(italics?.get(q.i) ?? item.italic) ? "italic" : "normal"} x={-q.w / 2} y={0}
+              fill={letterFill} stroke={item.stroke?.width ? item.stroke.color : undefined} strokeWidth={item.stroke?.width || undefined} strokeLinejoin="round">{glyphText}</text>
+            {(underlines?.get(q.i) ?? item.underline) && <rect x={-q.w / 2} y={glyphSize * 0.16} width={q.w} height={Math.max(1, glyphSize * 0.06)} fill={letterFill} filter={glyphFilter} />}
           </g>;
         })}
       </g>
@@ -423,13 +434,14 @@ const appSans = () => {
 };
 
 /** Text where selected letters have their own colour and/or font. */
-function ColoredText({ text, colors, fonts, weights, italics, offset = 0 }: { text: string; colors?: Map<number, string> | null; fonts?: Map<number, string> | null; weights?: Map<number, number> | null; italics?: Map<number, boolean> | null; offset?: number }) {
-  const runs: { s: string; c?: string; f?: string; w?: number; i?: boolean }[] = [];
+function ColoredText({ text, colors, sizes, fonts, letterSpacings, lineHeights, opacities, blurs, textCases, underlines, weights, italics, wordSpacings, selected, offset = 0 }: { text: string; colors?: Map<number, string> | null; sizes?: Map<number, number> | null; fonts?: Map<number, string> | null; letterSpacings?: Map<number, number> | null; lineHeights?: Map<number, number> | null; opacities?: Map<number, number> | null; blurs?: Map<number, number> | null; textCases?: Map<number, NonNullable<Item["textCase"]>> | null; underlines?: Map<number, boolean> | null; weights?: Map<number, number> | null; italics?: Map<number, boolean> | null; wordSpacings?: Map<number, number> | null; selected?: { start: number; end: number } | null; offset?: number }) {
+  const runs: { s: string; c?: string; z?: number; f?: string; ls?: number; lh?: number; o?: number; b?: number; tc?: NonNullable<Item["textCase"]>; u?: boolean; w?: number; i?: boolean; ws?: number; sel?: boolean }[] = [];
   [...text].forEach((ch, i) => {
-    const c = colors?.get(offset + i), f = fonts?.get(offset + i), w = weights?.get(offset + i), italic = italics?.get(offset + i), last = runs[runs.length - 1];
-    if (last && last.c === c && last.f === f && last.w === w && last.i === italic) last.s += ch; else runs.push({ s: ch, c, f, w, i: italic });
+    const at = offset + i, c = colors?.get(at), z = sizes?.get(at), f = fonts?.get(at), ls = letterSpacings?.get(at), lh = lineHeights?.get(at), o = opacities?.get(at), b = blurs?.get(at), tc = textCases?.get(at), u = underlines?.get(at), w = weights?.get(at), italic = italics?.get(at), ws = wordSpacings?.get(at), sel = !!selected && at >= selected.start && at < selected.end, last = runs[runs.length - 1];
+    if (last && last.c === c && last.z === z && last.f === f && last.ls === ls && last.lh === lh && last.o === o && last.b === b && last.tc === tc && last.u === u && last.w === w && last.i === italic && last.ws === ws && last.sel === sel) last.s += ch;
+    else runs.push({ s: ch, c, z, f, ls, lh, o, b, tc, u, w, i: italic, ws, sel });
   });
-  return <>{runs.map((r, i) => (r.c || r.f || r.w !== undefined || r.i !== undefined ? <span key={i} style={{ color: r.c, WebkitTextFillColor: r.c, fontFamily: r.f ? `"${r.f}", var(--sans)` : undefined, fontWeight: r.w, fontStyle: r.i === undefined ? undefined : r.i ? "italic" : "normal" }}>{r.s}</span> : r.s))}</>;
+  return <>{runs.map((r, i) => (r.c || r.z !== undefined || r.f || r.ls !== undefined || r.lh !== undefined || r.o !== undefined || r.b !== undefined || r.tc !== undefined || r.u !== undefined || r.w !== undefined || r.i !== undefined || r.ws !== undefined || r.sel ? <span key={i} className={r.sel ? "tselect" : undefined} style={{ color: r.c, WebkitTextFillColor: r.c, fontSize: r.z, fontFamily: r.f ? `"${r.f}", var(--sans)` : undefined, letterSpacing: r.ls === undefined ? undefined : `${r.ls}em`, lineHeight: r.lh, opacity: r.o, filter: r.b ? `blur(${r.b}px)` : undefined, textTransform: r.tc === undefined ? undefined : r.tc, textDecoration: r.u === undefined ? undefined : r.u ? "underline" : "none", wordSpacing: r.ws === undefined ? undefined : `${r.ws}em`, fontWeight: r.w, fontStyle: r.i === undefined ? undefined : r.i ? "italic" : "normal" }}>{r.s}</span> : r.s))}</>;
 }
 
 /** Text whose letters / words / lines animate one by one. Letters of a word stay together when wrapping. */
@@ -455,14 +467,16 @@ function useImageSize(url: string | undefined) {
   return url ? sizes.get(url) : undefined;
 }
 
-function AnimatedText({ item, text, local, colors, fonts, weights, italics, fill }: { item: Item; text: string; local: number; colors?: Map<number, string> | null; fonts?: Map<number, string> | null; weights?: Map<number, number> | null; italics?: Map<number, boolean> | null; fill?: LetterFill }) {
+function AnimatedText({ item, text, local, colors, sizes, fonts, letterSpacings, lineHeights, opacities, blurs, textCases, underlines, weights, italics, wordSpacings, selected, fill }: { item: Item; text: string; local: number; colors?: Map<number, string> | null; sizes?: Map<number, number> | null; fonts?: Map<number, string> | null; letterSpacings?: Map<number, number> | null; lineHeights?: Map<number, number> | null; opacities?: Map<number, number> | null; blurs?: Map<number, number> | null; textCases?: Map<number, NonNullable<Item["textCase"]>> | null; underlines?: Map<number, boolean> | null; weights?: Map<number, number> | null; italics?: Map<number, boolean> | null; wordSpacings?: Map<number, number> | null; selected?: { start: number; end: number } | null; fill?: LetterFill }) {
   const unit = textUnit(item);
   const pieces = splitPieces(text, unit);
   const n = pieces.filter((p) => p.anim).length;
   let i = -1, pos = 0;
   const one = (p: { text: string; anim: boolean }, key: number) => {
     const at = pos; pos += [...p.text].length;
-    if (!p.anim) return p.text;
+    if (!p.anim) return colors || sizes || fonts || letterSpacings || lineHeights || opacities || blurs || textCases || underlines || weights || italics || wordSpacings || selected
+      ? <ColoredText text={p.text} colors={colors} sizes={sizes} fonts={fonts} letterSpacings={letterSpacings} lineHeights={lineHeights} opacities={opacities} blurs={blurs} textCases={textCases} underlines={underlines} weights={weights} italics={italics} wordSpacings={wordSpacings} selected={selected} offset={at} />
+      : p.text;
     i++;
     const f = pieceFx(item, local, i, n, p.text);
     const own = colors?.get(at), ownFont = fonts?.get(at), ownWeight = weights?.get(at), ownItalic = italics?.get(at);
@@ -474,7 +488,7 @@ function AnimatedText({ item, text, local, colors, fonts, weights, italics, fill
         ...(fill ? { backgroundImage: fill.image, backgroundRepeat: "no-repeat", WebkitBackgroundClip: "text", backgroundClip: "text" } : {}),
         transform: `translate(${f.dx}px, ${f.dy}px) rotate(${f.r}deg) rotateY(${f.ry}deg) rotateX(${f.rx}deg) skewX(${f.sk}deg) scale(${f.s * f.sx}, ${f.s * f.sy})`,
         filter: f.blur ? `blur(${f.blur}px)` : undefined,
-      }}>{colors || fonts || weights || italics ? <ColoredText text={f.text ?? p.text} colors={colors} fonts={fonts} weights={weights} italics={italics} offset={at} /> : f.text ?? p.text}</span>
+      }}>{colors || sizes || fonts || letterSpacings || lineHeights || opacities || blurs || textCases || underlines || weights || italics || wordSpacings || selected ? <ColoredText text={f.text ?? p.text} colors={colors} sizes={sizes} fonts={fonts} letterSpacings={letterSpacings} lineHeights={lineHeights} opacities={opacities} blurs={blurs} textCases={textCases} underlines={underlines} weights={weights} italics={italics} wordSpacings={wordSpacings} selected={selected} offset={at} /> : f.text ?? p.text}</span>
     );
   };
   if (unit !== "letter") return <>{pieces.map(one)}</>;
@@ -490,19 +504,29 @@ function AnimatedText({ item, text, local, colors, fonts, weights, italics, fill
  * Text changing between two text keyframes, in place: shared letters slide from their old spot to their new one, the
  * others leave or arrive where they stand (in the chosen kind of change), and the text never spreads sideways.
  */
-function MorphText({ item, tx, colors, fonts, weights, italics }: { item: Item; tx: { morph?: MorphChar[]; from?: string; to?: string; u?: number }; colors?: Map<number, string> | null; fonts?: Map<number, string> | null; weights?: Map<number, number> | null; italics?: Map<number, boolean> | null }) {
+function MorphText({ item, tx, colors, sizes, fonts, letterSpacings, lineHeights, opacities, blurs, textCases, underlines, weights, italics, wordSpacings, selected }: { item: Item; tx: { morph?: MorphChar[]; from?: string; to?: string; u?: number }; colors?: Map<number, string> | null; sizes?: Map<number, number> | null; fonts?: Map<number, string> | null; letterSpacings?: Map<number, number> | null; lineHeights?: Map<number, number> | null; opacities?: Map<number, number> | null; blurs?: Map<number, number> | null; textCases?: Map<number, NonNullable<Item["textCase"]>> | null; underlines?: Map<number, boolean> | null; weights?: Map<number, number> | null; italics?: Map<number, boolean> | null; wordSpacings?: Map<number, number> | null; selected?: { start: number; end: number } | null }) {
   const size = item.fontSize ?? 100, lh = size * (item.lineHeight ?? 0.9), pad = item.textBg ? item.textPad ?? 24 : 0;
   const font = `${item.italic ? "italic " : ""}${item.fontWeight ?? 800} ${size}px ${item.fontFamily ? `"${item.fontFamily}", ${appSans()}` : appSans()}`;
   const L = morphLayout(tx.morph ?? [], tx.from ?? "", tx.to ?? "", tx.u ?? 0, {
     measure: measurer(font, (item.letterSpacing ?? -0.04) * size, (item.wordSpacing ?? 0) * size),
     align: item.align ?? "left", maxW: item.wrap ? Math.max(1, item.w - pad * 2) : null, caseOf: (s) => caseOfText(s, item.textCase),
   });
+  const lineHeightsByLine = Array.from({ length: L.lines }, () => item.lineHeight ?? 0.9);
+  for (const c of L.chars) {
+    const styleIndex = c.toIndex >= 0 ? c.toIndex : c.fromIndex;
+    lineHeightsByLine[c.line] = Math.max(lineHeightsByLine[c.line], lineHeights?.get(styleIndex) ?? item.lineHeight ?? 0.9);
+  }
+  const lineTops = lineHeightsByLine.map((_, i) => lineHeightsByLine.slice(0, i).reduce((sum, value) => sum + value * size, 0));
+  const totalHeight = lineHeightsByLine.reduce((sum, value) => sum + value * size, 0);
   return (
-    <span style={{ position: "relative", display: "inline-block", width: L.w, height: L.lines * lh, verticalAlign: "top" }}>
-      {L.chars.map((c, i) => c.op <= 0.001 || c.sc * c.sy <= 0.001 ? null : (
-        <span key={i} style={{ position: "absolute", left: c.x, top: c.line * lh, height: lh, lineHeight: `${lh}px`, whiteSpace: "pre", opacity: c.op < 1 ? c.op : undefined, color: colors?.get(i), fontFamily: fonts?.get(i) ? `"${fonts.get(i)}", var(--sans)` : undefined, fontWeight: weights?.get(i), fontStyle: italics?.get(i) === undefined ? undefined : italics.get(i) ? "italic" : "normal",
-          transform: c.dy || c.sc !== 1 || c.sy !== 1 ? `translateY(${c.dy}em) scale(${c.sc}, ${c.sc * c.sy})` : undefined, filter: c.blur ? `blur(${c.blur.toFixed(3)}em)` : undefined }}>{c.ch}</span>
-      ))}
+    <span style={{ position: "relative", display: "inline-block", width: L.w, height: totalHeight, verticalAlign: "top" }}>
+      {L.chars.map((c, i) => {
+        const styleIndex = c.toIndex >= 0 ? c.toIndex : c.fromIndex;
+        return c.op <= 0.001 || c.sc * c.sy <= 0.001 ? null : (
+          <span key={i} className={selected && styleIndex >= selected.start && styleIndex < selected.end ? "tselect" : undefined} style={{ position: "absolute", left: c.x, top: lineTops[c.line], height: lh, lineHeight: `${lineHeights?.get(styleIndex) ?? item.lineHeight ?? 0.9}em`, whiteSpace: "pre", opacity: (opacities?.get(styleIndex) ?? 1) * c.op, color: colors?.get(styleIndex), fontSize: sizes?.get(styleIndex), fontFamily: fonts?.get(styleIndex) ? `"${fonts.get(styleIndex)}", var(--sans)` : undefined, letterSpacing: letterSpacings?.get(styleIndex) === undefined ? undefined : `${letterSpacings.get(styleIndex)}em`, wordSpacing: wordSpacings?.get(styleIndex) === undefined ? undefined : `${wordSpacings.get(styleIndex)}em`, fontWeight: weights?.get(styleIndex), fontStyle: italics?.get(styleIndex) === undefined ? undefined : italics.get(styleIndex) ? "italic" : "normal", textTransform: textCases?.get(styleIndex) === undefined ? undefined : textCases.get(styleIndex),
+            textDecoration: underlines?.get(styleIndex) === undefined ? undefined : underlines.get(styleIndex) ? "underline" : "none", transform: c.dy || c.sc !== 1 || c.sy !== 1 ? `translateY(${c.dy}em) scale(${c.sc}, ${c.sc * c.sy})` : undefined, filter: [c.blur ? `blur(${c.blur.toFixed(3)}em)` : "", blurs?.get(styleIndex) ? `blur(${blurs.get(styleIndex)}px)` : ""].filter(Boolean).join(" ") || undefined }}>{caseOfText(c.ch, textCases?.get(styleIndex) ?? item.textCase)}</span>
+        );
+      })}
     </span>
   );
 }
@@ -599,6 +623,17 @@ function FlashGlowFilter({ id, width, height, radius, color }: { id: string; wid
 }
 
 function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selected, flashOverlay = false, glowOverlay = false }: ItemViewProps & { flashOverlay?: boolean; glowOverlay?: boolean }) {
+  const textEditorRef = useRef<HTMLSpanElement>(null);
+  const textEditSelectionRef = useRef<{ start: number; end: number } | null>(null);
+  const textSelection = useStore((state) => state.ui.textSelection);
+  const selectedChars = textSelection?.itemId === raw.id ? { start: textSelection.start, end: textSelection.end } : null;
+  useEffect(() => { textEditSelectionRef.current = null; }, [editing, raw.id]);
+  useLayoutEffect(() => {
+    const editor = textEditorRef.current;
+    if (!editing || !editor || document.activeElement === editor) return;
+    editor.focus();
+    document.getSelection()?.selectAllChildren(editor);
+  }, [editing, raw.id]);
   const videoFrame = useVideoFrame(raw.kind === "text" && raw.textFill?.kind === "video" ? raw.textFill.src : undefined, raw, raw.start + local);
   const imgSize = useImageSize(raw.kind === "text" && raw.textFill?.kind === "image" ? raw.textFill.url : undefined);
   // look and text as they are at this moment (they can have keyframes)
@@ -608,9 +643,17 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
   const mediaTarget = { itemId: item.id, w: item.w, h: item.h, mode: "editor" as const };
   const mediaFilter = ["image", "video"].includes(item.kind) ? mediaLooksFilter(item.mediaLooks, local, mediaTarget) : undefined;
   const letters = letterColors(raw, local);
+  const letterSizes = letterFontSizes(raw, local);
   const fonts = letterFonts(raw, local);
+  const letterSpacings = letterLetterSpacings(raw, local);
+  const lineHeights = letterLineHeights(raw, local);
+  const opacities = letterOpacities(raw, local);
+  const blurs = letterBlurs(raw, local);
+  const textCases = letterTextCases(raw, local);
+  const underlines = letterUnderlines(raw, local);
   const weights = letterWeights(raw, local);
   const italics = letterItalics(raw, local);
+  const wordSpacings = letterWordSpacings(raw, local);
   const { edit, setUI } = useStore.getState();
   const wipe = s.wipe;
   const wipeMask = wipe && (() => {
@@ -693,16 +736,28 @@ function ItemContents({ item: raw, s, editing, cropping, local = 0, extra, selec
           {editing ? (
             <span
               className="tspan editing" contentEditable suppressContentEditableWarning style={span}
-              ref={(el) => { if (el && document.activeElement !== el) { el.focus(); document.getSelection()?.selectAllChildren(el); } }}
+              ref={textEditorRef}
               onPointerDown={(e) => e.stopPropagation()}
+              onBeforeInput={(e) => {
+                const selection = document.getSelection();
+                if (!selection || selection.isCollapsed || !selection.rangeCount
+                  || !e.currentTarget.contains(selection.anchorNode) || !e.currentTarget.contains(selection.focusNode)) return;
+                const range = selection.getRangeAt(0), before = document.createRange();
+                before.selectNodeContents(e.currentTarget);
+                before.setEnd(range.startContainer, range.startOffset);
+                const start = before.toString().length;
+                textEditSelectionRef.current = { start, end: start + range.toString().length };
+              }}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) (e.target as HTMLElement).blur(); }}
               onBlur={(e) => {
                 const text = e.currentTarget.innerText.replace(/\n$/, "");
-                if (text !== item.text) edit((dd) => { setText(dd.items.find((x) => x.id === item.id)!, useStore.getState().t, text); });
+                if (text !== item.text) edit((dd) => { setText(dd.items.find((x) => x.id === item.id)!, useStore.getState().t, text, 0.02, textEditSelectionRef.current ?? undefined); });
+                textEditSelectionRef.current = null;
+                if (!(e.relatedTarget as HTMLElement | null)?.closest(".pop, .cmenu, .fbar, .pmenu")) setUI({ textSelection: null });
                 setUI({ editingText: null });
               }}
             >{item.text}</span>
-          ) : <span className="tspan" style={span}>{tx.morph ? <MorphText item={item} tx={tx} colors={letters} fonts={fonts} weights={weights} italics={italics} /> : textAnimOf(item) ? <AnimatedText item={item} text={revealed(item.text ?? "", s.reveal)} local={local} colors={letters} fonts={fonts} weights={weights} italics={italics} fill={letterFill} /> : letters || fonts || weights || italics ? <ColoredText text={revealed(item.text ?? "", s.reveal)} colors={letters} fonts={fonts} weights={weights} italics={italics} /> : revealed(item.text ?? "", s.reveal) || " "}</span>}
+          ) : <span className="tspan" style={span}>{tx.morph ? <MorphText item={item} tx={tx} colors={letters} sizes={letterSizes} fonts={fonts} letterSpacings={letterSpacings} lineHeights={lineHeights} opacities={opacities} blurs={blurs} textCases={textCases} underlines={underlines} weights={weights} italics={italics} wordSpacings={wordSpacings} selected={selectedChars} /> : textAnimOf(item) ? <AnimatedText item={item} text={revealed(item.text ?? "", s.reveal)} local={local} colors={letters} sizes={letterSizes} fonts={fonts} letterSpacings={letterSpacings} lineHeights={lineHeights} opacities={opacities} blurs={blurs} textCases={textCases} underlines={underlines} weights={weights} italics={italics} wordSpacings={wordSpacings} selected={selectedChars} fill={letterFill} /> : letters || letterSizes || fonts || letterSpacings || lineHeights || opacities || blurs || textCases || underlines || weights || italics || wordSpacings || selectedChars ? <ColoredText text={revealed(item.text ?? "", s.reveal)} colors={letters} sizes={letterSizes} fonts={fonts} letterSpacings={letterSpacings} lineHeights={lineHeights} opacities={opacities} blurs={blurs} textCases={textCases} underlines={underlines} weights={weights} italics={italics} wordSpacings={wordSpacings} selected={selectedChars} /> : revealed(item.text ?? "", s.reveal) || " "}</span>}
         </div>
       </div>
     );
@@ -1965,7 +2020,7 @@ export function Viewer() {
                   <TextMaskDefs project={project} item={it} s={s} t={tt} />
                   <ItemView item={viewItem} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} selected={it.id === selected && ui.multi.length < 2} extra={{ clipPath: clip, ...(textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
                   {path && <>
-                    <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} />
+                    <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} selected={ui.textSelection?.itemId === it.id ? ui.textSelection : null} />
                     {!!s.whiteFlash && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} flashOverlay />}
                     {!!s.whiteFlashGlow && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} glowOverlay />}
                   </>}

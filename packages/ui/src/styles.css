@@ -411,6 +411,8 @@ button.chip:hover { color: var(--ink); }
 /* self-sizing text box */
 .obj .tbox { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; }
 .obj .tspan.editing { outline: 3px dashed var(--sel); outline-offset: 8px; cursor: text; user-select: text; -webkit-user-select: text; caret-color: var(--sel); }
+.obj .tspan.editing::selection, .obj .tspan.editing *::selection { background: color-mix(in srgb, var(--sel) 58%, transparent); }
+.obj .tspan .tselect { background: color-mix(in srgb, var(--sel) 28%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--sel) 46%, transparent); border-radius: 2px; }
 /* nothing on the page gets text-highlighted while dragging, sliding or scrubbing */
 .mo, .mo *:not(input):not(textarea):not([contenteditable]) { -webkit-user-select: none; user-select: none; }
 .mo [contenteditable] { -webkit-user-select: text; user-select: text; }
@@ -1297,7 +1299,7 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 .ib:disabled { opacity: .35; cursor: default; }
 
 /* right-click: mask with an item already on the canvas */
-.cmenu { max-height: calc(100vh - 16px); overflow-y: auto; }
+.cmenu { max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; }
 .cm-masks { margin: 0 0 2px 10px; padding-left: 4px; box-shadow: inset 1px 0 0 var(--line); max-height: 180px; overflow-y: auto; }
 .cm-masks .cm-row { height: 26px; font-size: 12px; }
 .cm-empty { display: block; padding: 6px 8px; font: 500 11px var(--sans); color: var(--ink-3); }

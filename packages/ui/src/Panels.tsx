@@ -306,7 +306,7 @@ export function Rail() {
       {touch && !stacked && <><TouchMods /><hr /></>}
       <SelectHand />
       {/* phones: the blade (cut a clip where you tap it) lives here; tap again to put it away */}
-      {stacked && <button className={"ib" + (blade ? " on" : "")} title="Blade: tap a clip to cut it there (B)" aria-label="Blade" onClick={() => useStore.getState().setUI({ tool: blade ? "select" : "blade", hand: false })}><Icon name="scissors" /></button>}
+      {stacked && <button className={"ib" + (blade ? " on" : "")} title="Blade: tap a clip to cut it there" aria-label="Blade" onClick={() => useStore.getState().setUI({ tool: blade ? "select" : "blade", hand: false })}><Icon name="scissors" /></button>}
       <hr />
       <ShapePicker />
       <button className={"ib" + (lineTool === "line" ? " on" : "")} title="Line: click to place the first node, then use + to add nodes" aria-label="Draw a straight line" onClick={() => useStore.getState().setUI({ lineTool: lineTool === "line" ? null : "line" })}><Icon name="line" /></button>

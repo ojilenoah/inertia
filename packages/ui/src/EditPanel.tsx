@@ -4,7 +4,7 @@ import { anim } from "./anim";
 import type { Background, BentoRegion, BentoSpec, Bezier, Ease, EaseName, InOutKind, Item, ItemAnim, ItemSceneLook, ItemSceneLookKind, LoopKind, Prop, SceneEffectKind, TextAnimKind, TextLoopKind, TextUnit, Track } from "@moshion/engine";
 import { itemsInGroup, baseColorAt, bgStateAt, setBaseColor, setBgState, itemState, amountAt, fxAmountAt, onKeyframe, setCanvasFxAmount, setFxAmount, setLookAmount, linePathShape, moveGroupLayer } from "@moshion/engine";
 import { askConfirm } from "./Confirm";
-import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeColorAt, rangeFontAt, rangeItalicAt, rangeWeightAt, setColor, setNum, setRangeColor, setRangeFont, setRangeItalic, setRangeWeight } from "@moshion/engine";
+import { ITEM_FX, colorAt, itemFxOpt, numAt, rangeBlurAt, rangeColorAt, rangeFontAt, rangeFontSizeAt, rangeItalicAt, rangeLetterSpacingAt, rangeLineHeightAt, rangeOpacityAt, rangeTextCaseAt, rangeUnderlineAt, rangeWeightAt, rangeWordSpacingAt, setColor, setNum, setRangeBlur, setRangeColor, setRangeFont, setRangeFontSize, setRangeItalic, setRangeLetterSpacing, setRangeLineHeight, setRangeOpacity, setRangeTextCase, setRangeUnderline, setRangeWeight, setRangeWordSpacing } from "@moshion/engine";
 import type { ItemFx } from "@moshion/engine";
 import { motionTimes, rowBelow, rowFree } from "@moshion/engine";
 import { bentoAt, removeBentoDivider, setBento, SHAPES_LIST, motionBlocks, setShape, shapeAt, strokeFor } from "@moshion/engine";
@@ -38,7 +38,7 @@ import { VIDEO_LAB_EFFECTS } from "./videoEffectsLab";
 import { PARTICLE_DEFAULTS } from "@moshion/engine";
 import type { ParticleSpec } from "@moshion/engine";
 import { findBeats } from "./waveform";
-import { CONTAINER_KINDS, moveInside, placeImageInside, placeNewInside, placeVideoInside, takeOut } from "./inside";
+import { moveInside, placeImageInside, placeNewInside, placeVideoInside, takeOut } from "./inside";
 import { Icon } from "./Icon";
 import { TrackBody } from "./TrackPanel";
 import { Fader } from "./Fader";
@@ -139,11 +139,13 @@ const SW = ["#000000", "#FFFFFF", "#E0571A", "#F4C400", "#3A5BFF", "#7B4DFF", "#
 
 const SECTIONS: { id: PanelSection; label: string; icon: string; when?: (it: Item, grouped: boolean) => boolean }[] = [
   { id: "animate", label: "Animate: in, out & throughout", icon: "anim" },
+  { id: "duration", label: "Duration", icon: "duration", when: (it) => it.kind !== "video" && it.kind !== "audio" },
   { id: "text", label: "Text", icon: "type", when: (it) => it.kind === "text" || !!it.text },
   { id: "shape", label: "Shape", icon: "shapes", when: (it) => ["shape", "rect", "ellipse", "star"].includes(it.kind) && !it.line?.closed && !it.baked },
   { id: "bento", label: "Bento grid", icon: "grid", when: (it) => it.kind === "bento" },
   { id: "line", label: "Line", icon: "line", when: (it) => it.kind === "line" || !!it.line },
   { id: "fill", label: "Fill & border", icon: "frame", when: (it) => !it.baked && !["text", "line", "chart", "particles", "bento", "model"].includes(it.kind) },
+  { id: "frame", label: "Frame", icon: "frame", when: (it) => !!it.frame },
   { id: "transform", label: "Position, size & 3D", icon: "cube" },
   { id: "effects", label: "Effects, opacity & blend", icon: "sparkle" },
   { id: "layer", label: "Layer", icon: "layers" },
@@ -156,13 +158,14 @@ const SECTIONS: { id: PanelSection; label: string; icon: string; when?: (it: Ite
   { id: "particles", label: "Particles", icon: "sparkle", when: (it) => it.kind === "particles" },
 ];
 /** A motion clip only has its path and keyframes. */
-const MOTION_SECTIONS: PanelSection[] = ["motion", "transform"];
+const MOTION_SECTIONS: PanelSection[] = ["motion", "transform", "duration"];
+const FRAME_SHAPE_KINDS: string[] = ["shape", "rect", "ellipse", "star"];
 
 /** The settings cards an item has (for the floating bar and the canvas right-click menu). */
-export function sectionsFor(item: Item, grouped: boolean) {
+export function sectionsFor(item: Item, grouped: boolean, mainCameraTrackId?: string) {
   if (item.kind === "audio") return SECTIONS.filter((x) => x.id === "media");
-  if (item.kind === "camera") return SECTIONS.filter((x) => x.id === "transform");
-  if (item.kind === "effect") return SECTIONS.filter((x) => x.id === "effects");
+  if (item.kind === "camera") return SECTIONS.filter((x) => x.id === "transform" || (x.id === "duration" && item.trackId !== mainCameraTrackId));
+  if (item.kind === "effect") return SECTIONS.filter((x) => x.id === "effects" || x.id === "duration");
   return SECTIONS.filter((x) => (item.kind === "motion" ? MOTION_SECTIONS.includes(x.id) : !x.when || x.when(item, grouped)));
 }
 
@@ -179,7 +182,7 @@ export function TrackBar() {
   const item = project.items.find((i) => i.id === selected);
   const grouped = item ? !!groupOf(project, item) : false;
   const group = !item && selGroup ? project.tracks.find((t) => t.id === selGroup && t.kind === "group") : undefined;
-  const secs = item ? sectionsFor(item, grouped) : group ? [
+  const secs = item ? sectionsFor(item, grouped, project.tracks.find((track) => track.name === "Camera")?.id) : group ? [
     { id: "transform" as PanelSection, label: "Transform the whole group", icon: "move" },
     { id: "effects" as PanelSection, label: "Effects, opacity & blend", icon: "sparkle" },
     { id: "layer" as PanelSection, label: "Layer", icon: "layers" },
@@ -276,9 +279,11 @@ export function TrackBar() {
           onClick={(e) => {
             const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
             const open = panel?.section === sec.id && (panel.itemId ?? panel.trackId) === tid;
-            const anchor = { top: r.top, bottom: r.bottom };
-            const y = r.top;
-            st().setUI({ panel: open ? null : item ? { section: sec.id, itemId: item.id, x: r.left + r.width / 2, y, anchor } : { section: sec.id, itemId: null, trackId: group!.id, x: r.left + r.width / 2, y, anchor } });
+            const clip = document.querySelector<HTMLElement>(`.clip[data-item="${CSS.escape(tid)}"]`)?.getBoundingClientRect();
+            const anchor = clip?.height ? { top: clip.top, bottom: clip.bottom } : { top: r.top, bottom: r.bottom };
+            const x = clip?.width ? clip.left + clip.width / 2 : r.left + r.width / 2;
+            const y = anchor.top;
+            st().setUI({ panel: open ? null : item ? { section: sec.id, itemId: item.id, x, y, anchor } : { section: sec.id, itemId: null, trackId: group!.id, x, y, anchor } });
           }}
         ><Icon name={sec.icon} /></button>
       ))}
@@ -458,6 +463,12 @@ function ItemFxSection({ item, group, canvas }: { item?: Item; group?: Track; ca
 /** Selected-letter styles follow the item's keyframes when present. */
 type TextRangeSelection = { start: number; end: number };
 
+function setCanvasTextSelection(selection: { itemId: string; start: number; end: number } | null) {
+  const current = useStore.getState().ui.textSelection;
+  if (current?.itemId === selection?.itemId && current?.start === selection?.start && current?.end === selection?.end) return;
+  useStore.getState().setUI({ textSelection: selection });
+}
+
 function ensureTextRange(item: Item, selection: TextRangeSelection) {
   let range = item.textRanges?.find((r) => r.start === selection.start && r.end === selection.end);
   if (!range) {
@@ -471,6 +482,17 @@ function LetterStyles({ item, local, selection }: { item: Item; local: number; s
   const { edit, toast } = st();
   const ranges = item.textRanges ?? [];
   const text = textAt(item, local).text;
+  const selectedRange = selection && ranges.find((r) => r.start === selection.start && r.end === selection.end);
+  const selectedFontSize = selectedRange ? rangeFontSizeAt(selectedRange, local, item.fontSize ?? 100) : item.fontSize ?? 100;
+  const selectedLetterSpacing = selectedRange ? rangeLetterSpacingAt(selectedRange, local, item.letterSpacing ?? -0.04) : item.letterSpacing ?? -0.04;
+  const selectedWordSpacing = selectedRange ? rangeWordSpacingAt(selectedRange, local, item.wordSpacing ?? 0) : item.wordSpacing ?? 0;
+  const updateSelection = (update: (it: Item, rangeId: string) => void) => {
+    if (!selection) return;
+    edit((d) => {
+      const it = d.items.find((q) => q.id === item.id);
+      if (it) update(it, ensureTextRange(it, selection));
+    }, false);
+  };
   const addFromSelection = (kind: "color" | "font" | "bold" | "italic", color?: string) => {
     if (!selection || selection.end <= selection.start) { toast("Select some letters in the text box or on the canvas first"); return; }
     edit((d) => {
@@ -493,12 +515,20 @@ function LetterStyles({ item, local, selection }: { item: Item; local: number; s
         <button className="chip" title="Make the selected letters bold" onClick={() => addFromSelection("bold")}><strong>B</strong></button>
         <button className="chip" title="Italicize the selected letters" onClick={() => addFromSelection("italic")}><em>I</em></button>
       </div>
-      {selection && <div className="lcrow"><span className="lcpreview sel">Selected: “{text.slice(selection.start, selection.end)}”</span></div>}
+      {selection && <>
+        <div className="lcrow"><span className="lcpreview sel">Selected: “{text.slice(selection.start, selection.end)}”</span></div>
+        <Row label="Selected size"><Slider value={selectedFontSize} min={8} max={600} fmt={(v) => `${Math.round(v)} px`} onChange={(v) => updateSelection((it, id) => setRangeFontSize(it, id, st().t, v))} /></Row>
+        <Row label="Selected letters"><Slider value={selectedLetterSpacing} min={-0.2} max={0.6} step={0.005} fmt={(v) => v.toFixed(2)} onChange={(v) => updateSelection((it, id) => setRangeLetterSpacing(it, id, st().t, v))} /></Row>
+        <Row label="Selected words"><Slider value={selectedWordSpacing} min={-0.3} max={2} step={0.01} fmt={(v) => v.toFixed(2)} onChange={(v) => updateSelection((it, id) => setRangeWordSpacing(it, id, st().t, v))} /></Row>
+      </>}
       {ranges.map((rg) => (
         <div key={rg.id} className="lcrow">
           <span className="lcpreview" style={{
             color: rg.color !== undefined || rg.keys?.length ? rangeColorAt(rg, local, item.color ?? "#111111") : undefined,
             fontFamily: rg.fontFamily !== undefined || rg.fontKeys?.length ? `"${rangeFontAt(rg, local, item.fontFamily ?? "Geist")}"` : undefined,
+            fontSize: rg.fontSize !== undefined || rg.fontSizeKeys?.length ? rangeFontSizeAt(rg, local, item.fontSize ?? 100) : undefined,
+            letterSpacing: rg.letterSpacing !== undefined || rg.letterSpacingKeys?.length ? `${rangeLetterSpacingAt(rg, local, item.letterSpacing ?? -0.04)}em` : undefined,
+            wordSpacing: rg.wordSpacing !== undefined || rg.wordSpacingKeys?.length ? `${rangeWordSpacingAt(rg, local, item.wordSpacing ?? 0)}em` : undefined,
             fontWeight: rg.fontWeight !== undefined || rg.fontWeightKeys?.length ? rangeWeightAt(rg, local, item.fontWeight ?? 800) : undefined,
             fontStyle: rg.italic !== undefined || rg.italicKeys?.length ? rangeItalicAt(rg, local, item.italic ?? false) ? "italic" : "normal" : undefined,
           }}>“{text.slice(rg.start, rg.end) || "…"}”</span>
@@ -1041,11 +1071,14 @@ export function EditPanel() {
   const t = useStore((x) => x.t);
   const bentoRegionId = useStore((x) => x.ui.bentoRegion);
   const graph = useStore((x) => x.ui.graph);
+  const editingText = useStore((x) => x.ui.editingText);
   const ref = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [animTab, setAnimTab] = useState<"in" | "out" | "loop" | "change">("in");
-  const [textTab, setTextTab] = useState<"type" | "fonts" | "colour" | "box" | "tricks">("type");
-  const [textSelection, setTextSelection] = useState<{ itemId: string; start: number; end: number } | null>(null);
+  const [textTab, setTextTab] = useState<"type" | "fonts" | "colour" | "box" | "effects">("type");
+  const [replaceText, setReplaceText] = useState("");
+  const textSelection = useStore((x) => x.ui.textSelection);
+  const textEditSelectionRef = useRef<{ start: number; end: number } | null>(null);
   // Position card: position & size | 3D · Effects card: effects | opacity & blend
   const [posTab, setPosTab] = useState<"pos" | "3d" | "pin">("pos");
   const [fxTab, setFxTab] = useState<"fx" | "blend">(panel?.section === "opacity" ? "blend" : "fx");
@@ -1057,33 +1090,41 @@ export function EditPanel() {
   const { setUI, edit, toast, select } = st();
 
   useEffect(() => { setDrag(null); }, [panel?.section, panel?.itemId, panel?.trackId]);
-  useEffect(() => { setTextSelection(null); }, [panel?.itemId]);
+  useEffect(() => { textEditSelectionRef.current = null; }, [panel?.itemId]);
   useEffect(() => {
-    const itemId = panel?.section === "text" ? panel.itemId : null;
+    if (textSelection && panel?.itemId && textSelection.itemId !== panel.itemId) setCanvasTextSelection(null);
+  }, [panel?.itemId, textSelection]);
+  useEffect(() => {
+    const itemId = panel?.section === "text" ? panel.itemId : editingText;
     if (!itemId) return;
     const capture = () => {
       const textarea = ref.current?.querySelector<HTMLTextAreaElement>("textarea.ptext");
-      if (textarea && document.activeElement === textarea && textarea.selectionEnd > textarea.selectionStart) {
-        const start = textarea.selectionStart, end = textarea.selectionEnd;
-        setTextSelection((previous) => previous?.itemId === itemId && previous.start === start && previous.end === end
-          ? previous : { itemId, start, end });
+      if (textarea && document.activeElement === textarea) {
+        if (textarea.selectionEnd > textarea.selectionStart) {
+          const start = textarea.selectionStart, end = textarea.selectionEnd;
+          setCanvasTextSelection({ itemId, start, end });
+        } else if (useStore.getState().ui.textSelection?.itemId === itemId) setCanvasTextSelection(null);
         return;
       }
       const editor = document.querySelector<HTMLElement>(`.obj[data-id="${CSS.escape(itemId)}"] .tspan.editing`);
       const selection = document.getSelection();
-      if (!editor || !selection || selection.isCollapsed || !editor.contains(selection.anchorNode) || !editor.contains(selection.focusNode)) return;
+      if (!editor || !selection) return;
+      if (selection.isCollapsed) {
+        if (document.activeElement === editor && useStore.getState().ui.textSelection?.itemId === itemId) setCanvasTextSelection(null);
+        return;
+      }
+      if (!editor.contains(selection.anchorNode) || !editor.contains(selection.focusNode)) return;
       const selected = selection.getRangeAt(0);
       const before = document.createRange();
       before.selectNodeContents(editor);
       before.setEnd(selected.startContainer, selected.startOffset);
       const start = before.toString().length, end = start + selected.toString().length;
       if (end <= start) return;
-      setTextSelection((previous) => previous?.itemId === itemId && previous.start === start && previous.end === end
-        ? previous : { itemId, start, end });
+      setCanvasTextSelection({ itemId, start, end });
     };
     document.addEventListener("selectionchange", capture);
     return () => document.removeEventListener("selectionchange", capture);
-  }, [panel?.section, panel?.itemId]);
+  }, [panel?.section, panel?.itemId, editingText]);
   useEffect(() => { setUI({ bentoRegion: null }); }, [panel?.itemId]);
   // the canvas preview only runs while the Animate card is open for that item
   useEffect(() => {
@@ -1100,7 +1141,7 @@ export function EditPanel() {
       if (clickedObject?.dataset.id) {
         const next = project.items.find((candidate) => candidate.id === clickedObject.dataset.id);
         if (next && next.id !== panel.itemId) {
-          if (sectionsFor(next, !!groupOf(project, next)).some((section) => section.id === panel.section)) {
+          if (sectionsFor(next, !!groupOf(project, next), project.tracks.find((track) => track.name === "Camera")?.id).some((section) => section.id === panel.section)) {
             setUI({ panel: { ...panel, itemId: next.id, trackId: undefined }, ctx: null });
           } else {
             setUI({ panel: null, ctx: { x: e.clientX, y: e.clientY, itemId: next.id } });
@@ -1124,109 +1165,55 @@ export function EditPanel() {
   const selectedTextRange = inlineSelection
     ? item?.textRanges?.find((r) => r.start === inlineSelection.start && r.end === inlineSelection.end)
     : undefined;
+  useEffect(() => { setReplaceText(""); }, [panel?.itemId, inlineSelection?.start, inlineSelection?.end]);
   const group = panel?.trackId ? project.tracks.find((x) => x.id === panel.trackId) : undefined;
   const W = panel?.section === "text" ? 380 : 340;
-  const [h, setH] = useState(300);
   const stacked = useStacked();
-  const frozen = useRef<{ key: string; x: number; top: number; bottom: number; upper: boolean } | null>(null);
-  const measureHeight = (el: HTMLElement) => {
-    const body = el.querySelector<HTMLElement>(".popbody");
-    return el.scrollHeight + (body ? Math.max(0, body.scrollHeight - body.clientHeight) : 0);
-  };
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const next = measureHeight(el);
-    if (Math.abs(next - h) > 2) setH(next);
-  });
-  // whatever changes its size (a tab, a section opening, a picture loading): measured again, so it's placed again
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => {
-      const next = measureHeight(el);
-      setH((v) => (Math.abs(next - v) > 2 ? next : v));
-    });
-    ro.observe(el); [...el.children].forEach((c) => ro.observe(c));
-    const body = el.querySelector<HTMLElement>(".popbody");
-    if (body) [...body.children].forEach((c) => ro.observe(c));
-    return () => ro.disconnect();
-  });
   const fit = (v: number, size: number, max: number) => Math.min(Math.max(8, v), Math.max(8, max - size - 8));
-  // an item's card sits beside the item on the canvas (never on top of it) and always fits on screen, scrolling inside if tall
-  const objEl = panel?.itemId ? document.querySelector<HTMLElement>(`.world .obj[data-id="${panel.itemId}"]`) : null;
-  const objR = objEl?.getBoundingClientRect();
-  const besideItem = !!objR && objR.width > 0 && objR.right > 0 && objR.left < innerWidth && objR.bottom > 0 && objR.top < innerHeight;
   const anc = panel?.anchor;
-  const pkey = panel ? `${panel.section}|${panel.itemId}|${panel.trackId}|${panel.x}|${panel.y}|${innerWidth}|${innerHeight}` : "";
-  let maxH: number, x: number, y: number, above = true;
+  const maxPanelHeight = Math.min(480, innerHeight - 16);
+  let maxH: number, x: number, y: number, above = false;
   if (drag) {
-    maxH = innerHeight - 16; x = fit(drag.x, W, innerWidth); y = fit(drag.y, Math.min(h, maxH), innerHeight);
+    maxH = maxPanelHeight; x = fit(drag.x, W, innerWidth); y = fit(drag.y, maxH, innerHeight);
   } else if (anc) {
-    const roomAbove = anc.top - 16;
-    above = roomAbove >= Math.min(h, innerHeight - anc.bottom - 16); // whichever side has more room
-    maxH = above ? roomAbove : innerHeight - anc.bottom - 16;
-    x = fit(panel ? panel.x - W / 2 : 0, W, innerWidth);
-    y = above ? anc.top - 8 - Math.min(h, maxH) : anc.bottom + 8;
-  } else if (besideItem && objR && !panel?.fromMenu) {
-    // right under the item, or right over it when there's more room there (never on top of it); worked out once
-    // when the card opens, so it doesn't follow the item around while it plays
-    let f = frozen.current;
-    if (!f || f.key !== pkey) {
-      const sb = document.querySelector(".selbox")?.getBoundingClientRect();
-      const top = Math.min(objR.top, sb && sb.width ? sb.top : Infinity), bottom = Math.max(objR.bottom, sb && sb.width ? sb.bottom : -Infinity);
-      const below = Math.max(0, innerHeight - bottom - 18), over = Math.max(0, top - 18);
-      f = frozen.current = { key: pkey, x: objR.left + objR.width / 2, top, bottom, upper: over > below };
-    }
-    above = f.upper;
-    maxH = Math.max(0, Math.min(innerHeight - 16, above ? f.top - 18 : innerHeight - f.bottom - 18));
-    const cw = Math.min(W, innerWidth - 16), shown = Math.min(h, maxH);
-    x = fit(f.x - cw / 2, cw, innerWidth);
-    y = above ? Math.max(8, f.top - 10 - shown) : Math.min(f.bottom + 10, innerHeight - 8 - shown);
+    const roomBelow = Math.max(0, innerHeight - anc.bottom - 8);
+    const roomAbove = Math.max(0, anc.top - 8);
+    above = roomBelow < maxPanelHeight && roomAbove > roomBelow;
+    maxH = Math.min(maxPanelHeight, above ? roomAbove : roomBelow);
+    const width = Math.min(W, innerWidth - 16);
+    x = fit(panel ? panel.x - width / 2 : 0, width, innerWidth);
+    y = above ? anc.top - 8 - maxH : anc.bottom + 8;
   } else {
-    maxH = innerHeight - 16; x = fit(panel ? panel.x - W / 2 : 0, W, innerWidth); y = fit(panel ? panel.y : 0, Math.min(h, maxH), innerHeight);
+    maxH = maxPanelHeight;
+    const width = Math.min(W, innerWidth - 16);
+    x = fit(panel ? panel.x - width / 2 : 0, width, innerWidth);
+    y = fit(panel ? panel.y : 0, maxH, innerHeight);
   }
-  // phones: the card is a sheet over the tracks, right under the video, so the item being edited stays in sight
-  // a card about a canvas item is placed by the item (above), on phones too
-  const byItem = !drag && !anc && besideItem && !panel?.fromMenu;
-  const atMenu = !drag && !byItem && !!panel?.fromMenu;
-  // opened from the floating bar over the item: the card sits right above that bar (below it if there's no room)
-  const atBar = stacked && !drag && !atMenu && !!panel?.anchor;
-  const sheet = stacked && !drag && !atMenu && !atBar && !byItem;
-  let cardW = byItem ? Math.min(W, innerWidth - 16) : W;
-  if (atBar && panel?.anchor) {
-    const a = panel.anchor, room = a.top - 14;
-    cardW = Math.min(W, innerWidth - 16);
-    x = fit(panel.x - cardW / 2, cardW, innerWidth);
-    if (room >= 180) { above = true; maxH = room; y = a.top - 6 - Math.min(h, maxH); }
-    else { above = false; maxH = Math.max(160, innerHeight - a.bottom - 14); y = a.bottom + 6; }
-  }
-  if (atMenu && panel) {
-    // Open from the item's popup menu at the menu's position on both desktop and phones.
-    cardW = Math.min(W, innerWidth - 16); maxH = innerHeight - 16; above = false;
-    x = fit(panel.x, cardW, innerWidth); y = fit(panel.y, Math.min(h, maxH), innerHeight);
-  }
+  const sheet = stacked && !drag && !anc;
+  let cardW = Math.min(W, innerWidth - 16);
   if (sheet) {
     const vb = document.querySelector(".ws .viewer")?.getBoundingClientRect().bottom ?? innerHeight * 0.55;
     // inside the app's area (it stops short of the phone's status and navigation bars)
     const mo = document.querySelector(".mo")?.getBoundingClientRect() ?? { left: 0, width: innerWidth, bottom: innerHeight };
-    x = mo.left + 4; cardW = mo.width - 8; y = Math.round(vb + 4); maxH = Math.max(160, mo.bottom - y - 4); above = false;
+    x = mo.left + 4; cardW = mo.width - 8; y = Math.round(vb + 4); maxH = Math.max(0, Math.min(maxPanelHeight, mo.bottom - y - 4)); above = false;
   }
   // phones: a card is full width, as tall as what's in it (up to the top of the app), and its bottom edge rests just
   // above the item's clip in its track (the background's card: on the background clip)
-  if (stacked && !drag && !atMenu && panel) {
+  if (stacked && !drag && !anc && panel) {
     const mo = document.querySelector(".mo")?.getBoundingClientRect() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
     // on the item's own clip in its track (the background's card: on the background clip); else on the bar it came from
-    const clipTop = (panel.section === "scene" ? document.querySelector(".cvseg") : panel.itemId ? document.querySelector(`.clip[data-item="${panel.itemId}"]`) : null)?.getBoundingClientRect().top;
-    const raw = clipTop != null && clipTop > 0 ? clipTop : atBar && panel.anchor ? panel.anchor.top : undefined;
+    const clipSelector = panel.section === "scene"
+      ? panel.bgId ? `.cvseg[data-cv="${CSS.escape(panel.bgId)}"]` : panel.canvas ? '.cvseg[data-cv=""]' : ".cvseg"
+      : panel.itemId ? `.clip[data-item="${CSS.escape(panel.itemId)}"]` : null;
+    const clipTop = (clipSelector ? document.querySelector(clipSelector) : null)?.getBoundingClientRect().top;
+    const raw = clipTop != null && clipTop > 0 ? clipTop : undefined;
     // a clip scrolled off the bottom of the screen: the card stops at the bottom instead
     const from = raw == null ? undefined : Math.min(raw, mo.top + mo.height - 4);
     if (from != null && from - mo.top > 200) {
       above = true;
       const gap = panel.section === "scene" ? 0 : 6; // the canvas card sits right on the canvas clip
-      maxH = Math.round(from - gap - (mo.top + 6));
-      const el = ref.current, edge = el ? el.getBoundingClientRect().height - el.clientHeight : 2; // its border
-      y = from - gap - Math.min(h + edge, maxH);
+      maxH = Math.min(maxPanelHeight, Math.round(from - gap - (mo.top + 6)));
+      y = from - gap - maxH;
       x = mo.left + 4; cardW = mo.width - 8;
     }
   }
@@ -1244,6 +1231,14 @@ export function EditPanel() {
     if (id && atPickedKeys(id, one, commit)) return;
     edit((d) => { const it = d.items.find((q) => q.id === id); if (it) fn(it); }, commit);
   };
+  const setItemDuration = (duration: number) => edit((d) => {
+    const clip = d.items.find((candidate) => candidate.id === id);
+    if (!clip || clip.kind === "video" || clip.kind === "audio") return;
+    clip.end = clip.start + Math.max(0.1, duration);
+    if (!rowFree(d, clip.trackId, clip.start, clip.end, clip.id)) {
+      clip.trackId = rowBelow(d, clip.trackId, clip.start, clip.end, clip.id);
+    }
+  });
   const withInlineTextRange = (it: Item, updateRange: (rangeId: string) => void, updateItem: () => void) => {
     if (!inlineSelection) { updateItem(); return; }
     updateRange(ensureTextRange(it, inlineSelection));
@@ -1264,7 +1259,7 @@ export function EditPanel() {
   );
 
   const titles: Record<PanelSection, string> = {
-    animate: "Animate", text: "Text", fill: "Fill & border", transform: "Position, size & 3D", rotate: "Position, size & 3D", motion: "Motion path", shape: "Shape", bento: "Bento grid", line: "Line", opacity: "Opacity & blend",
+    animate: "Animate", duration: "Duration", frame: "Frame", text: "Text", fill: "Fill & border", transform: "Position, size & 3D", rotate: "Position, size & 3D", motion: "Motion path", shape: "Shape", bento: "Bento grid", line: "Line", opacity: "Opacity & blend",
     effects: "Effects", keys: "Keyframes", layer: "Layer", group: "Group", scene: "Canvas", media: "Sound & speed", chart: "Chart", particles: "Particles", mask: "Mask", track: "Motion tracking",
   };
 
@@ -1370,12 +1365,14 @@ export function EditPanel() {
         path={<>{followPath()}{canRide(item) && <RunAlong item={item} />}</>} />
     );
     switch (panel.section) {
+      case "duration":
+        return <Row label="Duration"><Num value={item.end - item.start} step={0.05} fmt={(v) => `${v.toFixed(2)}s`} parse={(v) => v} onChange={setItemDuration} /></Row>;
       case "animate": {
         const A: ItemAnim = item.anim ?? {};
         const life = item.end - item.start;
         const isText = item.kind === "text";
         const setA = (fn: (a: ItemAnim) => void, commit = true) => setF((it) => { it.anim = JSON.parse(JSON.stringify(it.anim ?? {})); fn(it.anim!); }, commit);
-        const hasNeonPreset = ["shape", "rect", "ellipse", "star", "line"].includes(item.kind);
+        const hasNeonPreset = ["shape", "rect", "ellipse", "star", "line", "model"].includes(item.kind);
         const hasVisibleShape = !["audio", "motion", "camera"].includes(item.kind);
         const kinds = (Object.keys(IN_OUT_LABEL) as InOutKind[]).filter((k) => (k !== "typewriter" || isText) && (k !== "draw" || item.kind === "line" || item.kind === "bento") && (k !== "neon" || hasNeonPreset) && (k !== "whiteFlash" || hasVisibleShape));
         const tkinds = Object.keys(TEXT_ANIM_LABEL) as TextAnimKind[];
@@ -1458,7 +1455,7 @@ export function EditPanel() {
             {animTab === "change" && isText && <>
             <div className="mpick" role="radiogroup" aria-label="How the text changes">
               {TEXT_MORPHS.map(([k, l, tip]) => (
-                <button key={k} role="radio" aria-checked={(item.textMorph ?? "smooth") === k} className={(item.textMorph ?? "smooth") === k ? "on" : ""} title={tip}
+                <button key={k} role="radio" aria-checked={(item.textMorph === "blur" ? "blur" : "fade") === k} className={(item.textMorph === "blur" ? "blur" : "fade") === k ? "on" : ""} title={tip}
                   onClick={() => { setF((it) => { if (k === "smooth") delete it.textMorph; else it.textMorph = k; }); previewMorph(item.id, k); }}>
                   <MorphSample kind={k} />{l}
                 </button>
@@ -1640,21 +1637,50 @@ export function EditPanel() {
         const sh = item.textShadow;
         const grad = item.textGradient;
         void sh;
+        const replaceSelectedText = () => {
+          if (!inlineSelection) return;
+          const replacement = replaceText, start = inlineSelection.start;
+          setF((it) => {
+            const current = textAt(it, st().t - it.start).text;
+            setText(it, st().t, current.slice(0, start) + replacement + current.slice(inlineSelection.end), 0.02, inlineSelection);
+          });
+          setUI({ textSelection: replacement ? { itemId: item.id, start, end: start + replacement.length } : null });
+          setReplaceText("");
+        };
         return (
           <>
             <textarea className="ptext" value={textAt(item, t - item.start).text} rows={2} placeholder="Type your text"
-              onFocus={() => st().checkpoint()} onKeyDown={(e) => e.stopPropagation()} onChange={(e) => setF((it) => { setText(it, st().t, e.target.value); }, false)} />
+              onFocus={() => st().checkpoint()} onKeyDown={(e) => e.stopPropagation()}
+              onBeforeInput={(e) => {
+                const { selectionStart, selectionEnd } = e.currentTarget;
+                if (selectionEnd > selectionStart) textEditSelectionRef.current = { start: selectionStart, end: selectionEnd };
+              }}
+              onChange={(e) => setF((it) => { setText(it, st().t, e.target.value, 0.02, textEditSelectionRef.current ?? undefined); }, false)} />
             <div className="atabs2" role="tablist">
-              {([["type", "Type", "Size, spacing and text style"], ["fonts", "Fonts", "Choose a font"], ["colour", "Colour", "Fill, gradient, picture or video, outline"], ["box", "Box", "A coloured box behind the text"], ["tricks", "Tricks", "Count up, scramble, cursor"]] as const).map(([k, l, tip]) => (
-                <button key={k} role="tab" className={textTab === k ? "on" : ""} title={tip} onClick={() => setTextTab(k)}>{l}{(k === "box" && item.textBg) || (k === "tricks" && item.textFx) ? <i /> : null}</button>
+              {([["type", "Type", "Size, spacing and text style"], ["fonts", "Fonts", "Choose a font"], ["colour", "Colour", "Fill, gradient, picture or video, outline"], ["box", "Box", "A coloured box behind the text"], ["effects", "Fade / blur", "Fade or blur selected text"]] as const).map(([k, l, tip]) => (
+                <button key={k} role="tab" className={textTab === k ? "on" : ""} title={tip} onClick={() => setTextTab(k)}>{l}{k === "box" && item.textBg ? <i /> : null}</button>
               ))}
             </div>
             {textTab === "type" && <>
             <Row label="Size"><div className="f2w">
-              <Slider value={numAt(item, "fontSize", t - item.start)} min={8} max={600} onChange={(v) => setF((it) => { setNum(it, "fontSize", st().t, v); }, false)} fmt={() => ""} />
-              <Num label="px" value={numAt(item, "fontSize", t - item.start)} step={0.5} onChange={(v) => setF((it) => { setNum(it, "fontSize", st().t, Math.max(4, Math.round(v))); }, false)} />
+              <Slider value={selectedTextRange ? rangeFontSizeAt(selectedTextRange, t - item.start, item.fontSize ?? 100) : numAt(item, "fontSize", t - item.start)} min={8} max={600} onChange={(v) => setF((it) => {
+                withInlineTextRange(it, (rangeId) => setRangeFontSize(it, rangeId, st().t, v), () => { setNum(it, "fontSize", st().t, v); });
+              }, false)} fmt={() => ""} />
+              <Num label="px" value={selectedTextRange ? rangeFontSizeAt(selectedTextRange, t - item.start, item.fontSize ?? 100) : numAt(item, "fontSize", t - item.start)} step={0.5} onChange={(v) => setF((it) => {
+                const value = Math.max(4, Math.round(v));
+                withInlineTextRange(it, (rangeId) => setRangeFontSize(it, rangeId, st().t, value), () => { setNum(it, "fontSize", st().t, value); });
+              }, false)} />
             </div></Row>
-            {inlineSelection && <div className="lcrow"><span className="lcpreview sel">Selected: “{currentText.slice(inlineSelection.start, inlineSelection.end)}”</span></div>}
+            {inlineSelection && <>
+              <div className="lcrow"><span className="lcpreview sel">Selected: “{currentText.slice(inlineSelection.start, inlineSelection.end)}”</span></div>
+              <div className="lcrow">
+                <input className="ptext" aria-label="Replace selected text" placeholder="Replace selected text" value={replaceText}
+                  style={{ flex: 1, minWidth: 0, minHeight: 32, resize: "none" }}
+                  onChange={(e) => setReplaceText(e.target.value)}
+                  onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); replaceSelectedText(); } }} />
+                <button className="chip on" onClick={replaceSelectedText}>Replace</button>
+              </div>
+            </>}
             <Row label="Weight"><Slider value={selectedTextRange ? rangeWeightAt(selectedTextRange, t - item.start, item.fontWeight ?? 800) : item.fontWeight ?? 800} min={100} max={900} step={100} onChange={(v) => setF((it) => {
               withInlineTextRange(it, (rangeId) => setRangeWeight(it, rangeId, t, v), () => { it.fontWeight = v; });
             }, false)} /></Row>
@@ -1665,7 +1691,10 @@ export function EditPanel() {
                     const italic = selectedTextRange ? rangeItalicAt(selectedTextRange, t - item.start, item.italic ?? false) : item.italic ?? false;
                     setF((it) => { withInlineTextRange(it, (rangeId) => setRangeItalic(it, rangeId, t, !italic), () => { it.italic = !italic; }); });
                   }}>I</button>
-                <button className={item.underline ? "on" : ""} title="Underline" style={{ textDecoration: "underline" }} onClick={() => setF((it) => { it.underline = !it.underline; })}>U</button>
+                <button className={(selectedTextRange ? rangeUnderlineAt(selectedTextRange, t - item.start, item.underline ?? false) : item.underline) ? "on" : ""} title={inlineSelection ? "Underline selected text" : "Underline"} style={{ textDecoration: "underline" }} onClick={() => setF((it) => {
+                  const value = selectedTextRange ? rangeUnderlineAt(selectedTextRange, t - item.start, item.underline ?? false) : item.underline ?? false;
+                  withInlineTextRange(it, (rangeId) => setRangeUnderline(it, rangeId, t, !value), () => { it.underline = !value; });
+                })}>U</button>
                 <span className="gap" />
                 {([["left", "Align left", "alignLeft"], ["center", "Centre", "alignCenter"], ["right", "Align right", "alignRight"]] as const).map(([a, tip, icon]) => (
                   <button key={a} className={(item.align ?? "left") === a ? "on" : ""} title={tip} onClick={() => setF((it) => { it.align = a; })}>
@@ -1674,10 +1703,18 @@ export function EditPanel() {
                 ))}
               </div>
             </Row>
-            <Row label="Case"><Seg value={item.textCase ?? "none"} options={[["none", "Aa", "As typed"], ["uppercase", "AA", "UPPERCASE"], ["lowercase", "aa", "lowercase"], ["capitalize", "Ab", "Title Case"]]} onChange={(v) => setF((it) => { it.textCase = v; })} /></Row>
-            <Row label="Letters"><Slider value={numAt(item, "letterSpacing", t - item.start)} min={-0.2} max={0.6} step={0.005} fmt={(v) => v.toFixed(2)} onChange={(v) => setF((it) => { setNum(it, "letterSpacing", st().t, v); }, false)} /></Row>
-            <Row label="Words"><Slider value={item.wordSpacing ?? 0} min={-0.3} max={2} step={0.01} fmt={(v) => v.toFixed(2)} onChange={(v) => setF((it) => { it.wordSpacing = v; }, false)} /></Row>
-            <Row label="Lines"><Slider value={item.lineHeight ?? 0.9} min={0.6} max={2.4} step={0.01} fmt={(v) => v.toFixed(2)} onChange={(v) => setF((it) => { it.lineHeight = v; }, false)} /></Row>
+            <Row label={inlineSelection ? "Selected case" : "Case"}><Seg value={selectedTextRange ? rangeTextCaseAt(selectedTextRange, t - item.start, item.textCase ?? "none") : item.textCase ?? "none"} options={[["none", "Aa", "As typed"], ["uppercase", "AA", "UPPERCASE"], ["lowercase", "aa", "lowercase"], ["capitalize", "Ab", "Title Case"]]} onChange={(v) => setF((it) => {
+              withInlineTextRange(it, (rangeId) => setRangeTextCase(it, rangeId, t, v), () => { it.textCase = v; });
+            })} /></Row>
+            <Row label="Letters"><Slider value={selectedTextRange ? rangeLetterSpacingAt(selectedTextRange, t - item.start, item.letterSpacing ?? -0.04) : numAt(item, "letterSpacing", t - item.start)} min={-0.2} max={0.6} step={0.005} fmt={(v) => v.toFixed(2)} onChange={(v) => setF((it) => {
+              withInlineTextRange(it, (rangeId) => setRangeLetterSpacing(it, rangeId, st().t, v), () => { setNum(it, "letterSpacing", st().t, v); });
+            }, false)} /></Row>
+            <Row label="Words"><Slider value={selectedTextRange ? rangeWordSpacingAt(selectedTextRange, t - item.start, item.wordSpacing ?? 0) : item.wordSpacing ?? 0} min={-0.3} max={2} step={0.01} fmt={(v) => v.toFixed(2)} onChange={(v) => setF((it) => {
+              withInlineTextRange(it, (rangeId) => setRangeWordSpacing(it, rangeId, st().t, v), () => { it.wordSpacing = v; });
+            }, false)} /></Row>
+            <Row label={inlineSelection ? "Selected lines" : "Lines"}><Slider value={selectedTextRange ? rangeLineHeightAt(selectedTextRange, t - item.start, item.lineHeight ?? 0.9) : item.lineHeight ?? 0.9} min={0.6} max={2.4} step={0.01} fmt={(v) => v.toFixed(2)} onChange={(v) => setF((it) => {
+              withInlineTextRange(it, (rangeId) => setRangeLineHeight(it, rangeId, st().t, v), () => { it.lineHeight = v; });
+            }, false)} /></Row>
             <Row label="Width"><Seg value={item.wrap ? "wrap" : "auto"} options={[["auto", "Auto", "Grows to fit each line"], ["wrap", "Wrap", "Fixed width, lines wrap"]]} onChange={(v) => setF((it) => { it.wrap = v === "wrap"; })} /></Row>
             {item.wrap && <Row label="Box width"><Slider value={item.w} min={80} max={project.width * 1.5} onChange={(v) => setF((it) => { it.w = v; }, false)} /></Row>}
 
@@ -1727,21 +1764,15 @@ export function EditPanel() {
             </>}
 
             </>}
-            {textTab === "tricks" && <>
-            <Row label="Trick"><Seg value={item.textFx?.kind ?? "none"} options={[["none", "None"], ["count", "Count up"], ["scramble", "Scramble"], ["cursor", "Cursor"]]}
-              onChange={(v) => setF((it) => { if (v === "none") delete it.textFx; else it.textFx = { ...it.textFx, kind: v as "count" | "scramble" | "cursor", ...(v === "count" && it.textFx?.kind !== "count" ? { from: 0, to: 100, decimals: 0 } : {}) }; })} /></Row>
-            {item.textFx?.kind === "count" && <>
-              <Row label="From / to"><span className="hsize" style={{ gap: 4 }}>
-                <Num label="from" value={item.textFx.from ?? 0} step={1} onChange={(v) => setF((it) => { it.textFx = { ...it.textFx!, from: v }; })} />
-                <Num label="to" value={item.textFx.to ?? 100} step={1} onChange={(v) => setF((it) => { it.textFx = { ...it.textFx!, to: v }; })} />
-              </span></Row>
-              <Row label="Decimals"><Slider value={item.textFx.decimals ?? 0} min={0} max={3} step={1} onChange={(v) => setF((it) => { it.textFx = { ...it.textFx!, decimals: v }; }, false)} /></Row>
-              <Row label="Before / after"><span className="hsize" style={{ gap: 4 }}>
-                <input className="pin" placeholder="$" value={item.textFx.prefix ?? ""} onKeyDown={(ev) => ev.stopPropagation()} onChange={(ev) => setF((it) => { it.textFx = { ...it.textFx!, prefix: ev.target.value }; }, false)} />
-                <input className="pin" placeholder="%" value={item.textFx.suffix ?? ""} onKeyDown={(ev) => ev.stopPropagation()} onChange={(ev) => setF((it) => { it.textFx = { ...it.textFx!, suffix: ev.target.value }; }, false)} />
-              </span></Row>
-            </>}
-            {(item.textFx?.kind === "count" || item.textFx?.kind === "scramble") && <Row label="Takes"><Slider value={item.textFx.dur ?? (item.textFx.kind === "scramble" ? Math.min(1.2, item.end - item.start) : item.end - item.start)} min={0.1} max={Math.max(0.2, item.end - item.start)} step={0.05} fmt={(v) => `${v.toFixed(2)}s`} onChange={(v) => setF((it) => { it.textFx = { ...it.textFx!, dur: v }; }, false)} /></Row>}
+            {textTab === "effects" && <>
+              {inlineSelection ? <>
+                <Row label="Fade"><Slider value={selectedTextRange ? rangeOpacityAt(selectedTextRange, t - item.start) : 1} min={0} max={1} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setF((it) => {
+                  withInlineTextRange(it, (rangeId) => setRangeOpacity(it, rangeId, st().t, v), () => {});
+                }, false)} /></Row>
+                <Row label="Blur"><Slider value={selectedTextRange ? rangeBlurAt(selectedTextRange, t - item.start) : 0} min={0} max={30} step={0.1} fmt={(v) => `${v.toFixed(1)} px`} onChange={(v) => setF((it) => {
+                  withInlineTextRange(it, (rangeId) => setRangeBlur(it, rangeId, st().t, v), () => {});
+                }, false)} /></Row>
+              </> : <p className="hint">Select text on the canvas to fade or blur just that range.</p>}
             </>}
           </>
         );
@@ -1751,7 +1782,13 @@ export function EditPanel() {
           <>
             <Row label="Colour"><Color value={colorAt(item, "fill", t - item.start)} onChange={(c) => setF((it) => { const v = c ?? "#888888"; if (/^#[0-9a-f]{6}$/i.test(v) && /^#[0-9a-f]{6}$/i.test(it.fill)) setColor(it, "fill", st().t, v); else { it.fill = v; delete it.colorKeys?.fill; } }, false)} /></Row>
             {!item.fill.startsWith("url(") && <GradientFill item={item} />}
-            {CONTAINER_KINDS.includes(item.kind) && <PlaceInside item={item} />}
+            {["image", "video"].includes(item.kind) && <PlaceInside item={item} />}
+            {FRAME_SHAPE_KINDS.includes(item.kind) && !item.frame && <div className="chips">
+              <button className="chip" onClick={() => {
+                edit((d) => { const target = d.items.find((q) => q.id === id); if (target) target.frame = true; });
+                if (panel) setUI({ panel: { ...panel, section: "frame" } });
+              }}>Make frame</button>
+            </div>}
             {(item.kind === "video" || item.fill.startsWith("url(")) && <>
               <Row label="Fit"><Seg value={item.fit ?? "cover"} options={[["cover", "Fill"], ["contain", "Fit"]]} onChange={(v) => setF((it) => { it.fit = v; })} /></Row>
               <div className="psub">{item.kind === "video" ? "Video inside the frame" : "Image inside the shape"}</div>
@@ -1774,6 +1811,8 @@ export function EditPanel() {
             {!!item.stroke?.width && <Row label="Colour"><Color value={item.stroke.color} onChange={(c) => setF((it) => { it.stroke = { width: it.stroke?.width ?? 2, color: c ?? "#111111" }; }, false)} /></Row>}
           </>
         );
+      case "frame":
+        return item.frame ? <FrameContents item={item} /> : null;
       case "rotate":
       case "transform":
         return (
@@ -2064,7 +2103,7 @@ export function EditPanel() {
     <AnimatePresence>
       {show && (
         <motion.div
-          ref={ref} className={"pop epanel" + (sheet ? " sheet" : "")} role="dialog" aria-label={titles[panel!.section]} style={{ left: x, top: y, width: cardW, maxHeight: maxH, overflowY: "auto" }}
+          ref={ref} className={"pop epanel" + (sheet ? " sheet" : "")} role="dialog" aria-label={titles[panel!.section]} style={{ left: x, top: y, width: cardW, height: maxH, maxHeight: maxH, overflowY: "auto" }}
           initial={{ opacity: 0, y: above ? 6 : -6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}
           transition={{ type: "spring", stiffness: 500, damping: 36 }}
         >
@@ -2162,7 +2201,7 @@ function PlaceInside({ item }: { item: Item }) {
   const others = project.items.filter((i) => i.id !== item.id && i.kind !== "audio" && i.kind !== "motion" && !(i.mask?.inside && i.mask.by === item.id));
   return (
     <>
-      <div className="psub">Mask things with this shape</div>
+      <div className="psub">Contents</div>
       <div className="pinside">
         <button onClick={() => placeImageInside(item.id, fill)}><Icon name="image" size={14} />Picture</button>
         <button onClick={() => placeVideoInside(item.id, fill)}><Icon name="frame" size={14} />Video</button>
@@ -2179,6 +2218,21 @@ function PlaceInside({ item }: { item: Item }) {
       {inside.map((i) => (
         <div key={i.id} className="pinrow"><span>{i.name}</span><button className="chip" onClick={() => takeOut(i.id)} title="Stop masking it with this shape">Unmask</button></div>
       ))}
+    </>
+  );
+}
+
+/** A frame keeps its shape item and uses the picture as that item's fill. */
+function FrameContents({ item }: { item: Item }) {
+  return (
+    <>
+      <div className="psub">Picture in this frame</div>
+      <div className="pinside">
+        <button onClick={() => { void placeImageInside(item.id, true); }}>
+          <Icon name="image" size={14} />{item.fill.startsWith("url(") ? "Change picture" : "Add picture"}
+        </button>
+      </div>
+      <div className="psub">Adjust fit and image position in Fill &amp; border.</div>
     </>
   );
 }

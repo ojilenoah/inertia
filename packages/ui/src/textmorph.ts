@@ -10,7 +10,7 @@ import type { MorphChar } from "@moshion/engine";
 type Measure = (s: string) => number;
 
 /** One letter to draw: where (x from the box's left, line number, both possibly between lines) and how. */
-export interface Placed { ch: string; x: number; line: number; op: number; dy: number; sc: number; sy: number; blur: number; keep: boolean }
+export interface Placed { ch: string; x: number; line: number; op: number; dy: number; sc: number; sy: number; blur: number; keep: boolean; fromIndex: number; toIndex: number }
 
 /** Where each letter of a text goes: x within its line, which line, and each line's width (lines break at \n and, with `maxW`, wrap at spaces). */
 function layout(chs: string[], measure: Measure, maxW: number | null): { x: number[]; line: number[]; widths: number[] } {
@@ -61,7 +61,7 @@ export function morphLayout(chars: MorphChar[], from: string, to: string, u: num
     if ((a >= 0 ? A[a] : B[b]) === "\n") continue;
     const rx = keep ? relA(a) + (relB(b) - relA(a)) * e : a >= 0 ? relA(a) : relB(b);
     const ln = keep ? la.line[a] + (lb.line[b] - la.line[a]) * e : a >= 0 ? la.line[a] : lb.line[b];
-    out.push({ ch: keep ? (a >= 0 ? A[a] : c.ch) : cs(c.ch), x: W * f + rx, line: ln, keep, op: keep ? 1 : c.op ?? c.f, dy: keep ? 0 : c.dy ?? 0, sc: keep ? 1 : c.sc ?? 1, sy: keep ? 1 : c.sy ?? 1, blur: keep ? 0 : c.blur ?? 0 });
+    out.push({ ch: keep ? (a >= 0 ? A[a] : c.ch) : cs(c.ch), x: W * f + rx, line: ln, keep, fromIndex: a, toIndex: b, op: keep ? 1 : c.op ?? c.f, dy: keep ? 0 : c.dy ?? 0, sc: keep ? 1 : c.sc ?? 1, sy: keep ? 1 : c.sy ?? 1, blur: keep ? 0 : c.blur ?? 0 });
   }
   return { chars: out, w: W, lines: Math.max(1, lines) };
 }

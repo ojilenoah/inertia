@@ -130,26 +130,42 @@ export function CanvasMenu() {
   }, [ctx]);
 
   const it = ctx ? project.items.find((i) => i.id === ctx.itemId) : undefined;
-  // where it goes: right under the item on the canvas, or right over it when there's more room there; at the
-  // pointer when neither side has room. Whole pixels, so text and lines stay crisp.
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const itemBounds = () => {
+    if (!ctx) return null;
+    const item = document.querySelector(`.world .obj[data-id="${CSS.escape(ctx.itemId)}"]`)?.getBoundingClientRect();
+    if (!item || !item.width) return null;
+    const selected = document.querySelector(".selbox")?.getBoundingClientRect();
+    return {
+      left: Math.min(item.left, selected?.width ? selected.left : Infinity),
+      right: Math.max(item.right, selected?.width ? selected.right : -Infinity),
+      top: Math.min(item.top, selected?.width ? selected.top : Infinity),
+      bottom: Math.max(item.bottom, selected?.width ? selected.bottom : -Infinity),
+    };
+  };
+  const [at, setAt] = useState<{ x: number; y: number; height: number } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!ctx || !el) { setAt(null); return; }
-    const mw = el.offsetWidth, mh = el.offsetHeight;
+    const mw = el.offsetWidth;
     const clampX = (v: number) => Math.round(Math.max(8, Math.min(v, innerWidth - mw - 8)));
-    const clampY = (v: number) => Math.round(Math.max(8, Math.min(v, innerHeight - mh - 8)));
-    const o = document.querySelector(`.world .obj[data-id="${CSS.escape(ctx.itemId)}"]`)?.getBoundingClientRect();
-    const sb = document.querySelector(".selbox")?.getBoundingClientRect();
-    if (o && o.width && o.bottom > 0 && o.top < innerHeight) {
-      const top = Math.min(o.top, sb && sb.width ? sb.top : Infinity), bottom = Math.max(o.bottom, sb && sb.width ? sb.bottom : -Infinity);
-      const below = innerHeight - bottom - 18, over = top - 18, cx = o.left + o.width / 2 - mw / 2;
-      if (below >= mh || (below >= over && below >= 160)) { setAt({ x: clampX(cx), y: clampY(bottom + 10) }); return; }
-      if (over >= mh || over >= 160) { setAt({ x: clampX(cx), y: clampY(top - 10 - Math.min(mh, over)) }); return; }
-    }
-    setAt({ x: clampX(ctx.x), y: clampY(ctx.y) });
+    const bounds = itemBounds();
+    const desiredHeight = Math.min(480, innerHeight - 16);
+    if (!bounds) { setAt({ x: clampX(ctx.x), y: 8, height: desiredHeight }); return; }
+    const gap = 8;
+    const below = Math.max(0, innerHeight - bounds.bottom - gap - 8);
+    const above = Math.max(0, bounds.top - gap - 8);
+    const placeBelow = below >= desiredHeight || below >= above;
+    const available = placeBelow ? below : above;
+    const height = Math.min(desiredHeight, available);
+    const rawY = placeBelow ? bounds.bottom + gap : bounds.top - gap - height;
+    setAt({
+      x: clampX((bounds.left + bounds.right - mw) / 2),
+      y: Math.round(Math.max(8, Math.min(rawY, innerHeight - height - 8))),
+      height,
+    });
   }, [ctx?.itemId, ctx?.x, ctx?.y, openSubmenu]);
-  const x = at?.x ?? (ctx ? Math.round(Math.max(8, Math.min(ctx.x, innerWidth - 240))) : 0), y = at?.y ?? (ctx ? Math.round(Math.max(8, Math.min(ctx.y, innerHeight - 330))) : 0);
+  const x = at?.x ?? 8, y = at?.y ?? 8;
+  const menuHeight = at?.height ?? Math.min(480, innerHeight - 16);
   const multiN = useStore.getState().ui.multi.length;
   // groups this item could cut (not ones it's inside)
   const maskGroups = it ? project.tracks.filter((g) => g.kind === "group" && !itemsInGroup(project, g.id).some((q) => q.id === it.id)) : [];
@@ -162,7 +178,7 @@ export function CanvasMenu() {
     <AnimatePresence>
       {ctx && it && (
         <motion.div
-          ref={ref} className="cmenu" role="menu" style={{ left: x, top: y, visibility: at ? undefined : "hidden" }}
+          ref={ref} className="cmenu" role="menu" style={{ left: x, top: y, height: menuHeight, visibility: at ? undefined : "hidden" }}
           initial={{ opacity: 0, scale: 0.96, y: -4 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.08 } }}
           transition={{ duration: 0.12 }}
           onContextMenu={(e) => e.preventDefault()}
@@ -170,7 +186,14 @@ export function CanvasMenu() {
           <div className="cm-head">{it.name}</div>
           <div className="cm-secs">
             {sectionsFor(it, !!groupOf(project, it)).map((sec) => (
-              <button key={sec.id} title={sec.label} onClick={() => { useStore.getState().select(it.id); setUI({ ctx: null, panel: { section: sec.id, itemId: it.id, x, y, fromMenu: true } }); }}>
+              <button key={sec.id} title={sec.label} onClick={() => {
+                const bounds = itemBounds();
+                useStore.getState().select(it.id);
+                setUI({ ctx: null, panel: {
+                  section: sec.id, itemId: it.id, x: bounds ? (bounds.left + bounds.right) / 2 : x,
+                  y: bounds?.top ?? y, anchor: bounds ? { top: bounds.top, bottom: bounds.bottom } : undefined,
+                } });
+              }}>
                 <Icon name={sec.icon} />
               </button>
             ))}

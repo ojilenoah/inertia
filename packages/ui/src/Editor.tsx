@@ -194,7 +194,7 @@ function useShortcuts() {
             e.preventDefault();
             const ids = [...s.ui.multi];
             askConfirm({ clientX: innerWidth / 2, clientY: innerHeight / 2 }, `Merge ${ids.length} items into one shape?`, () => { void mergeItemsIntoShape(ids); }, "Merge", false);
-          } else s.setUI({ tool: "blade" });
+          }
           break;
         }
         case "r": s.setUI({ tool: "ripple" }); break;

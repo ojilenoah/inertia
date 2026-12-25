@@ -12,7 +12,7 @@ import { bentoAt } from "./bento";
 
 export type LookKey = keyof Look;
 export const LOOK_KEYS: LookKey[] = ["extrude", "shadow", "blur", "glow", "draw", "drawStart"];
-export interface TextKey { t: Seconds; text: string }
+export interface TextKey { t: Seconds; text: string; edit?: { start: number; end: number; insertedEnd: number } }
 
 function sample(keys: Keyframe[] | undefined, t: Seconds, fallback: number) {
   if (!keys?.length) return fallback;
@@ -44,17 +44,10 @@ export function lookAt(item: Item, local: Seconds): Look {
 export interface MorphChar { ch: string; f: number; kind: "keep" | "del" | "add"; op?: number; w?: number; dy?: number; sc?: number; sy?: number; blur?: number }
 
 /** The ways text can change between two text keyframes. */
-export type TextMorphKind = "smooth" | "slide" | "wave" | "drop" | "flip" | "blur" | "pop" | "scramble" | "retype";
+export type TextMorphKind = "fade" | "blur" | "smooth" | "slide" | "wave" | "drop" | "flip" | "pop" | "scramble" | "retype";
 export const TEXT_MORPHS: [TextMorphKind, string, string][] = [
-  ["smooth", "Smooth", "Old letters fade and close up, new ones grow in"],
-  ["slide", "Slide", "Old letters slide up and out, new ones slide up into place"],
-  ["wave", "Wave", "Letters change one after another, sliding in a wave"],
-  ["drop", "Drop", "Old letters fall away, new ones drop in with a bounce"],
-  ["flip", "Flip", "Each letter flips over like a departures board"],
+  ["fade", "Fade", "Replaced letters fade out and new letters fade in while the text reflows"],
   ["blur", "Blur", "Old letters blur away while new ones come into focus"],
-  ["pop", "Pop", "New letters pop in with a little overshoot"],
-  ["scramble", "Scramble", "Changing letters shuffle through random ones before they settle"],
-  ["retype", "Retype", "The old letters are deleted one by one, then the new ones are typed"],
 ];
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -94,6 +87,12 @@ export function morphChars(from: string, to: string, u: number, kind: TextMorphK
     const e = easeIO(p), pres = del ? 1 - e : e; // how present it is
     c.f = pres;
     switch (kind) {
+      case "fade":
+        Object.assign(c, { op: pres });
+        break;
+      case "blur":
+        Object.assign(c, { op: pres, blur: (1 - pres) * 0.35 });
+        break;
       case "slide": case "wave": {
         const dist = kind === "wave" ? 0.55 : 0.7;
         Object.assign(c, { op: pres, w: pres, dy: (1 - pres) * (del ? -dist : dist) });
@@ -109,9 +108,6 @@ export function morphChars(from: string, to: string, u: number, kind: TextMorphK
         Object.assign(c, { op: sy > 0.001 ? 1 : 0, w: pres, sy, dy: (1 - sy) * (del ? 0.04 : -0.04) });
         break;
       }
-      case "blur":
-        Object.assign(c, { op: pres, w: pres, blur: (1 - pres) * 0.35, sc: 1 + (1 - pres) * 0.18 });
-        break;
       case "pop":
         if (del) Object.assign(c, { op: pres, w: pres, sc: 0.3 + 0.7 * pres });
         else Object.assign(c, { op: clamp01(p * 3), w: e, sc: Math.max(0, backOut(clamp01(p))) });
@@ -131,11 +127,25 @@ export function morphChars(from: string, to: string, u: number, kind: TextMorphK
         Object.assign(c, { op: on ? 1 : 0, w: on ? 1 : 0 });
         break;
       }
-      default: // smooth
-        Object.assign(c, { op: pres, w: pres, dy: (1 - pres) * (del ? -0.25 : 0.25), sc: 0.6 + 0.4 * pres });
+      default:
+        Object.assign(c, { op: pres });
     }
   }
   return out;
+}
+
+function morphReplacement(from: string, to: string, u: number, kind: TextMorphKind, edit: TextKey["edit"]): MorphChar[] {
+  const valid = edit && edit.start >= 0 && edit.end >= edit.start && edit.end <= from.length && edit.insertedEnd >= edit.start && edit.insertedEnd <= to.length
+    && from.slice(0, edit.start) === to.slice(0, edit.start) && from.slice(edit.end) === to.slice(edit.insertedEnd);
+  const bounds = valid ? edit : textEditBounds(from, to);
+  const keep = (text: string) => [...text].map((ch): MorphChar => ({ ch, f: 1, kind: "keep" }));
+  const removed = from.slice(bounds.start, bounds.end), added = to.slice(bounds.start, bounds.insertedEnd);
+  return [
+    ...keep(from.slice(0, bounds.start)),
+    ...morphChars(removed, "", u, kind),
+    ...morphChars("", added, u, kind),
+    ...keep(from.slice(bounds.end)),
+  ];
 }
 
 /** The text at item-local time: a plain string, or a morph between two text keyframes. */
@@ -153,11 +163,83 @@ export function textAt(item: Item, local: Seconds): { text: string; morph?: Morp
   const u = (local - a.t) / (b.t - a.t || 1e-9);
   if (u <= 0) return { text: a.text };
   if (u >= 1) return { text: b.text };
-  return { text: u < 0.5 ? a.text : b.text, morph: morphChars(a.text, b.text, u, item.textMorph ?? "smooth"), from: a.text, to: b.text, u };
+  const edit = b.edit ?? textEditBounds(a.text, b.text);
+  const morph = morphReplacement(a.text, b.text, u, item.textMorph === "blur" ? "blur" : "fade", edit);
+  return { text: u < 0.5 ? a.text : b.text, morph, from: a.text, to: b.text, u };
 }
 
 /* ---------------- editing with the keyframe rule ---------------- */
 const EPS = 1e-4;
+type TextEditRange = { start: number; end: number };
+
+function textEditBounds(before: string, after: string, selection?: TextEditRange, previousEdit?: TextKey["edit"]) {
+  const fromPreviousEdit = (previous: NonNullable<TextKey["edit"]>) => {
+    const insertedEnd = after.length - (before.length - previous.insertedEnd);
+    return insertedEnd >= previous.start && before.slice(0, previous.start) === after.slice(0, previous.start)
+      && before.slice(previous.insertedEnd) === after.slice(insertedEnd)
+      ? { ...previous, insertedEnd }
+      : null;
+  };
+  if (previousEdit && selection?.start === previousEdit.start && selection.end === previousEdit.end) {
+    const extended = fromPreviousEdit(previousEdit);
+    if (extended) return extended;
+  }
+  if (selection && selection.start >= 0 && selection.end >= selection.start && selection.end <= before.length) {
+    const insertedEnd = after.length - (before.length - selection.end);
+    if (insertedEnd >= selection.start && before.slice(0, selection.start) === after.slice(0, selection.start)
+      && before.slice(selection.end) === after.slice(insertedEnd)) {
+      return { start: selection.start, end: selection.end, insertedEnd };
+    }
+  }
+  if (previousEdit) {
+    const extended = fromPreviousEdit(previousEdit);
+    if (extended) return extended;
+  }
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  let end = before.length, insertedEnd = after.length;
+  while (end > start && insertedEnd > start && before[end - 1] === after[insertedEnd - 1]) { end--; insertedEnd--; }
+  return { start, end, insertedEnd };
+}
+
+function remapTextRanges(item: Item, before: string, after: string, selection?: TextEditRange) {
+  if (!item.textRanges?.length || before === after) return;
+  const { start, end, insertedEnd } = textEditBounds(before, after, selection);
+  const insertedLength = insertedEnd - start, delta = insertedLength - (end - start);
+  for (const range of item.textRanges) {
+    const rangeStart = range.start, rangeEnd = range.end;
+    if (end === start) {
+      if (rangeStart < start && rangeEnd >= start) range.end += insertedLength;
+      else if (rangeStart >= start) { range.start += insertedLength; range.end += insertedLength; }
+      continue;
+    }
+    if (rangeEnd <= start) continue;
+    if (rangeStart >= end && end > start) {
+      range.start += delta;
+      range.end += delta;
+      continue;
+    }
+    if (rangeStart >= start && rangeEnd <= end) {
+      if (rangeStart === start) { range.start = start; range.end = insertedEnd; }
+      else { range.start = start; range.end = start; }
+      continue;
+    }
+    if (rangeStart <= start && rangeEnd > start) {
+      range.end = Math.max(insertedEnd, rangeEnd > end ? rangeEnd + delta : start);
+      continue;
+    }
+    if (rangeStart < end && rangeEnd > end) {
+      range.start = insertedEnd;
+      range.end += delta;
+      continue;
+    }
+    range.start = start;
+    range.end = start;
+  }
+  item.textRanges = item.textRanges.filter((range) => range.start < range.end);
+  if (!item.textRanges.length) delete item.textRanges;
+}
+
 /** All keyframe times of an item (position/rotation/…, look and text). */
 export function allKeyTimes(item: Item): number[] {
   const s = new Set<number>();
@@ -171,6 +253,10 @@ export function allKeyTimes(item: Item): number[] {
   for (const ks of Object.values(item.colorKeys ?? {})) ks?.forEach((k) => add(k.t));
   item.textRanges?.forEach((rg) => {
     rg.keys?.forEach((k) => add(k.t)); rg.fontKeys?.forEach((k) => add(k.t));
+    rg.fontSizeKeys?.forEach((k) => add(k.t)); rg.letterSpacingKeys?.forEach((k) => add(k.t));
+    rg.wordSpacingKeys?.forEach((k) => add(k.t)); rg.lineHeightKeys?.forEach((k) => add(k.t));
+    rg.opacityKeys?.forEach((k) => add(k.t)); rg.blurKeys?.forEach((k) => add(k.t));
+    rg.textCaseKeys?.forEach((k) => add(k.t)); rg.underlineKeys?.forEach((k) => add(k.t));
     rg.fontWeightKeys?.forEach((k) => add(k.t)); rg.italicKeys?.forEach((k) => add(k.t));
   });
   item.fx?.forEach((f) => f.keys?.forEach((k) => add(k.t)));
@@ -199,14 +285,19 @@ export function setLook(item: Item, k: LookKey, t: Seconds, v: number, snapS = 0
 }
 
 /** Change the text (no keyframes: everywhere; otherwise at the keyframe under the playhead, morphing between keyframes). */
-export function setText(item: Item, t: Seconds, text: string, snapS = 0.02) {
+export function setText(item: Item, t: Seconds, text: string, snapS = 0.02, selection?: TextEditRange) {
   const times = allKeyTimes(item);
+  const local = times.length ? snapLocal(item, t, snapS) : t - item.start;
+  const previousText = textAt(item, local).text;
+  const originalKey = item.textKeys?.find((q) => Math.abs(q.t - local) < EPS);
+  const edit = previousText === text ? undefined : textEditBounds(previousText, text, selection, originalKey?.edit);
+  remapTextRanges(item, previousText, text, selection);
   if (!times.length) { item.text = text; return; }
-  const local = snapLocal(item, t, snapS);
   if (!item.textKeys?.length) item.textKeys = times.filter((x) => Math.abs(x - local) >= EPS).map((x) => ({ t: x, text: item.text ?? "" }));
   const ks = item.textKeys;
   const hit = ks.find((q) => Math.abs(q.t - local) < EPS);
-  if (hit) hit.text = text; else { ks.push({ t: local, text }); ks.sort((a, b) => a.t - b.t); }
+  if (hit) { hit.text = text; if (edit) hit.edit = edit; else delete hit.edit; }
+  else { ks.push({ t: local, text, ...(edit ? { edit } : {}) }); ks.sort((a, b) => a.t - b.t); }
 }
 
 /** Add a look/text keyframe at `local` (for "add keyframe") holding the current values, when those are animated. */
@@ -245,6 +336,14 @@ export function keyLookAndText(item: Item, local: Seconds) {
   for (const rg of item.textRanges ?? []) {
     if (rg.keys?.length && !rg.keys.some((q) => Math.abs(q.t - local) < EPS)) { rg.keys.push({ t: local, v: rangeColorAt(rg, local, item.color ?? "#111111") }); rg.keys.sort((a, b) => a.t - b.t); }
     if (rg.fontKeys?.length && !rg.fontKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.fontKeys.push({ t: local, v: rangeFontAt(rg, local, item.fontFamily ?? "Geist") }); rg.fontKeys.sort((a, b) => a.t - b.t); }
+    if (rg.fontSizeKeys?.length && !rg.fontSizeKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.fontSizeKeys.push({ t: local, v: rangeFontSizeAt(rg, local, item.fontSize ?? 100), ease: "ease" }); rg.fontSizeKeys.sort((a, b) => a.t - b.t); }
+    if (rg.letterSpacingKeys?.length && !rg.letterSpacingKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.letterSpacingKeys.push({ t: local, v: rangeLetterSpacingAt(rg, local, item.letterSpacing ?? -0.04), ease: "ease" }); rg.letterSpacingKeys.sort((a, b) => a.t - b.t); }
+    if (rg.wordSpacingKeys?.length && !rg.wordSpacingKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.wordSpacingKeys.push({ t: local, v: rangeWordSpacingAt(rg, local, item.wordSpacing ?? 0), ease: "ease" }); rg.wordSpacingKeys.sort((a, b) => a.t - b.t); }
+    if (rg.lineHeightKeys?.length && !rg.lineHeightKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.lineHeightKeys.push({ t: local, v: rangeLineHeightAt(rg, local, item.lineHeight ?? 0.9), ease: "ease" }); rg.lineHeightKeys.sort((a, b) => a.t - b.t); }
+    if (rg.opacityKeys?.length && !rg.opacityKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.opacityKeys.push({ t: local, v: rangeOpacityAt(rg, local), ease: "ease" }); rg.opacityKeys.sort((a, b) => a.t - b.t); }
+    if (rg.blurKeys?.length && !rg.blurKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.blurKeys.push({ t: local, v: rangeBlurAt(rg, local), ease: "ease" }); rg.blurKeys.sort((a, b) => a.t - b.t); }
+    if (rg.textCaseKeys?.length && !rg.textCaseKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.textCaseKeys.push({ t: local, v: rangeTextCaseAt(rg, local, item.textCase ?? "none") }); rg.textCaseKeys.sort((a, b) => a.t - b.t); }
+    if (rg.underlineKeys?.length && !rg.underlineKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.underlineKeys.push({ t: local, v: rangeUnderlineAt(rg, local, item.underline ?? false) }); rg.underlineKeys.sort((a, b) => a.t - b.t); }
     if (rg.fontWeightKeys?.length && !rg.fontWeightKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.fontWeightKeys.push({ t: local, v: rangeWeightAt(rg, local, item.fontWeight ?? 800), ease: "ease" }); rg.fontWeightKeys.sort((a, b) => a.t - b.t); }
     if (rg.italicKeys?.length && !rg.italicKeys.some((q) => Math.abs(q.t - local) < EPS)) { rg.italicKeys.push({ t: local, v: rangeItalicAt(rg, local, item.italic ?? false) }); rg.italicKeys.sort((a, b) => a.t - b.t); }
   }
@@ -280,6 +379,38 @@ export function removeLookAndTextKeys(item: Item, local: Seconds) {
       const i = rg.fontKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
       if (i >= 0) { const [g] = rg.fontKeys.splice(i, 1); if (!rg.fontKeys.length) { rg.fontFamily = g.v; delete rg.fontKeys; } }
     }
+    if (rg.fontSizeKeys) {
+      const i = rg.fontSizeKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.fontSizeKeys.splice(i, 1); if (!rg.fontSizeKeys.length) { rg.fontSize = g.v; delete rg.fontSizeKeys; } }
+    }
+    if (rg.letterSpacingKeys) {
+      const i = rg.letterSpacingKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.letterSpacingKeys.splice(i, 1); if (!rg.letterSpacingKeys.length) { rg.letterSpacing = g.v; delete rg.letterSpacingKeys; } }
+    }
+    if (rg.wordSpacingKeys) {
+      const i = rg.wordSpacingKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.wordSpacingKeys.splice(i, 1); if (!rg.wordSpacingKeys.length) { rg.wordSpacing = g.v; delete rg.wordSpacingKeys; } }
+    }
+    if (rg.lineHeightKeys) {
+      const i = rg.lineHeightKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.lineHeightKeys.splice(i, 1); if (!rg.lineHeightKeys.length) { rg.lineHeight = g.v; delete rg.lineHeightKeys; } }
+    }
+    if (rg.opacityKeys) {
+      const i = rg.opacityKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.opacityKeys.splice(i, 1); if (!rg.opacityKeys.length) { rg.opacity = g.v; delete rg.opacityKeys; } }
+    }
+    if (rg.blurKeys) {
+      const i = rg.blurKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.blurKeys.splice(i, 1); if (!rg.blurKeys.length) { rg.blur = g.v; delete rg.blurKeys; } }
+    }
+    if (rg.textCaseKeys) {
+      const i = rg.textCaseKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.textCaseKeys.splice(i, 1); if (!rg.textCaseKeys.length) { rg.textCase = g.v; delete rg.textCaseKeys; } }
+    }
+    if (rg.underlineKeys) {
+      const i = rg.underlineKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
+      if (i >= 0) { const [g] = rg.underlineKeys.splice(i, 1); if (!rg.underlineKeys.length) { rg.underline = g.v; delete rg.underlineKeys; } }
+    }
     if (rg.fontWeightKeys) {
       const i = rg.fontWeightKeys.findIndex((q) => Math.abs(q.t - local) < 1e-3);
       if (i >= 0) { const [g] = rg.fontWeightKeys.splice(i, 1); if (!rg.fontWeightKeys.length) { rg.fontWeight = g.v; delete rg.fontWeightKeys; } }
@@ -313,7 +444,7 @@ export function removeLookAndTextKeys(item: Item, local: Seconds) {
 
 /** Move look/text keyframes at time `from` to `to` (dragging a diamond). */
 export function moveLookAndTextKeys(item: Item, from: Seconds, to: Seconds) {
-  const lists = [item.layerKeys ?? [], ...Object.values(item.numKeys ?? {}), ...Object.values(item.colorKeys ?? {}), ...(item.textRanges ?? []).flatMap((rg) => [rg.keys ?? [], rg.fontKeys ?? [], rg.fontWeightKeys ?? [], rg.italicKeys ?? []]), ...(item.fx ?? []).map((f) => f.keys ?? [])].filter(Boolean) as { t: number }[][];
+  const lists = [item.layerKeys ?? [], ...Object.values(item.numKeys ?? {}), ...Object.values(item.colorKeys ?? {}), ...(item.textRanges ?? []).flatMap((rg) => [rg.keys ?? [], rg.fontKeys ?? [], rg.fontSizeKeys ?? [], rg.letterSpacingKeys ?? [], rg.wordSpacingKeys ?? [], rg.lineHeightKeys ?? [], rg.opacityKeys ?? [], rg.blurKeys ?? [], rg.textCaseKeys ?? [], rg.underlineKeys ?? [], rg.fontWeightKeys ?? [], rg.italicKeys ?? []]), ...(item.fx ?? []).map((f) => f.keys ?? [])].filter(Boolean) as { t: number }[][];
   for (const ks of lists) { const k = ks.find((q) => Math.abs(q.t - from) < 1e-3); if (k && !ks.some((q) => q !== k && Math.abs(q.t - to) < 1e-3)) { k.t = to; ks.sort((a, b) => a.t - b.t); } }
   const sk = item.shapeKeys?.find((q) => Math.abs(q.t - from) < 1e-3);
   if (sk && !item.shapeKeys!.some((q) => q !== sk && Math.abs(q.t - to) < 1e-3)) { sk.t = to; item.shapeKeys!.sort((a, b) => a.t - b.t); }
@@ -337,6 +468,10 @@ export function shiftLookAndTextKeys(item: Item, dt: Seconds) {
   for (const ks of Object.values(item.colorKeys ?? {})) ks?.forEach((k) => (k.t += dt));
   item.textRanges?.forEach((rg) => {
     rg.keys?.forEach((k) => (k.t += dt)); rg.fontKeys?.forEach((k) => (k.t += dt));
+    rg.fontSizeKeys?.forEach((k) => (k.t += dt)); rg.letterSpacingKeys?.forEach((k) => (k.t += dt));
+    rg.wordSpacingKeys?.forEach((k) => (k.t += dt)); rg.lineHeightKeys?.forEach((k) => (k.t += dt));
+    rg.opacityKeys?.forEach((k) => (k.t += dt)); rg.blurKeys?.forEach((k) => (k.t += dt));
+    rg.textCaseKeys?.forEach((k) => (k.t += dt)); rg.underlineKeys?.forEach((k) => (k.t += dt));
     rg.fontWeightKeys?.forEach((k) => (k.t += dt)); rg.italicKeys?.forEach((k) => (k.t += dt));
   });
   item.shapeKeys?.forEach((k) => (k.t += dt));
@@ -416,6 +551,38 @@ export function rangeFontAt(rg: NonNullable<Item["textRanges"]>[number], local: 
   const a = ks[i], b = ks[i + 1], p = easeFn("ease")((local - a.t) / (b.t - a.t || 1e-9));
   return p < 0.5 ? a.v : b.v;
 }
+export function rangeFontSizeAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback = 100): number {
+  return sample(rg.fontSizeKeys, local, rg.fontSize ?? fallback);
+}
+export function rangeLetterSpacingAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback = -0.04): number {
+  return sample(rg.letterSpacingKeys, local, rg.letterSpacing ?? fallback);
+}
+export function rangeWordSpacingAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback = 0): number {
+  return sample(rg.wordSpacingKeys, local, rg.wordSpacing ?? fallback);
+}
+export function rangeLineHeightAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback = 0.9): number {
+  return sample(rg.lineHeightKeys, local, rg.lineHeight ?? fallback);
+}
+export function rangeOpacityAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds): number {
+  return sample(rg.opacityKeys, local, rg.opacity ?? 1);
+}
+export function rangeBlurAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds): number {
+  return sample(rg.blurKeys, local, rg.blur ?? 0);
+}
+export function rangeTextCaseAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback: NonNullable<Item["textCase"]> = "none"): NonNullable<Item["textCase"]> {
+  const keys = rg.textCaseKeys;
+  if (!keys?.length) return rg.textCase ?? fallback;
+  let value = keys[0].v;
+  for (const key of keys) { if (key.t > local) break; value = key.v; }
+  return value;
+}
+export function rangeUnderlineAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback = false): boolean {
+  const keys = rg.underlineKeys;
+  if (!keys?.length) return rg.underline ?? fallback;
+  let value = keys[0].v;
+  for (const key of keys) { if (key.t > local) break; value = key.v; }
+  return value;
+}
 /** Weight interpolates between keyframes; italics switch halfway like font family. */
 export function rangeWeightAt(rg: NonNullable<Item["textRanges"]>[number], local: Seconds, fallback = 800): number {
   return sample(rg.fontWeightKeys, local, rg.fontWeight ?? fallback);
@@ -472,6 +639,58 @@ export function setRangeFont(item: Item, rangeId: string, t: Seconds, v: string,
   const hit = rg.fontKeys.find((q) => Math.abs(q.t - local) < EPS);
   if (hit) hit.v = v; else { rg.fontKeys.push({ t: local, v }); rg.fontKeys.sort((a, b) => a.t - b.t); }
 }
+function setRangeNumber(item: Item, rangeId: string, t: Seconds, v: number,
+  field: "fontSize" | "letterSpacing" | "wordSpacing" | "lineHeight" | "opacity" | "blur",
+  keyField: "fontSizeKeys" | "letterSpacingKeys" | "wordSpacingKeys" | "lineHeightKeys" | "opacityKeys" | "blurKeys",
+  fallback: number, snapS = 0.02) {
+  const rg = item.textRanges?.find((q) => q.id === rangeId);
+  if (!rg) return;
+  const times = allKeyTimes(item);
+  if (!times.length) { rg[field] = v; return; }
+  const local = snapLocal(item, t, snapS);
+  if (!rg[keyField]?.length) rg[keyField] = times.filter((x) => Math.abs(x - local) >= EPS).map((x) => ({ t: x, v: rg[field] ?? fallback, ease: "ease" as const }));
+  const ks = rg[keyField]!;
+  const hit = ks.find((q) => Math.abs(q.t - local) < EPS);
+  if (hit) hit.v = v; else { ks.push({ t: local, v, ease: "ease" }); ks.sort((a, b) => a.t - b.t); }
+}
+export function setRangeFontSize(item: Item, rangeId: string, t: Seconds, v: number, snapS = 0.02) {
+  setRangeNumber(item, rangeId, t, v, "fontSize", "fontSizeKeys", item.fontSize ?? 100, snapS);
+}
+export function setRangeLetterSpacing(item: Item, rangeId: string, t: Seconds, v: number, snapS = 0.02) {
+  setRangeNumber(item, rangeId, t, v, "letterSpacing", "letterSpacingKeys", item.letterSpacing ?? -0.04, snapS);
+}
+export function setRangeWordSpacing(item: Item, rangeId: string, t: Seconds, v: number, snapS = 0.02) {
+  setRangeNumber(item, rangeId, t, v, "wordSpacing", "wordSpacingKeys", item.wordSpacing ?? 0, snapS);
+}
+export function setRangeLineHeight(item: Item, rangeId: string, t: Seconds, v: number, snapS = 0.02) {
+  setRangeNumber(item, rangeId, t, v, "lineHeight", "lineHeightKeys", item.lineHeight ?? 0.9, snapS);
+}
+export function setRangeOpacity(item: Item, rangeId: string, t: Seconds, v: number, snapS = 0.02) {
+  setRangeNumber(item, rangeId, t, v, "opacity", "opacityKeys", 1, snapS);
+}
+export function setRangeBlur(item: Item, rangeId: string, t: Seconds, v: number, snapS = 0.02) {
+  setRangeNumber(item, rangeId, t, v, "blur", "blurKeys", 0, snapS);
+}
+export function setRangeTextCase(item: Item, rangeId: string, t: Seconds, value: NonNullable<Item["textCase"]>, snapS = 0.02) {
+  const rg = item.textRanges?.find((q) => q.id === rangeId);
+  if (!rg) return;
+  const times = allKeyTimes(item);
+  if (!times.length) { rg.textCase = value; return; }
+  const local = snapLocal(item, t, snapS);
+  if (!rg.textCaseKeys?.length) rg.textCaseKeys = times.filter((x) => Math.abs(x - local) >= EPS).map((x) => ({ t: x, v: rg.textCase ?? item.textCase ?? "none" }));
+  const hit = rg.textCaseKeys.find((q) => Math.abs(q.t - local) < EPS);
+  if (hit) hit.v = value; else { rg.textCaseKeys.push({ t: local, v: value }); rg.textCaseKeys.sort((a, b) => a.t - b.t); }
+}
+export function setRangeUnderline(item: Item, rangeId: string, t: Seconds, value: boolean, snapS = 0.02) {
+  const rg = item.textRanges?.find((q) => q.id === rangeId);
+  if (!rg) return;
+  const times = allKeyTimes(item);
+  if (!times.length) { rg.underline = value; return; }
+  const local = snapLocal(item, t, snapS);
+  if (!rg.underlineKeys?.length) rg.underlineKeys = times.filter((x) => Math.abs(x - local) >= EPS).map((x) => ({ t: x, v: rg.underline ?? item.underline ?? false }));
+  const hit = rg.underlineKeys.find((q) => Math.abs(q.t - local) < EPS);
+  if (hit) hit.v = value; else { rg.underlineKeys.push({ t: local, v: value }); rg.underlineKeys.sort((a, b) => a.t - b.t); }
+}
 /** Change one letter range's weight with the keyframe rule. */
 export function setRangeWeight(item: Item, rangeId: string, t: Seconds, v: number, snapS = 0.02) {
   const rg = item.textRanges?.find((q) => q.id === rangeId);
@@ -513,6 +732,86 @@ export function letterFonts(item: Item, local: Seconds): Map<number, string> | n
     if (rg.fontFamily === undefined && !rg.fontKeys?.length) continue;
     const font = rangeFontAt(rg, local, item.fontFamily ?? "Geist");
     for (let i = rg.start; i < rg.end; i++) out.set(i, font);
+  }
+  return out;
+}
+export function letterFontSizes(item: Item, local: Seconds): Map<number, number> | null {
+  if (!item.textRanges?.some((rg) => rg.fontSize !== undefined || rg.fontSizeKeys?.length)) return null;
+  const out = new Map<number, number>();
+  for (const rg of item.textRanges) {
+    if (rg.fontSize === undefined && !rg.fontSizeKeys?.length) continue;
+    const size = rangeFontSizeAt(rg, local, item.fontSize ?? 100);
+    for (let i = rg.start; i < rg.end; i++) out.set(i, size);
+  }
+  return out;
+}
+export function letterLetterSpacings(item: Item, local: Seconds): Map<number, number> | null {
+  if (!item.textRanges?.some((rg) => rg.letterSpacing !== undefined || rg.letterSpacingKeys?.length)) return null;
+  const out = new Map<number, number>();
+  for (const rg of item.textRanges) {
+    if (rg.letterSpacing === undefined && !rg.letterSpacingKeys?.length) continue;
+    const spacing = rangeLetterSpacingAt(rg, local, item.letterSpacing ?? -0.04);
+    for (let i = rg.start; i < rg.end; i++) out.set(i, spacing);
+  }
+  return out;
+}
+export function letterWordSpacings(item: Item, local: Seconds): Map<number, number> | null {
+  if (!item.textRanges?.some((rg) => rg.wordSpacing !== undefined || rg.wordSpacingKeys?.length)) return null;
+  const out = new Map<number, number>();
+  for (const rg of item.textRanges) {
+    if (rg.wordSpacing === undefined && !rg.wordSpacingKeys?.length) continue;
+    const spacing = rangeWordSpacingAt(rg, local, item.wordSpacing ?? 0);
+    for (let i = rg.start; i < rg.end; i++) out.set(i, spacing);
+  }
+  return out;
+}
+export function letterLineHeights(item: Item, local: Seconds): Map<number, number> | null {
+  if (!item.textRanges?.some((rg) => rg.lineHeight !== undefined || rg.lineHeightKeys?.length)) return null;
+  const out = new Map<number, number>();
+  for (const rg of item.textRanges) {
+    if (rg.lineHeight === undefined && !rg.lineHeightKeys?.length) continue;
+    const value = rangeLineHeightAt(rg, local, item.lineHeight ?? 0.9);
+    for (let i = rg.start; i < rg.end; i++) out.set(i, value);
+  }
+  return out;
+}
+export function letterOpacities(item: Item, local: Seconds): Map<number, number> | null {
+  if (!item.textRanges?.some((rg) => rg.opacity !== undefined || rg.opacityKeys?.length)) return null;
+  const out = new Map<number, number>();
+  for (const rg of item.textRanges) {
+    if (rg.opacity === undefined && !rg.opacityKeys?.length) continue;
+    const value = rangeOpacityAt(rg, local);
+    for (let i = rg.start; i < rg.end; i++) out.set(i, value);
+  }
+  return out;
+}
+export function letterBlurs(item: Item, local: Seconds): Map<number, number> | null {
+  if (!item.textRanges?.some((rg) => rg.blur !== undefined || rg.blurKeys?.length)) return null;
+  const out = new Map<number, number>();
+  for (const rg of item.textRanges) {
+    if (rg.blur === undefined && !rg.blurKeys?.length) continue;
+    const value = rangeBlurAt(rg, local);
+    for (let i = rg.start; i < rg.end; i++) out.set(i, value);
+  }
+  return out;
+}
+export function letterTextCases(item: Item, local: Seconds): Map<number, NonNullable<Item["textCase"]>> | null {
+  if (!item.textRanges?.some((rg) => rg.textCase !== undefined || rg.textCaseKeys?.length)) return null;
+  const out = new Map<number, NonNullable<Item["textCase"]>>();
+  for (const rg of item.textRanges) {
+    if (rg.textCase === undefined && !rg.textCaseKeys?.length) continue;
+    const value = rangeTextCaseAt(rg, local, item.textCase ?? "none");
+    for (let i = rg.start; i < rg.end; i++) out.set(i, value);
+  }
+  return out;
+}
+export function letterUnderlines(item: Item, local: Seconds): Map<number, boolean> | null {
+  if (!item.textRanges?.some((rg) => rg.underline !== undefined || rg.underlineKeys?.length)) return null;
+  const out = new Map<number, boolean>();
+  for (const rg of item.textRanges) {
+    if (rg.underline === undefined && !rg.underlineKeys?.length) continue;
+    const value = rangeUnderlineAt(rg, local, item.underline ?? false);
+    for (let i = rg.start; i < rg.end; i++) out.set(i, value);
   }
   return out;
 }
@@ -608,26 +907,9 @@ export function stackAt(project: import("./types").Project, t: Seconds, items: I
   return out.sort((a, b) => a.z - b.z);
 }
 
-/* ---------------- text tricks ---------------- */
-const SCRAMBLE = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*@$";
-/** The text as shown at local time: its keyframed text with any trick applied (counter, scramble, cursor). */
+/** The text as shown at local time, including text-keyframe morphing. */
 export function textShown(item: Item, local: Seconds): { text: string; morph?: MorphChar[]; from?: string; to?: string; u?: number } {
-  const base = textAt(item, local), f = item.textFx;
-  if (!f || base.morph) return base;
-  const life = Math.max(0.01, item.end - item.start);
-  if (f.kind === "count") {
-    const p = easeFn("ease")(Math.min(1, Math.max(0, local / (f.dur ?? life))));
-    const v = (f.from ?? 0) + ((f.to ?? 100) - (f.from ?? 0)) * p;
-    const num = v.toLocaleString("en-US", { minimumFractionDigits: f.decimals ?? 0, maximumFractionDigits: f.decimals ?? 0 });
-    return { text: `${f.prefix ?? ""}${num}${f.suffix ?? ""}` };
-  }
-  if (f.kind === "scramble") {
-    const dur = f.dur ?? Math.min(1.2, life), txt = base.text, settled = Math.floor((Math.min(1, local / dur)) * txt.length);
-    const fr = Math.floor(local * 24);
-    return { text: [...txt].map((ch, i) => (i < settled || /\s/.test(ch) ? ch : SCRAMBLE[Math.floor(Math.abs(Math.sin((i + 1) * 91.7 + fr * 13.1)) * SCRAMBLE.length) % SCRAMBLE.length])).join("") };
-  }
-  // cursor: a bar after the text that blinks twice a second
-  return { text: base.text + (Math.floor(local * 2) % 2 === 0 ? "|" : "\u2009") };
+  return textAt(item, local);
 }
 
 /** Move several keyframe times of an item at once (every kind of key): `map` gives a key's new time, or null to leave it. */
@@ -638,7 +920,7 @@ export function remapKeyTimes(item: Item, map: (t: Seconds) => Seconds | null) {
   for (const ks of Object.values(item.numKeys ?? {})) fix(ks);
   for (const ks of Object.values(item.colorKeys ?? {})) fix(ks);
   fix(item.textKeys); fix(item.shapeKeys); fix(item.bentoKeys); fix(item.layerKeys);
-  item.textRanges?.forEach((rg) => { fix(rg.keys); fix(rg.fontKeys); fix(rg.fontWeightKeys); fix(rg.italicKeys); });
+  item.textRanges?.forEach((rg) => { fix(rg.keys); fix(rg.fontKeys); fix(rg.fontSizeKeys); fix(rg.letterSpacingKeys); fix(rg.wordSpacingKeys); fix(rg.lineHeightKeys); fix(rg.opacityKeys); fix(rg.blurKeys); fix(rg.textCaseKeys); fix(rg.underlineKeys); fix(rg.fontWeightKeys); fix(rg.italicKeys); });
   item.fx?.forEach((f) => fix(f.keys));
   for (const st of item.strokes ?? []) { const a = map(st.a), b = map(st.b); if (a != null) st.a = a; if (b != null) st.b = b; }
 }

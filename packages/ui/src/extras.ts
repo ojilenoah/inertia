@@ -1,6 +1,6 @@
 import type { Item, ItemState, Project, ShapeSpec } from "@moshion/engine";
 import { lineShape, pinAt, pinQuad, ITEM_PERSPECTIVE } from "@moshion/engine";
-import { followOffset, groupChain, itemState, itemsInGroup, letterFonts, motionAt, numAt, pathPivot, pathTransform, pathTransformZ, sampleKeys, pieceFx, resolveItem, shapeAt, splitPieces, textAnimOf, textShown, textUnit } from "@moshion/engine";
+import { followOffset, groupChain, itemState, itemsInGroup, letterFontSizes, letterFonts, letterItalics, letterLetterSpacings, letterTextCases, letterWeights, letterWordSpacings, motionAt, numAt, pathPivot, pathTransform, pathTransformZ, sampleKeys, pieceFx, resolveItem, shapeAt, splitPieces, textAnimOf, textShown, textUnit } from "@moshion/engine";
 import { outlinePoints } from "./shapeMorph";
 
 type Pt = [number, number];
@@ -419,7 +419,7 @@ export function depthStep(it: Item, base: string): { dx: number; dy: number; col
 
 /* ---------------- letters along a path ---------------- */
 /** One letter placed on a path: its width, and the 2D matrix (a b c d e f) that puts it on the canvas. */
-export type Glyph = { ch: string; i: number; w: number; m: [number, number, number, number, number, number]; a: number; blur?: number; color?: string };
+export type Glyph = { ch: string; i: number; w: number; fontSize?: number; m: [number, number, number, number, number, number]; a: number; blur?: number; color?: string };
 /** Items text can run along: lines, motion paths and anything with an outline (circle, square, star, shapes…). */
 /** Items that can ride along something (everything that's drawn, except lines and paths themselves). */
 export const canRide = (it: Item) => !["line", "motion", "audio", "camera"].includes(it.kind);
@@ -582,13 +582,23 @@ export function pathGlyphs(project: Project, item: Item, t: number, sans: string
   const local = t - item.start, s = itemState(project, item, t), o = item.pathText ?? {};
   const fs = numAt(item, "fontSize", local) || item.fontSize || 100;
   const size = (fs * (s.scale || 1)) / src.unit; // in the path's own units
-  const font = pathFont(item, fs, sans), k = size / fs;
-  const spacing = (numAt(item, "letterSpacing", local) ?? item.letterSpacing ?? -0.04) * size;
-  const chars = [...textCase(textShown(item, local).text, item.textCase).replace(/\s*\n\s*/g, " ")];
-  const fonts = letterFonts(item, local);
+  const baseSpacing = numAt(item, "letterSpacing", local) ?? item.letterSpacing ?? -0.04;
+  const baseWordSpacing = item.wordSpacing ?? 0;
+  const sourceChars = [...textShown(item, local).text.replace(/\s*\n\s*/g, " ")];
+  const cases = letterTextCases(item, local);
+  const chars = sourceChars.map((ch, i) => textCase(ch, cases?.get(i) ?? item.textCase));
+  const fonts = letterFonts(item, local), weights = letterWeights(item, local), italics = letterItalics(item, local);
+  const sizes = letterFontSizes(item, local), letterSpacings = letterLetterSpacings(item, local), wordSpacings = letterWordSpacings(item, local);
+  const glyphSizes = chars.map((_, i) => (sizes?.get(i) ?? fs) * (s.scale || 1) / src.unit);
+  const glyphWidths = chars.map((ch, i) => {
+    const fontSize = sizes?.get(i) ?? fs, family = fonts?.get(i), weight = weights?.get(i), italic = italics?.get(i);
+    const fontForChar = pathFont({ ...item, fontFamily: family ?? item.fontFamily, fontWeight: weight ?? item.fontWeight, italic: italic ?? item.italic }, fontSize, sans);
+    return charW(fontForChar, ch) * ((s.scale || 1) / src.unit);
+  });
   const widths = chars.map((ch, i) => {
-    const family = fonts?.get(i), fontForChar = family ? pathFont({ ...item, fontFamily: family }, fs, sans) : font;
-    return charW(fontForChar, ch) * k + spacing;
+    const scaledSize = glyphSizes[i];
+    return glyphWidths[i] + (letterSpacings?.get(i) ?? baseSpacing) * scaledSize
+      + (ch === " " ? (wordSpacings?.get(i) ?? baseWordSpacing) * scaledSize : 0);
   });
   const textW = widths.reduce((a, b) => a + b, 0);
   const animation = textAnimOf(item);
@@ -675,7 +685,7 @@ export function pathGlyphs(project: Project, item: Item, t: number, sans: string
     const m = transform ? mul6(transform, matrix) : matrix;
     const chOut = fx?.text == null ? ch : [...fx.text][piece?.offset ?? 0] ?? ch;
     const a = farAlpha * (fx?.o ?? 1);
-    if (a > 0) out.push({ ch: chOut, i, w: w - spacing, m, a, blur: fx?.blur, color: fx?.color });
+    if (a > 0) out.push({ ch: chOut, i, w: glyphWidths[i], fontSize: glyphSizes[i], m, a, blur: fx?.blur, color: fx?.color });
   });
   const c = place(middle);
   const ownState = itemState(project, { ...item, anim: undefined }, t);
