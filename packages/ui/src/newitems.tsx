@@ -86,8 +86,9 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
   ]), [assets, item.bentoImages]);
   const editing = selected && sliceMode && !mode3d && !pinning;
   const [drawing, setDrawing] = useState<{ a: BentoPoint; b: BentoPoint; alt: boolean } | null>(null);
-  const [hoveredDivider, setHoveredDivider] = useState<string | null>(null);
+  const [hoveredDividerIds, setHoveredDividerIds] = useState<string[]>([]);
   const [selectedDividerIds, setSelectedDividerIds] = useState<string[]>([]);
+  const [movingDividerIds, setMovingDividerIds] = useState<string[]>([]);
   const overlayRef = useRef<SVGSVGElement>(null);
   const mouseRef = useRef<BentoPoint | null>(null);
   const clipId = `bento-frame-${item.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
@@ -109,11 +110,6 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
     const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
     if (Math.abs(point.w) < 1e-8 || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return [0.5, 0.5];
     return [Math.max(0, Math.min(1, point.x / point.w / item.w)), Math.max(0, Math.min(1, point.y / point.w / item.h))];
-  };
-  const distanceToSegment = (point: BentoPoint, a: BentoPoint, b: BentoPoint) => {
-    const dx = b[0] - a[0], dy = b[1] - a[1], lengthSq = dx * dx + dy * dy || 1;
-    const t = Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / lengthSq));
-    return Math.hypot(point[0] - (a[0] + dx * t), point[1] - (a[1] + dy * t));
   };
   const bounds = (region: BentoSpec["regions"][number]): [number, number, number, number] => {
     const xs = region.points.map((point) => point[0]), ys = region.points.map((point) => point[1]);
@@ -170,15 +166,52 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
     }
     return distance <= 12 ? nearest : value;
   };
-  const dividerHit = (svg: SVGSVGElement, clientX: number, clientY: number) => {
-    const pointer: BentoPoint = [clientX, clientY];
-    let best: { id: string; distance: number } | null = null;
-    for (const divider of spec.dividers) {
-      const a = toScreen(svg, divider.a), b = toScreen(svg, divider.b);
-      const distance = distanceToSegment(pointer, a, b);
-      if (distance <= 10 && (!best || distance < best.distance)) best = { id: divider.id, distance };
+  const snapSharedLevel = (value: number, horizontal: boolean, source: BentoSpec, low: number, high: number, alt: boolean, excludeIds: Set<string>) => {
+    if (alt || high <= low) return value;
+    const candidates = [0.25, 1 / 3, 0.5, 2 / 3, 0.75].map((ratio) => low + (high - low) * ratio);
+    for (const divider of source.dividers) {
+      const parentKey = `${divider.regionId ?? "region-root"}:${horizontal ? "horizontal" : "vertical"}`;
+      if (excludeIds.has(parentKey) || isHorizontal(divider) !== horizontal) continue;
+      candidates.push(dividerLevel(source, divider));
     }
-    return best?.id ?? null;
+    const dimension = horizontal ? item.h : item.w;
+    let nearest = value, distance = 12;
+    for (const candidate of candidates) {
+      if (candidate < low || candidate > high) continue;
+      const currentDistance = Math.abs(candidate - value) * dimension;
+      if (currentDistance < distance) { nearest = candidate; distance = currentDistance; }
+    }
+    return nearest;
+  };
+  const constrainSharedLevel = (value: number, horizontal: boolean, low: number, high: number) => {
+    const dimension = horizontal ? item.h : item.w;
+    if (!dimension) return (low + high) / 2;
+    if ((value - low) * dimension < 40) return low;
+    if ((high - value) * dimension < 40) return high;
+    const margin = 40 / dimension;
+    return Math.max(low + margin, Math.min(high - margin, value));
+  };
+  const dividerHit = (svg: SVGSVGElement, clientX: number, clientY: number, radius = 14) => {
+    const point = svgPoint(svg, clientX, clientY);
+    const candidates = spec.dividers.flatMap((divider) => {
+      const horizontal = isHorizontal(divider);
+      const off = horizontal
+        ? Math.abs(point[1] * item.h - dividerLevel(spec, divider) * item.h)
+        : Math.abs(point[0] * item.w - dividerLevel(spec, divider) * item.w);
+      const along = horizontal ? point[0] * item.w : point[1] * item.h;
+      const from = horizontal ? Math.min(divider.a[0], divider.b[0]) * item.w : Math.min(divider.a[1], divider.b[1]) * item.h;
+      const to = horizontal ? Math.max(divider.a[0], divider.b[0]) * item.w : Math.max(divider.a[1], divider.b[1]) * item.h;
+      return off < radius && along > from - radius && along < to + radius ? [{ divider, distance: off, horizontal }] : [];
+    }).sort((a, b) => a.distance - b.distance);
+    const seen = new Set<string>(), ids: string[] = [];
+    for (const { divider, horizontal } of candidates) {
+      const parent = divider.regionId ?? "region-root";
+      const key = `${parent}:${horizontal ? "horizontal" : "vertical"}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ids.push(divider.id);
+    }
+    return ids.length ? { ids, distance: candidates[0].distance } : null;
   };
   const planSwipe = (source: BentoSpec, a: BentoPoint, b: BentoPoint, svg: SVGSVGElement, alt: boolean) => {
     const verticalSwipe = Math.abs(b[1] - a[1]) >= Math.abs(b[0] - a[0]);
@@ -257,33 +290,63 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
     setSelectedDividerIds([]);
     return true;
   };
-  const startDividerMove = (event: React.PointerEvent<SVGSVGElement>, dividerId: string) => {
+  const startDividerMove = (event: React.PointerEvent<SVGSVGElement>, dividerIds: string[]) => {
     event.stopPropagation();
     event.preventDefault();
-    setSelectedDividerIds([dividerId]);
+    setSelectedDividerIds(dividerIds);
     const state = useStore.getState();
     const current = state.project.items.find((candidate) => candidate.id === item.id);
     if (current?.kind !== "bento") return;
     const startSpec = bentoAt(current, state.t - current.start);
-    const original = startSpec.dividers.find((divider) => divider.id === dividerId);
+    const originals = dividerIds.flatMap((id) => {
+      const divider = startSpec.dividers.find((candidate) => candidate.id === id);
+      if (!divider) return [];
+      const horizontal = isHorizontal(divider), box = dividerParentBounds(startSpec, divider);
+      return [{ divider, horizontal, low: horizontal ? box[1] : box[0], high: horizontal ? box[3] : box[2] }];
+    });
     const svg = event.currentTarget;
-    if (!original) return;
+    if (!originals.length) return;
     svg.focus();
-    const horizontal = isHorizontal(original), parentBox = dividerParentBounds(startSpec, original);
-    const startPoint = svgPoint(svg, event.clientX, event.clientY), startLevel = dividerLevel(startSpec, original);
-    const pointerStart: BentoPoint = [event.clientX, event.clientY];
-    let moved = false;
+    const pointerStart = svgPoint(svg, event.clientX, event.clientY);
+    let checkpointed = false;
     const applyMove = (pointer: PointerEvent) => {
-      if (!moved && Math.hypot(pointer.clientX - pointerStart[0], pointer.clientY - pointerStart[1]) < 3) return;
-      const raw = svgPoint(svg, pointer.clientX, pointer.clientY);
-      const delta = horizontal ? raw[1] - startPoint[1] : raw[0] - startPoint[0];
-      const level = snapLevel(startLevel + delta, horizontal, startSpec, parentBox, svg, pointer.altKey, original.id);
-      const next = moveBentoDivider(startSpec, original.id, level);
-      if (next !== startSpec) {
-        if (!moved) state.checkpoint();
-        moved = true;
+      const point = svgPoint(svg, pointer.clientX, pointer.clientY);
+      if (Math.hypot((point[0] - pointerStart[0]) * item.w, (point[1] - pointerStart[1]) * item.h) < 8) return null;
+      const raw = point;
+      let next = startSpec;
+      const mergeIds: string[] = [];
+      for (const horizontal of [false, true]) {
+        const group = originals.filter((line) => line.horizontal === horizontal);
+        if (!group.length) continue;
+        const low = Math.max(...group.map((line) => line.low));
+        const high = Math.min(...group.map((line) => line.high));
+        if (high < low) continue;
+        const pointerLevel = horizontal ? raw[1] : raw[0];
+        const excludedParents = new Set(group.map((line) =>
+          `${line.divider.regionId ?? "region-root"}:${horizontal ? "horizontal" : "vertical"}`));
+        const snapped = snapSharedLevel(pointerLevel, horizontal, startSpec, low, high, pointer.altKey, excludedParents);
+        const level = constrainSharedLevel(snapped, horizontal, low, high);
+        const dimension = horizontal ? item.h : item.w;
+        const atLow = Math.abs(level - low) * dimension < 0.1;
+        const atHigh = Math.abs(level - high) * dimension < 0.1;
+        if (atLow || atHigh) {
+          for (const line of group) {
+            const edge = atLow ? line.low : line.high;
+            if (Math.abs(edge - (atLow ? low : high)) * dimension < 0.1) mergeIds.push(line.divider.id);
+          }
+        }
+        for (const line of group) next = moveBentoDivider(next, line.divider.id, level);
+      }
+      const changed = originals.some(({ divider }) => {
+        const updated = next.dividers.find((candidate) => candidate.id === divider.id);
+        return updated && Math.abs(dividerLevel(next, updated) - dividerLevel(startSpec, divider)) > 1e-6;
+      });
+      if (changed) {
+        if (!checkpointed) { state.checkpoint(); checkpointed = true; }
         mutate(next, false);
       }
+      setMovingDividerIds((ids) => ids.length === dividerIds.length && ids.every((id, index) => id === dividerIds[index]) ? ids : dividerIds);
+      return { mergeIds };
     };
     const cleanup = () => {
       removeEventListener("pointermove", move);
@@ -292,28 +355,24 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
     };
     const move = (pointer: PointerEvent) => applyMove(pointer);
     const up = (pointer: PointerEvent) => {
-      applyMove(pointer);
+      const result = applyMove(pointer);
       cleanup();
-      if (!moved) return;
-      const source = currentSpec(), divider = source.dividers.find((candidate) => candidate.id === dividerId);
-      if (!divider) return;
-      const box = dividerParentBounds(source, divider), level = dividerLevel(source, divider);
-      const [x0, y0, x1, y1] = box, cross = horizontal ? (x0 + x1) / 2 : (y0 + y1) / 2;
-      const low = horizontal ? y0 : x0, high = horizontal ? y1 : x1;
-      const pointerPoint = svgPoint(svg, pointer.clientX, pointer.clientY);
-      const pointerLevel = horizontal ? pointerPoint[1] : pointerPoint[0];
-      const edgeDistance = Math.min(
-        screenDistance(svg, horizontal, level, low, cross),
-        screenDistance(svg, horizontal, level, high, cross),
-        screenDistance(svg, horizontal, pointerLevel, low, cross),
-        screenDistance(svg, horizontal, pointerLevel, high, cross),
-      );
-      if (edgeDistance <= 12) {
-        mutate(removeBentoDivider(source, dividerId), false);
+      setMovingDividerIds([]);
+      if (!result) return;
+      const source = currentSpec();
+      let next = source;
+      for (const id of result.mergeIds) next = removeBentoDivider(next, id);
+      if (next !== source) {
+        if (!checkpointed) state.checkpoint();
+        mutate(next, false);
         setSelectedDividerIds([]);
       }
     };
-    const cancel = () => cleanup();
+    const cancel = () => {
+      cleanup();
+      setMovingDividerIds([]);
+      if (checkpointed) state.undo();
+    };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
     addEventListener("pointercancel", cancel);
@@ -401,22 +460,24 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
     if (!editing) return;
     const point = svgPoint(event.currentTarget, event.clientX, event.clientY);
     mouseRef.current = point;
-    const hit = dividerHit(event.currentTarget, event.clientX, event.clientY);
-    setHoveredDivider((current) => current === hit ? current : hit);
+    const hit = dividerHit(event.currentTarget, event.clientX, event.clientY, 14);
+    const ids = hit?.ids ?? [];
+    setHoveredDividerIds((current) => current.join() === ids.join() ? current : ids);
   };
   const pointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
     if (!editing || event.button !== 0) return;
     event.stopPropagation();
     const svg = event.currentTarget, point = svgPoint(svg, event.clientX, event.clientY);
+    svg.setPointerCapture(event.pointerId);
     mouseRef.current = point;
     const region = regionAt(point, spec);
     if (region) useStore.getState().setUI({ bentoRegion: region.id });
-    const hit = dividerHit(svg, event.clientX, event.clientY);
-    if (hit) startDividerMove(event, hit);
+    const hit = dividerHit(svg, event.clientX, event.clientY, event.pointerType === "touch" ? 28 : 14);
+    if (hit) startDividerMove(event, hit.ids);
     else startSwipe(event, point);
   };
   useEffect(() => {
-    if (!editing) { setSelectedDividerIds([]); setHoveredDivider(null); mouseRef.current = null; return; }
+    if (!editing) { setSelectedDividerIds([]); setHoveredDividerIds([]); setMovingDividerIds([]); mouseRef.current = null; return; }
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (target.closest('input,textarea,select,[contenteditable="true"]')) return;
@@ -440,15 +501,25 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
     return () => removeEventListener("keydown", onKeyDown, true);
   }, [editing, selectedDividerIds, item.id]);
   const drawingPlan = drawing && overlayRef.current ? planSwipe(spec, drawing.a, drawing.b, overlayRef.current, drawing.alt) : null;
+  const hoveredHasHorizontal = hoveredDividerIds.some((id) => {
+    const divider = spec.dividers.find((candidate) => candidate.id === id);
+    return divider ? isHorizontal(divider) : false;
+  });
+  const hoveredHasVertical = hoveredDividerIds.some((id) => {
+    const divider = spec.dividers.find((candidate) => candidate.id === id);
+    return divider ? !isHorizontal(divider) : false;
+  });
+  const dividerCursor = hoveredHasHorizontal && hoveredHasVertical ? "move"
+    : hoveredHasVertical ? "col-resize" : hoveredHasHorizontal ? "row-resize" : "crosshair";
   return (
     <svg ref={overlayRef} tabIndex={editing ? 0 : undefined} aria-keyshortcuts="H V 3 4 Delete Backspace" viewBox={`0 0 ${item.w} ${item.h}`} preserveAspectRatio="none"
-      style={{ position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible", pointerEvents: editing ? "auto" : "none", cursor: drawing ? "crosshair" : hoveredDivider ? "move" : undefined, touchAction: "none" }}
+      style={{ position: "absolute", inset: 0, width: "100%", height: "100%", overflow: "visible", pointerEvents: editing ? "auto" : "none", cursor: drawing ? "crosshair" : dividerCursor, touchAction: "none" }}
       aria-label={editing ? "Bento Slice mode. Drag across cells to cut, drag a divider to resize, double-click to even, and drag to an edge to merge." : "Bento grid"}
-      onPointerDown={pointerDown} onPointerMove={handlePointerMove} onPointerLeave={() => { setHoveredDivider(null); mouseRef.current = null; }}
+      onPointerDown={pointerDown} onPointerMove={handlePointerMove} onPointerLeave={() => { setHoveredDividerIds([]); mouseRef.current = null; }}
       onDoubleClick={(event) => {
         if (!editing) return;
         const hit = dividerHit(event.currentTarget, event.clientX, event.clientY);
-        if (hit) { event.preventDefault(); event.stopPropagation(); evenDivider(hit, event.currentTarget); }
+        if (hit) { event.preventDefault(); event.stopPropagation(); evenDivider(hit.ids[0], event.currentTarget); }
       }}
       onContextMenu={(event) => { if (editing) { event.preventDefault(); event.stopPropagation(); } }}>
       <defs>
@@ -496,9 +567,31 @@ export function BentoView({ item, local, draw, directions }: { item: Item; local
       {editing && <g fill="none" pointerEvents="none">
         {spec.dividers.map((divider) => {
           const a: BentoPoint = [divider.a[0] * item.w, divider.a[1] * item.h], b: BentoPoint = [divider.b[0] * item.w, divider.b[1] * item.h];
-          const active = hoveredDivider === divider.id || selectedDividerIds.includes(divider.id);
-          return active ? <path key={divider.id} d={`M${a[0]} ${a[1]}L${b[0]} ${b[1]}`} stroke="#2864ff" strokeWidth={Math.max(2, spec.lineWidth)} /> : null;
+          const active = hoveredDividerIds.includes(divider.id) || selectedDividerIds.includes(divider.id);
+          return active ? <path key={divider.id} d={`M${a[0]} ${a[1]}L${b[0]} ${b[1]}`} stroke="#2864ff" strokeWidth={Math.max(6, spec.lineWidth + 2)} /> : null;
         })}
+      </g>}
+      {movingDividerIds.length > 0 && <g pointerEvents="none" fontFamily="system-ui, sans-serif" fontSize={18} fontWeight={600} textAnchor="middle">
+        {movingDividerIds.flatMap((id) => {
+          const divider = spec.dividers.find((candidate) => candidate.id === id);
+          if (!divider) return [];
+          const horizontal = isHorizontal(divider), box = dividerParentBounds(spec, divider);
+          const low = horizontal ? box[1] : box[0], high = horizontal ? box[3] : box[2];
+          const level = dividerLevel(spec, divider);
+          const ratio = Math.round((level - low) / (high - low || 1) * 100);
+          const x = horizontal ? item.w / 2 : level * item.w, y = horizontal ? level * item.h : item.h / 2;
+          const label = ratio <= 1 || ratio >= 99 ? "Merge" : `${ratio} / ${100 - ratio}`;
+          return [<g key={id}>
+            <rect x={x - 45} y={y - 15} width={90} height={30} rx={5} fill="#17202b" />
+            <text x={x} y={y + 6} fill="#fff">{label}</text>
+          </g>];
+        })}
+        {(() => {
+          const vertical = movingDividerIds.map((id) => spec.dividers.find((divider) => divider.id === id)).find((divider) => divider && !isHorizontal(divider));
+          const horizontal = movingDividerIds.map((id) => spec.dividers.find((divider) => divider.id === id)).find((divider) => divider && isHorizontal(divider));
+          if (!vertical || !horizontal) return null;
+          return <circle cx={dividerLevel(spec, vertical) * item.w} cy={dividerLevel(spec, horizontal) * item.h} r={13} fill="#2864ff" />;
+        })()}
       </g>}
       {drawingPlan && <g pointerEvents="none" fontFamily="system-ui, sans-serif" fontSize={12} textAnchor="middle">
         {drawingPlan.cuts.map((cut, index) => {
