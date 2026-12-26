@@ -2,7 +2,7 @@ import type { AlignHow } from "./editing";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { LayerMove } from "@moshion/engine";
-import { rowBelow, keyTimes, moveLayer, ownValue, uid, addKey, fmtClock, itemHidden, keyLookAndText, layerAt, setLayerKey, stackCompare } from "@moshion/engine";
+import { keyTimes, moveLayer, ownValue, addKey, fmtClock, itemHidden, keyLookAndText, layerAt, setLayerKey, stackCompare } from "@moshion/engine";
 import type { Asset, Item, Prop } from "@moshion/engine";
 import { deleteSelection, useStore } from "./store";
 import { sectionsFor } from "./EditPanel";
@@ -12,7 +12,7 @@ import { PINNABLE } from "./Viewer";
 import { startMaskPick } from "./MaskPick";
 import { Icon } from "./Icon";
 import { savePreset } from "./presets";
-import { align, copyKeyframe, copyStyle, pasteKeyframe, pasteStyle, toggleLock, groupSelection, ungroupSelection } from "./editing";
+import { align, copyKeyframe, copyStyle, copySelection, duplicateSelection, hasSelectionClipboard, pasteKeyframe, pasteSelection, pasteStyle, toggleLock, groupSelection, ungroupSelection } from "./editing";
 import { importFiles, pickMedia } from "./media";
 import { mergeGroupIntoShape } from "./bake";
 
@@ -122,7 +122,13 @@ export function CanvasMenu() {
 
   useEffect(() => {
     if (!ctx) return;
-    const off = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) close(); };
+    const off = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (ref.current?.contains(target)) return;
+      const panel = useStore.getState().ui.panel;
+      if (panel?.itemId === ctx.itemId && document.querySelector(".epanel")?.contains(target)) return;
+      close();
+    };
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     const id = setTimeout(() => addEventListener("pointerdown", off, true), 0);
     addEventListener("keydown", key);
@@ -149,7 +155,7 @@ export function CanvasMenu() {
     const mw = el.offsetWidth;
     const clampX = (v: number) => Math.round(Math.max(8, Math.min(v, innerWidth - mw - 8)));
     const bounds = itemBounds();
-    const desiredHeight = Math.min(480, innerHeight - 16);
+    const desiredHeight = Math.min(440, innerHeight - 16);
     if (!bounds) { setAt({ x: clampX(ctx.x), y: 8, height: desiredHeight }); return; }
     const gap = 8;
     const below = Math.max(0, innerHeight - bounds.bottom - gap - 8);
@@ -165,7 +171,7 @@ export function CanvasMenu() {
     });
   }, [ctx?.itemId, ctx?.x, ctx?.y, openSubmenu]);
   const x = at?.x ?? 8, y = at?.y ?? 8;
-  const menuHeight = at?.height ?? Math.min(480, innerHeight - 16);
+  const menuHeight = at?.height ?? Math.min(440, innerHeight - 16);
   const multiN = useStore.getState().ui.multi.length;
   // groups this item could cut (not ones it's inside)
   const maskGroups = it ? project.tracks.filter((g) => g.kind === "group" && !itemsInGroup(project, g.id).some((q) => q.id === it.id)) : [];
@@ -187,11 +193,12 @@ export function CanvasMenu() {
           <div className="cm-secs">
             {sectionsFor(it, !!groupOf(project, it)).map((sec) => (
               <button key={sec.id} title={sec.label} onClick={() => {
-                const bounds = itemBounds();
+                const bounds = ref.current?.getBoundingClientRect();
                 useStore.getState().select(it.id);
-                setUI({ ctx: null, panel: {
+                setUI({ panel: {
                   section: sec.id, itemId: it.id, x: bounds ? (bounds.left + bounds.right) / 2 : x,
-                  y: bounds?.top ?? y, anchor: bounds ? { top: bounds.top, bottom: bounds.bottom } : undefined,
+                  y: bounds?.top ?? y, anchor: bounds ? { top: bounds.top, bottom: bounds.top } : undefined,
+                  abovePopup: !!bounds,
                 } });
               }}>
                 <Icon name={sec.icon} />
@@ -218,6 +225,10 @@ export function CanvasMenu() {
             {it.kind === "text" && <button title="Edit text · double-click" aria-label="Edit text" onClick={() => { setUI({ editingText: it.id }); close(); }}><Icon name="type" /></button>}
             {PINNABLE(it) && <button className={isPinned(it) ? "on" : ""} title="Corner pin: drag each corner on its own" aria-label="Corner pin" onClick={() => { useStore.getState().select(it.id); setUI({ pinning: it.id, mode3d: false, ctx: null }); }}><Icon name="pin" /></button>}
             <button className="danger" title={`${multiN > 1 ? `Delete ${multiN} items` : "Delete"} · Del`} aria-label="Delete" onClick={() => { deleteSelection(); close(); }}><Icon name="trash" /></button>
+          </div>
+          <div className="cm-pair">
+            <button title="Copy selected item(s) · Ctrl+C" onClick={() => { copySelection(it.id); close(); }}>Copy</button>
+            <button title="Paste copied item(s) · Ctrl+V" disabled={!hasSelectionClipboard()} onClick={() => { pasteSelection(); close(); }}>Paste</button>
           </div>
           <div className="cm-align" title={it.mask?.inside ? "Line up with the item it's inside" : "Line up (one item: with the canvas)"}>
             {(["left", "hcenter", "right", "top", "vcenter", "bottom", "hspread", "vspread"] as const).map((k) => <AlignBtn key={k} k={k} close={close} />)}
@@ -285,18 +296,8 @@ export function CanvasMenu() {
 }
 
 export function duplicate(itemId: string) {
-  const s = useStore.getState();
-  let nid = "";
-  s.edit((p) => {
-    const src = p.items.find((x) => x.id === itemId);
-    if (!src) return;
-    const c = JSON.parse(JSON.stringify(src));
-    c.id = nid = uid("item"); c.name = src.name + " copy";
-    c.trackId = rowBelow(p, src.trackId, src.start, src.end);
-    p.items.push(c);
-    moveLayer(p, c.id, "forward");
-  });
-  if (nid) { s.select(nid); s.toast("Duplicated on top"); }
+  const multi = useStore.getState().ui.multi;
+  duplicateSelection(multi.length > 1 && multi.includes(itemId) ? multi : [itemId]);
 }
 
 /* align buttons: a guide line and the bars that line up against it */

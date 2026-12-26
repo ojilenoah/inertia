@@ -1,12 +1,13 @@
 import type { Item, Keyframe, Project, Prop } from "@moshion/engine";
-import { groupItems, groupOf, groupTracks, ungroupTrack } from "@moshion/engine";
+import { groupItems, groupOf, groupTracks, moveLayer, orderTracks, rowBelow, uid, ungroupTrack } from "@moshion/engine";
+import type { Track } from "@moshion/engine";
 import { LOOK_KEYS, removeLookAndTextKeys, allKeyTimes, bentoAt, colorAt, itemState, keyAt, lookAt, numAt, ownValue, setBento, setColor, setLook, setNum, setValue, setShape, setText, shapeAt, textAt } from "@moshion/engine";
 import type { BentoSpec, ColorKey, LookKey, NumKey, ShapeSpec } from "@moshion/engine";
 import { useStore } from "./store";
 import { maskFollowers } from "./extras";
 
 /* ---------------- copy / paste a keyframe ---------------- */
-interface KeyClip { props: Partial<Record<Prop, number>>; look: Partial<Record<LookKey, number>>; nums: Partial<Record<NumKey, number>>; colors: Partial<Record<ColorKey, string>>; text?: string; shape?: ShapeSpec; bento?: BentoSpec; from?: string }
+interface KeyClip { props: Partial<Record<Prop, number>>; look: Partial<Record<LookKey, number>>; nums: Partial<Record<NumKey, number>>; colors: Partial<Record<ColorKey, string>>; text?: string; shape?: ShapeSpec; bento?: BentoSpec; bentoImages?: Item["bentoImages"]; from?: string }
 let keyClip: KeyClip | null = null;
 
 /** Copy the values of every setting animated on the selected item, at the playhead (or on `itemId` at time `at`). */
@@ -26,7 +27,10 @@ export function copyKeyframe(itemId?: string, at?: number) {
   // what the text says and the shape it has, when those change at keyframes
   if (it.textKeys?.length) clip.text = textAt(it, local).text;
   if (it.shapeKeys?.length) clip.shape = JSON.parse(JSON.stringify(shapeAt(it, local).spec));
-  if (it.bentoKeys?.length) clip.bento = JSON.parse(JSON.stringify(bentoAt(it, local)));
+  if (it.kind === "bento" && allKeyTimes(it).length) {
+    clip.bento = JSON.parse(JSON.stringify(bentoAt(it, local)));
+    clip.bentoImages = JSON.parse(JSON.stringify(it.bentoImages ?? []));
+  }
   clip.from = it.id;
   keyClip = clip;
   s.toast(itemId ? "Keyframe settings copied · right-click another keyframe › Paste settings" : "Keyframe copied · select an item, move the playhead and paste (Alt+V)");
@@ -51,7 +55,11 @@ export function pasteKeyframe(itemId?: string, at?: number) {
       for (const [k, v] of Object.entries(c.colors) as [ColorKey, string][]) setColor(it, k, T, v);
       if (c.text != null && it.kind === "text") setText(it, T, c.text);
       if (c.shape && it.kind === "shape") setShape(it, T, JSON.parse(JSON.stringify(c.shape)));
-      if (c.bento && it.kind === "bento") setBento(it, T, JSON.parse(JSON.stringify(c.bento)));
+      if (c.bento && it.kind === "bento") {
+        const images = new Map([...(it.bentoImages ?? []), ...(c.bentoImages ?? [])].map((image) => [image.id, image]));
+        it.bentoImages = JSON.parse(JSON.stringify([...images.values()]));
+        setBento(it, T, JSON.parse(JSON.stringify(c.bento)));
+      }
     }
   });
   s.toast(`Keyframe pasted${ids.length > 1 ? ` on ${ids.length} items` : ""}`);
@@ -156,6 +164,10 @@ export function nudge(dx: number, dy: number) {
 /* ---------------- several keyframes at once ---------------- */
 type KeyCopy = { dt: number; vals: Partial<Record<Prop, { v: number; ease: Keyframe["ease"] }>> }[];
 let pickClip: KeyCopy | null = null;
+type SelectionClip =
+  | { projectId: string; kind: "items"; items: Item[] }
+  | { projectId: string; kind: "group"; rootId: string; tracks: Track[]; items: Item[]; transitions: Project["transitions"] };
+let selectionClip: SelectionClip | null = null;
 /** Copy the picked keyframes (their position, size, turn and opacity values, and spacing). */
 export function copyPickedKeys(): boolean {
   const s = useStore.getState(), all = s.ui.keySel ?? [];
@@ -167,6 +179,7 @@ export function copyPickedKeys(): boolean {
     dt: t - ks.times[0],
     vals: Object.fromEntries((Object.keys(it.keys) as Prop[]).flatMap((p) => { const k = it.keys[p]?.find((q) => Math.abs(q.t - t) < 1e-3); return k ? [[p, { v: k.v, ease: k.ease }]] : []; })),
   }));
+  selectionClip = null;
   s.toast(`${ks.times.length} keyframe${ks.times.length === 1 ? "" : "s"} copied`);
   return true;
 }
@@ -196,10 +209,216 @@ export function deletePickedKeys(): boolean {
       const d = p.items.find((i) => i.id === ks.itemId); if (!d) continue;
       for (const t of ks.times) { for (const k of Object.keys(d.keys) as Prop[]) d.keys[k] = d.keys[k]?.filter((q) => Math.abs(q.t - t) >= 1e-3); removeLookAndTextKeys(d, t); }
     }
+
   });
   s.setUI({ keySel: null });
   s.toast(`${n} keyframe${n === 1 ? "" : "s"} deleted`);
   return true;
+}
+
+
+const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+function groupTracksIn(project: Project, rootId: string) {
+  const ids = new Set([rootId]);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const track of project.tracks) {
+      if (track.parent && ids.has(track.parent) && !ids.has(track.id)) {
+        ids.add(track.id);
+        changed = true;
+      }
+    }
+  }
+  return project.tracks.filter((track) => ids.has(track.id));
+}
+
+function selectedGroupId(project: Project, selectedId?: string) {
+  if (selectedId) return null;
+  const s = useStore.getState();
+  const id = s.ui.selGroup ?? (s.ui.selTracks.length === 1 ? s.ui.selTracks[0] : null);
+  return id && project.tracks.some((track) => track.id === id && track.kind === "group") ? id : null;
+}
+
+function selectedItemIds(selectedId?: string) {
+  const s = useStore.getState();
+  if (selectedId && s.ui.multi.length > 1 && s.ui.multi.includes(selectedId)) return s.ui.multi;
+  if (selectedId) return [selectedId];
+  if (s.ui.multi.length) return s.ui.multi;
+  return s.selected ? [s.selected] : [];
+}
+
+/** Copy the selected canvas items, multiselection, or group for Ctrl+C / Ctrl+V. */
+export function copySelection(selectedId?: string) {
+  const s = useStore.getState();
+  const gid = selectedGroupId(s.project, selectedId);
+  if (gid) {
+    const tracks = groupTracksIn(s.project, gid);
+    const trackIds = new Set(tracks.map((track) => track.id));
+    selectionClip = {
+      projectId: s.project.id,
+      kind: "group",
+      rootId: gid,
+      tracks: clone(tracks),
+      items: clone(s.project.items.filter((item) => trackIds.has(item.trackId))),
+      transitions: clone(s.project.transitions.filter((transition) => trackIds.has(transition.trackId))),
+    };
+    pickClip = null;
+    s.toast("Group copied · paste to duplicate the whole group");
+    return true;
+  }
+
+  const ids = new Set(selectedItemIds(selectedId));
+  const items = s.project.items.filter((item) => ids.has(item.id));
+  if (!items.length) { s.toast("Select an item or group first"); return false; }
+  selectionClip = { projectId: s.project.id, kind: "items", items: clone(items) };
+  pickClip = null;
+  s.toast(`${items.length === 1 ? "Item" : `${items.length} items`} copied · Ctrl+V to paste`);
+  return true;
+}
+
+export const hasSelectionClipboard = () => selectionClip !== null;
+
+function offsetItem(item: Item, dx = 40, dy = 40) {
+  item.base.x += dx;
+  item.base.y += dy;
+  item.keys.x?.forEach((key) => { key.v += dx; });
+  item.keys.y?.forEach((key) => { key.v += dy; });
+}
+
+function remapItemRefs(item: Item, itemIds: Map<string, string>, trackIds?: Map<string, string>) {
+  const remap = (id: string) => itemIds.get(id) ?? trackIds?.get(id);
+  if (item.mask) item.mask.by = remap(item.mask.by) ?? item.mask.by;
+  if (item.parentLink) item.parentLink.id = remap(item.parentLink.id) ?? item.parentLink.id;
+}
+
+function pasteItems(project: Project, sources: Item[]) {
+  const idMap = new Map(sources.map((item) => [item.id, uid("item")]));
+  const clones = sources.map((source) => {
+    const item = clone(source);
+    item.id = idMap.get(source.id)!;
+    item.name = `${source.name} copy`;
+    const sourceTrack = project.tracks.find((track) => track.id === source.trackId);
+    const fallbackTrack = sourceTrack ?? project.tracks.find((track) => track.kind === (item.kind === "audio" ? "audio" : "video"));
+    if (!fallbackTrack) throw new Error(`No compatible track is available for ${source.name}`);
+    item.trackId = rowBelow(project, fallbackTrack.id, item.start, item.end);
+    offsetItem(item);
+    remapItemRefs(item, idMap);
+    project.items.push(item);
+    if (item.kind !== "audio") moveLayer(project, item.id, "forward");
+    return item;
+  });
+  return clones;
+}
+
+function pasteGroup(project: Project, clip: Extract<SelectionClip, { kind: "group" }>) {
+  const sourceRoot = clip.tracks.find((track) => track.id === clip.rootId);
+  if (!sourceRoot) throw new Error("The copied group is incomplete");
+  const trackIds = new Map(clip.tracks.map((track) => [track.id, uid(track.kind === "group" ? "group" : "track")]));
+  const itemIds = new Map(clip.items.map((item) => [item.id, uid("item")]));
+  const tracks = clip.tracks.map((source) => {
+    const track = clone(source);
+    track.id = trackIds.get(source.id)!;
+    if (source.parent) track.parent = trackIds.get(source.parent) ?? source.parent;
+    if (track.mask && (trackIds.has(track.mask.by) || itemIds.has(track.mask.by))) track.mask.by = trackIds.get(track.mask.by) ?? itemIds.get(track.mask.by)!;
+    if (track.parentLink && (itemIds.has(track.parentLink.id) || trackIds.has(track.parentLink.id))) {
+      track.parentLink.id = itemIds.get(track.parentLink.id) ?? trackIds.get(track.parentLink.id)!;
+    }
+    if (source.id === clip.rootId) {
+      track.name = `${sourceRoot.name} copy`;
+      track.base ??= {};
+      track.base.x = (track.base.x ?? 0) + 40;
+      track.base.y = (track.base.y ?? 0) + 40;
+      track.keys?.x?.forEach((key) => { key.v += 40; });
+      track.keys?.y?.forEach((key) => { key.v += 40; });
+    }
+    return track;
+  });
+  const rootIndex = project.tracks.findIndex((track) => track.id === clip.rootId);
+  project.tracks.splice(rootIndex < 0 ? project.tracks.length : rootIndex, 0, ...tracks);
+  const items = clip.items.map((source) => {
+    const item = clone(source);
+    item.id = itemIds.get(source.id)!;
+    item.name = `${source.name} copy`;
+    item.trackId = trackIds.get(source.trackId) ?? source.trackId;
+    remapItemRefs(item, itemIds, trackIds);
+    return item;
+  });
+  project.items.push(...items);
+  const transitions = clip.transitions.map((source) => ({
+    ...clone(source),
+    id: uid("transition"),
+    trackId: trackIds.get(source.trackId) ?? source.trackId,
+  }));
+  project.transitions.push(...transitions);
+  orderTracks(project);
+  return trackIds.get(clip.rootId)!;
+}
+
+/** Paste the copied items or full group into the current project. */
+export function pasteSelection() {
+  const s = useStore.getState(), clip = selectionClip;
+  if (!clip) { s.toast("Copy an item or group first (Ctrl+C)"); return false; }
+  if (clip.projectId !== s.project.id) { s.toast("Items can only be pasted into the project they were copied from"); return false; }
+  let newIds: string[] = [], groupId: string | null = null;
+  try {
+    s.edit((project) => {
+      if (clip.kind === "items") newIds = pasteItems(project, clip.items).map((item) => item.id);
+      else groupId = pasteGroup(project, clip);
+    });
+  } catch (error) {
+    s.toast(`Couldn't paste: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
+  if (groupId) {
+    s.select(null);
+    s.setUI({ selGroup: groupId, selTracks: [] });
+    s.toast("Group pasted · Ctrl+Z to undo");
+  } else if (newIds.length) {
+    s.selectMany(newIds);
+    s.toast(`${newIds.length === 1 ? "Item" : `${newIds.length} items`} pasted`);
+  }
+  return !!groupId || newIds.length > 0;
+}
+
+/** Duplicate the chosen items or selected group in place with a small canvas offset. */
+export function duplicateSelection(ids?: string[]) {
+  const s = useStore.getState();
+  const gid = ids ? null : selectedGroupId(s.project);
+  if (gid) return duplicateGroup(gid);
+  const wanted = new Set(ids ?? selectedItemIds());
+  const items = s.project.items.filter((item) => wanted.has(item.id));
+  if (!items.length) return false;
+  let newIds: string[] = [];
+  s.edit((project) => { newIds = pasteItems(project, clone(items)).map((item) => item.id); });
+  s.selectMany(newIds);
+  s.toast(`${newIds.length === 1 ? "Item" : `${newIds.length} items`} duplicated`);
+  return true;
+}
+
+/** Duplicate an entire group, including nested groups, tracks, items, and transitions. */
+export function duplicateGroup(groupId?: string) {
+  const s = useStore.getState();
+  const id = groupId ?? selectedGroupId(s.project) ?? undefined;
+  const root = id && s.project.tracks.find((track) => track.id === id && track.kind === "group");
+  if (!root) { s.toast("Select a group first"); return false; }
+  const tracks = groupTracksIn(s.project, root.id), trackIds = new Set(tracks.map((track) => track.id));
+  const clip: Extract<SelectionClip, { kind: "group" }> = {
+    projectId: s.project.id,
+    kind: "group",
+    rootId: root.id,
+    tracks: clone(tracks),
+    items: clone(s.project.items.filter((item) => trackIds.has(item.trackId))),
+    transitions: clone(s.project.transitions.filter((transition) => trackIds.has(transition.trackId))),
+  };
+  let newGroupId: string | null = null;
+  s.edit((project) => { newGroupId = pasteGroup(project, clip); });
+  if (newGroupId) {
+    s.select(null);
+    s.setUI({ selGroup: newGroupId, selTracks: [] });
+    s.toast("Group duplicated");
+  }
+  return !!newGroupId;
 }
 
 /** Lock the selected items (one or many) — or unlock them if they're all locked already. */

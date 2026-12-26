@@ -1555,11 +1555,10 @@ function CanvasBar({ id, x, t, close }: { id: string; x: number; t: number; clos
       <button className="ib" title="Canvas settings: background, frame rate, length, effects, and looks"
         onClick={(e) => {
           const r = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
-          const clip = document.querySelector<HTMLElement>(`.cvseg[data-cv="${CSS.escape(id)}"]`)?.getBoundingClientRect();
-          const anchor = clip?.height ? { top: clip.top, bottom: clip.bottom } : { top: r.top, bottom: r.bottom };
-          const x = clip?.width ? clip.left + clip.width / 2 : r.left + r.width / 2;
-          setUI({ panel: { section: "scene", itemId: null, canvas: !id, bgId: id || undefined, x, y: anchor.top, anchor } });
-          close();
+          const track = document.querySelector<HTMLElement>(".ws .timeline .tlbody")?.getBoundingClientRect();
+          const x = track?.width ? track.left + track.width / 2 : r.left + r.width / 2;
+          const anchor = { top: r.top, bottom: r.top };
+          setUI({ panel: { section: "scene", itemId: null, canvas: !id, bgId: id || undefined, x, y: anchor.top, anchor, abovePopup: true } });
         }}><Icon name="sparkle" /></button>
       <span className="fsep" />
       <button className="ib" title="Add a canvas keyframe"
@@ -1607,7 +1606,12 @@ function CanvasRow({ h, x, pps, tOf }: { h: number; x: (t: number) => number; pp
   // the bar closes when you click anywhere else
   useEffect(() => {
     if (!bar) return;
-    const off = (e: PointerEvent) => { const el = e.target as Element; if (!el.closest?.(".cvbar") && !el.closest?.(".cvseg")) setBar(null); };
+    const off = (e: PointerEvent) => {
+      const el = e.target as Element;
+      const panel = useStore.getState().ui.panel;
+      if (panel?.abovePopup && panel.section === "scene" && document.querySelector(".epanel")?.contains(el)) return;
+      if (!el.closest?.(".cvbar") && !el.closest?.(".cvseg")) setBar(null);
+    };
     addEventListener("pointerdown", off, true);
     return () => removeEventListener("pointerdown", off, true);
   }, [bar]);
@@ -2377,17 +2381,17 @@ function Wave({ item, w }: { item: Item; w: number }) {
   const pk = usePeaks(item.src);
   if (!pk || w < 8) return null;
   const n = Math.min(1200, Math.max(8, Math.ceil(w / 2))), len = item.end - item.start;
-  const d = Array.from({ length: n }, (_, i) => {
+  const peaks = Array.from({ length: n }, (_, i) => {
     const local0 = (i / n) * len, local1 = ((i + 1) / n) * len;
     const media0 = mediaTimeE(item, local0, pk.dur), media1 = mediaTimeE(item, local1, pk.dur);
     const first = Math.max(0, Math.floor(Math.min(media0, media1) * PEAKS_PER_SEC));
     const last = Math.min(pk.min.length - 1, Math.ceil(Math.max(media0, media1) * PEAKS_PER_SEC));
     let lo = 0, hi = 0;
     for (let j = first; j <= last; j++) { lo = Math.min(lo, pk.min[j]); hi = Math.max(hi, pk.max[j]); }
-    const x = ((i + 0.5) / n) * 100;
-    return `M${x} ${50 - Math.min(1, hi * 1.4) * 46}V${50 - Math.max(-1, lo * 1.4) * 46}`;
-  }).join("");
-  return <svg className="wave" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={d} vectorEffect="non-scaling-stroke" /></svg>;
+    return Math.min(1, Math.max(Math.abs(lo), Math.abs(hi)) * 1.4);
+  });
+  const d = peaks.map((peak, i) => `L${((i + 0.5) / n) * 100} ${100 - peak * 94}`).join("");
+  return <svg className="wave" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d={`M0 100${d}L100 100Z`} /></svg>;
 }
 
 function CombinedWave({ items, W, tOf }: { items: Item[]; W: number; tOf: (px: number) => number }) {
@@ -2397,7 +2401,7 @@ function CombinedWave({ items, W, tOf }: { items: Item[]; W: number; tOf: (px: n
   const d = useMemo(() => {
     if (!W || !sources.length || sources.some((src) => !peaks.get(src))) return "";
     const n = Math.min(1200, Math.max(8, Math.ceil(W / 2)));
-    return Array.from({ length: n }, (_, i) => {
+    const bins = Array.from({ length: n }, (_, i) => {
       const tt = tOf((i / n) * W);
       let lo = 0, hi = 0;
       for (const it of items) {
@@ -2409,10 +2413,11 @@ function CombinedWave({ items, W, tOf }: { items: Item[]; W: number; tOf: (px: n
         lo += pk.min[j];
         hi += pk.max[j];
       }
-      const x = ((i + 0.5) / n) * W;
-      return `M${x} ${50 - Math.min(1, hi * 1.4) * 46}V${50 - Math.max(-1, lo * 1.4) * 46}`;
-    }).join("");
+      return Math.min(1, Math.max(Math.abs(lo), Math.abs(hi)) * 1.4);
+    });
+    const profile = bins.map((peak, i) => `L${((i + 0.5) / n) * W} ${100 - peak * 94}`).join("");
+    return `M0 100${profile}L${W} 100Z`;
   }, [items, W, tOf, sources, peaks]);
   if (!d) return null;
-  return <svg className="wave combined-wave" viewBox={`0 0 ${W} 100`} preserveAspectRatio="none" aria-hidden="true"><path d={d} vectorEffect="non-scaling-stroke" /></svg>;
+  return <svg className="wave combined-wave" viewBox={`0 0 ${W} 100`} preserveAspectRatio="none" aria-hidden="true"><path d={d} /></svg>;
 }

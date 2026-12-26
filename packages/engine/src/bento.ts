@@ -20,6 +20,9 @@ export interface BentoRegion {
   shape: ShapeSpec;
   fill: string;
   hollow: boolean;
+  frame?: boolean;
+  imageId?: string;
+  imageFit?: "cover" | "contain";
 }
 export interface BentoSpec {
   style: "rounded" | "technical";
@@ -144,7 +147,15 @@ function createRegions(spec: BentoSpec, previous: BentoSpec): BentoRegion[] {
   return regions.map((region) => {
     const center = polygonCenter(region.points);
     const source = previous.regions.find((old) => contains(old.points, center)) ?? previous.regions[0];
-    return { ...region, shape: clone(source?.shape ?? { type: "rect" }), fill: source?.fill ?? "#3A5BFF", hollow: source?.hollow ?? false };
+    return {
+      ...region,
+      shape: clone(source?.shape ?? { type: "rect" }),
+      fill: source?.fill ?? "#3A5BFF",
+      hollow: source?.hollow ?? false,
+      frame: source?.frame ?? false,
+      imageId: source?.imageId,
+      imageFit: source?.imageFit ?? "cover",
+    };
   });
 }
 function validSpec(spec: BentoSpec | undefined): spec is BentoSpec {
@@ -428,7 +439,15 @@ function blendBento(a: BentoSpec, b: BentoSpec, p: number): BentoSpec {
     lineOpacity: (a.lineOpacity ?? 1) + ((b.lineOpacity ?? 1) - (a.lineOpacity ?? 1)) * e,
     dividers,
   };
-  return { ...mixed, regions: createRegions(mixed, b) };
+  const regions = createRegions(mixed, b);
+  for (const region of regions) {
+    const center = polygonCenter(region.points);
+    const source = a.regions.find((candidate) => contains(candidate.points, center)) ?? a.regions[0];
+    region.frame = source?.frame ?? false;
+    region.imageId = source?.imageId;
+    region.imageFit = source?.imageFit ?? "cover";
+  }
+  return { ...mixed, regions };
 }
 
 export function bentoAt(item: Pick<Item, "bento" | "bentoKeys">, local: Seconds): BentoSpec {

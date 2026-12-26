@@ -39,7 +39,7 @@ import { LineDrawLayer } from "./Shapes";
 import { LineEditor } from "./LineEdit";
 import { hollowParts, itemShapeD } from "./shapeMorph";
 import { pathPlace, placeCss, reshapeOutline, RESHAPABLE, maskOutline } from "./extras";
-import { depthStep, itemOutline, lookShadows, maskClipPath, maskFollowers, maskItems, maskOf, mul6, pathGlyphs, pathOffsetAt, repeatCopies, textLetters, textMaskOf, toItemBox, worldToItem, type Glyph } from "./extras";
+import { bakedMaskOf, depthStep, itemOutline, itemToWorld, lookShadows, maskClipPath, maskFollowers, maskItems, maskOf, mul6, pathGlyphs, pathOffsetAt, repeatCopies, textLetters, textMaskOf, toItemBox, worldToItem, type Glyph } from "./extras";
 
 /**
  * A video clip. Playing forwards, the <video> element plays it (with its sound); paused, scrubbing or playing
@@ -413,6 +413,45 @@ function TextMaskDefs({ project, item, s, t }: { project: Project; item: Item; s
         <mask id={id} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x={-1e5} y={-1e5} width={2e5} height={2e5}>
           {tm.invert ? <><rect x={-1e5} y={-1e5} width={2e5} height={2e5} fill="#fff" />{content("#000")}</> : content("#fff")}
         </mask>
+      </defs>
+    </svg>
+  );
+}
+
+function BakedMaskDefs({ project, item, s, t }: { project: Project; item: Item; s: ItemState; t: number }) {
+  const bakedMask = bakedMaskOf(project, item);
+  if (!bakedMask) return null;
+  const raw = bakedMask.by, mask = resolveItem(raw, t - raw.start);
+  const href = mask.fill.match(/^url\(["']?(.*?)["']?\)$/s)?.[1];
+  if (!href || !mask.w || !mask.h) return null;
+  const ms = itemState(project, raw, t);
+  const point = (x: number, y: number) => {
+    const px = raw.mirrorX && !isPinned(raw) ? raw.w - x : x;
+    const py = raw.mirrorY && !isPinned(raw) ? raw.h - y : y;
+    return toItemBox(s, item, itemToWorld(ms, raw, [px, py]));
+  };
+  const p0 = point(0, 0), px = point(mask.w, 0), py = point(0, mask.h);
+  const matrix = [
+    (px[0] - p0[0]) / mask.w, (px[1] - p0[1]) / mask.w,
+    (py[0] - p0[0]) / mask.h, (py[1] - p0[1]) / mask.h, p0[0], p0[1],
+  ].map((value) => +value.toFixed(5)).join(" ");
+  const shiftX = (mask.imgX ?? 0) * mask.w / 100, shiftY = (mask.imgY ?? 0) * mask.h / 100;
+  const zoom = mask.imgZoom ?? 1;
+  const imageTransform = `translate(${shiftX} ${shiftY}) translate(${mask.w / 2} ${mask.h / 2}) scale(${zoom}) translate(${-mask.w / 2} ${-mask.h / 2})`;
+  const id = `baked-mask-${item.id}`;
+  const image = <image href={href} width={mask.w} height={mask.h}
+    preserveAspectRatio={`xMidYMid ${mask.fit === "contain" ? "meet" : "slice"}`}
+    transform={imageTransform} />;
+  return (
+    <svg width={0} height={0} style={{ position: "absolute" }} aria-hidden="true">
+      <defs>
+        {bakedMask.invert && <filter id={`${id}-black`}><feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" /></filter>}
+        <mask id={id} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x={0} y={0} width={item.w} height={item.h}
+          style={{ maskType: bakedMask.invert ? "luminance" : "alpha" }}>
+          {bakedMask.invert && <rect width={item.w} height={item.h} fill="#fff" />}
+          <g transform={`matrix(${matrix})`}>{bakedMask.invert ? <g filter={`url(#${id}-black)`}>{image}</g> : image}</g>
+        </mask>
+        <rect width={item.w} height={item.h} fill="#fff" mask={`url(#${id})`} />
       </defs>
     </svg>
   );
@@ -2000,7 +2039,8 @@ export function Viewer() {
               const path = it.kind === "text" && (it.onPath || it.follow) ? pathGlyphs(project, resolveItem(it, tt - it.start), tt, appSans()) : null;
               // anything else riding a line or outline: put where it sits on it, hinged round the edge
               const placed = it.kind !== "text" && it.onPath ? pathPlace(project, it, tt) : null;
-              const clip = maskClipPath(project, it, s, tt);
+              const bakedMask = bakedMaskOf(project, it);
+              const clip = bakedMask ? undefined : maskClipPath(project, it, s, tt);
               // the fading copy at the item's old place in the stack (while it changes layer)
               // (text on a path: the copy is its letters on the path, never the plain text at its own spot)
               if (ghost) return path
@@ -2018,7 +2058,8 @@ export function Viewer() {
                   {ui.onion && maskOf(project, it) && <ItemView key={`${it.id}~whole`} item={{ ...it, id: `${it.id}~whole` }} s={s} local={tt - it.start} editing={false} cropping={false} extra={{ opacity: 0.22, pointerEvents: "none" }} />}
                   {["shape", "rect", "ellipse", "star", "text"].includes(it.kind) && resolveItemFx(viewItem, tt - it.start)?.some((f) => f.kind === "glass" && !f.off && f.amount > 0) && <LiveGlassOverlay project={project} sourceProject={rawProject} t={tt} k={k} item={viewItem} />}
                   <TextMaskDefs project={project} item={it} s={s} t={tt} />
-                  <ItemView item={viewItem} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} selected={it.id === selected && ui.multi.length < 2} extra={{ clipPath: clip, ...(textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
+                  {bakedMask && <BakedMaskDefs project={project} item={it} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} t={tt} />}
+                  <ItemView item={viewItem} s={placed ? { ...s, x: placed.O[0], y: placed.O[1] } : onPathBox(project, it, s, path)} local={tt - it.start} editing={ui.editingText === it.id} cropping={ui.cropping === it.id} selected={it.id === selected && ui.multi.length < 2} extra={{ clipPath: clip, ...(bakedMask ? { maskImage: `url(#baked-mask-${it.id})`, WebkitMaskImage: `url(#baked-mask-${it.id})` } : textMaskOf(project, it, tt) ? { maskImage: `url(#tmask-${it.id})`, WebkitMaskImage: `url(#tmask-${it.id})` } : {}), ...(path ? { opacity: 0 } : {}), ...(placed ? { transform: placeCss(placed) } : {}) }} />
                   {path && <>
                     <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} selected={ui.textSelection?.itemId === it.id ? ui.textSelection : null} />
                     {!!s.whiteFlash && <TextOnPath item={resolveItem(it, tt - it.start)} s={s} g={path} clip={pathTextClip(project, it, tt)} fonts={letterFonts(it, tt - it.start)} local={tt - it.start} bounds={project} flashOverlay />}
@@ -2142,13 +2183,20 @@ export function Viewer() {
               if (!it || !ms?.visible) return null;
               return <div key={id} className="selbox multi" style={{ left: ms.x - it.w / 2, top: ms.y - it.h / 2, width: it.w, height: it.h, transform: xf(ms), borderRadius: it.kind === "ellipse" ? "50%" : it.radius ?? 0 }} />;
             })}
-            {/* the edit-mode switch: one button, each click goes to the next way of editing the item (2D → 3D → corner pin → 2D);
+            {/* the edit-mode switch: 2D → 3D → corner pin, plus Slice for Bento grids;
                 its icon shows where the next click goes. It sits by the item's top-right on screen, upright and always the same
                 size, however the item is turned, tilted, scaled or pinned. */}
             {sel && sel.kind !== "motion" && sel.kind !== "line" && selState?.visible && ui.cropping !== sel.id && ui.multi.length < 2 && (() => {
-              const cur = ui.pinning === sel.id ? "pin" : ui.mode3d ? "3d" : "2d";
-              const next = cur === "2d" ? "3d" : cur === "3d" ? (PINNABLE(sel) ? "pin" : "2d") : "2d";
-              const tip = { "2d": "Back to 2D", "3d": "Switch to 3D: rotate on every axis with the gimbal", pin: "Corner pin: drag each corner on its own" }[next];
+              const cur = ui.pinning === sel.id ? "pin" : sel.kind === "bento" && ui.bentoSlice === sel.id ? "slice" : ui.mode3d ? "3d" : "2d";
+              const modes = sel.kind === "bento" ? ["2d", "3d", "pin", "slice"] as const : ["2d", "3d", ...(PINNABLE(sel) ? ["pin"] as const : [])] as const;
+              const currentIndex = modes.findIndex((mode) => mode === cur);
+              const next = modes[(Math.max(0, currentIndex) + 1) % modes.length];
+              const tip = {
+                "2d": "Back to 2D",
+                "3d": "Switch to 3D: rotate on every axis with the gimbal",
+                pin: "Corner pin: drag each corner on its own",
+                slice: "Slice grid: swipe to cut, drag dividers to resize or merge",
+              }[next];
               // the same spot as always, right beside the rotate stick (it follows the item there), but upright and one size
               const modelFrame = sel.kind === "model";
               const sk = k * Math.max(0.02, Math.abs(modelFrame ? 1 : selState.scale));
@@ -2157,8 +2205,8 @@ export function Viewer() {
               return (
                 <button className={"modeknob" + (cur !== "2d" ? " on" : "")} title={tip} aria-label={tip}
                   style={{ left: cx - 11 / k, top: cy - 11 / k }}
-                  onPointerDown={(e) => { e.stopPropagation(); setUI({ mode3d: next === "3d", pinning: next === "pin" ? sel.id : null }); }}>
-                  <Icon name={cur === "3d" ? "cube" : cur === "pin" ? "pin" : "rect"} size={16} />
+                  onPointerDown={(e) => { e.stopPropagation(); setUI({ mode3d: next === "3d", pinning: next === "pin" ? sel.id : null, bentoSlice: next === "slice" ? sel.id : null }); }}>
+                  <Icon name={cur === "3d" ? "cube" : cur === "pin" ? "pin" : cur === "slice" ? "scissors" : "rect"} size={16} />
                 </button>
               );
             })()}

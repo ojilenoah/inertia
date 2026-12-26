@@ -224,6 +224,8 @@ export interface Item {
   baked?: boolean;
   /** Bento keyframes: divider positions and region styles can change over time. */
   bentoKeys?: { t: Seconds; spec: import("./bento").BentoSpec }[];
+  /** Images used by Bento frame regions, retained if their Media entries are removed. */
+  bentoImages?: { id: string; name: string; url: string }[];
   /** kind "line": the drawn line and its style. */
   line?: import("./shapes").LineSpec;
   /** Motion clip: a drawn line for each keyframe block (local times a → b). */

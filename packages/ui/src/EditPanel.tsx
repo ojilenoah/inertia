@@ -27,7 +27,7 @@ import { duplicate, layer } from "./CanvasMenu";
 import { pickImageFile } from "./persist";
 import { canCarryText, canRide, pathTiltOf, RESHAPABLE } from "./extras";
 import { startMaskPick } from "./MaskPick";
-import { atPickedKeys, toggleLock } from "./editing";
+import { atPickedKeys, duplicateGroup, toggleLock } from "./editing";
 import { scrub } from "./scrub";
 import { importFiles } from "./media";
 import { useBrand } from "./brand";
@@ -298,6 +298,7 @@ export function TrackBar() {
       </>)}
       {group && (
         <>
+          <button className="ib" title="Duplicate this group with all its tracks and items · Ctrl+D" onClick={() => duplicateGroup(group.id)}><Icon name="dup" /></button>
           <button className="ib" title="Merge group into one shape" onClick={() => mergeGroupIntoShape(group.id)}><Icon name="shapes" /></button>
           <button className="ib" title="Ungroup (Ctrl+Shift+G)" onClick={() => { st().edit((d) => ungroupTrack(d, group.id)); st().setUI({ selGroup: null, panel: null }); }}><Icon name="group" /></button>
         </>
@@ -1171,18 +1172,19 @@ export function EditPanel() {
   const stacked = useStacked();
   const fit = (v: number, size: number, max: number) => Math.min(Math.max(8, v), Math.max(8, max - size - 8));
   const anc = panel?.anchor;
-  const maxPanelHeight = Math.min(480, innerHeight - 16);
+  const maxPanelHeight = Math.min(440, innerHeight - 16);
   let maxH: number, x: number, y: number, above = false;
   if (drag) {
     maxH = maxPanelHeight; x = fit(drag.x, W, innerWidth); y = fit(drag.y, maxH, innerHeight);
   } else if (anc) {
-    const roomBelow = Math.max(0, innerHeight - anc.bottom - 8);
-    const roomAbove = Math.max(0, anc.top - 8);
-    above = roomBelow < maxPanelHeight && roomAbove > roomBelow;
+    const gap = panel?.abovePopup ? 4 : 8;
+    const roomBelow = Math.max(0, innerHeight - anc.bottom - gap);
+    const roomAbove = Math.max(0, anc.top - gap);
+    above = !!panel?.abovePopup || (roomBelow < maxPanelHeight && roomAbove > roomBelow);
     maxH = Math.min(maxPanelHeight, above ? roomAbove : roomBelow);
     const width = Math.min(W, innerWidth - 16);
     x = fit(panel ? panel.x - width / 2 : 0, width, innerWidth);
-    y = above ? anc.top - 8 - maxH : anc.bottom + 8;
+    y = above ? anc.top - gap - maxH : anc.bottom + gap;
   } else {
     maxH = maxPanelHeight;
     const width = Math.min(W, innerWidth - 16);
@@ -1215,6 +1217,23 @@ export function EditPanel() {
       maxH = Math.min(maxPanelHeight, Math.round(from - gap - (mo.top + 6)));
       y = from - gap - maxH;
       x = mo.left + 4; cardW = mo.width - 8;
+    }
+  }
+  if (!drag && panel?.section === "scene") {
+    const track = document.querySelector<HTMLElement>(".ws .timeline .tlbody")?.getBoundingClientRect();
+    if (track && track.width > 16 && track.height > 16) {
+      cardW = Math.min(W, track.width - 16);
+      x = track.left + (track.width - cardW) / 2;
+      if (panel.abovePopup && anc) {
+        const gap = 4;
+        maxH = Math.min(maxPanelHeight, Math.max(0, anc.top - gap - 8));
+        y = anc.top - gap - maxH;
+        above = true;
+      } else {
+        maxH = Math.min(maxPanelHeight, track.height - 16);
+        y = track.top + (track.height - maxH) / 2;
+        above = false;
+      }
     }
   }
   const show = !!panel && (panel.section === "scene" || !!item || !!group);
@@ -1535,12 +1554,42 @@ export function EditPanel() {
           if (!current) return;
           setB((b) => { const region = b.regions.find((x) => x.id === current.id); if (region) fn(region); }, commit);
         };
+        const imageAssets = [...new Map([
+          ...(project.assets ?? []).filter((asset) => asset.kind === "image" && asset.url).map((asset) => [asset.id, asset] as const),
+          ...(item.bentoImages ?? []).map((image) => [image.id, { ...image, kind: "image" as const }] as const),
+        ]).values()];
+        const setRegionImage = (asset: { id: string; name: string; url?: string }, commit = true) => {
+          if (!asset.url) return;
+          setF((it) => {
+            if (it.kind !== "bento") return;
+            const images = (it.bentoImages ??= []);
+            if (!images.some((image) => image.id === asset.id)) images.push({ id: asset.id, name: asset.name, url: asset.url! });
+            const next = JSON.parse(JSON.stringify(bentoAt(it, st().t - it.start))) as BentoSpec;
+            const region = next.regions.find((candidate) => candidate.id === current?.id);
+            if (!region) return;
+            region.frame = true;
+            region.imageId = asset.id;
+            setBento(it, st().t, next);
+          }, commit);
+        };
+        const addFrameImage = async () => {
+          try {
+            const file = await pickImageFile();
+            if (!file) return;
+            const asset = { id: uid("asset"), name: file.name, kind: "image" as const, url: file.url };
+            st().checkpoint();
+            st().edit((d) => { (d.assets ??= []).push(asset); }, false);
+            setRegionImage(asset, false);
+          } catch (error) {
+            st().toast(`Couldn't add the image: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        };
         return (
           <>
             <Row label="Look"><Seg value={grid.style} options={[["rounded", "Rounded"], ["technical", "Pencil"]]} onChange={(v) => setB((b) => { b.style = v as BentoSpec["style"]; })} /></Row>
             {grid.style === "rounded" && <Row label="Roundness"><Slider value={grid.roundness} min={0} max={0.45} step={0.01} fmt={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setB((b) => { b.roundness = v; }, false)} /></Row>}
             {grid.dividers.length > 0 && <>
-              <div className="psub">Dividers · right-click a divider to add a node, then drag its + across to split the grid</div>
+              <div className="psub">Slice mode: swipe across cells to cut · drag dividers to resize or merge · double-click to even them out · Alt disables snapping · H/V cut · 3/4 split the hovered cell · Shift+3/4 makes rows</div>
               <div className="chips" style={{ flexWrap: "wrap" }}>
                 {grid.dividers.map((divider, index) => <button key={divider.id} className="chip" title="Remove this divider"
                   onClick={() => setB((b) => {
@@ -1560,7 +1609,8 @@ export function EditPanel() {
               {grid.regions.map((region, index) => <button key={region.id}
                 className={"chip" + ((region.id === current?.id || (!bentoRegionId && index === 0)) ? " on" : "")}
                 onClick={() => setUI({ bentoRegion: region.id })}>
-                <i style={{ display: "inline-block", width: 10, height: 10, marginRight: 5, border: "1px solid currentColor", background: region.hollow ? "transparent" : region.fill }} />
+              <i style={{ display: "inline-block", width: 10, height: 10, marginRight: 5, border: "1px solid currentColor", background: region.hollow ? "transparent" : region.fill,
+                ...(region.frame && region.imageId ? { backgroundImage: `url("${imageAssets.find((asset) => asset.id === region.imageId)?.url ?? ""}")`, backgroundSize: "cover", backgroundPosition: "center" } : {}) }} />
                 {index + 1}{region.hollow ? " · hollow" : ""}
               </button>)}
             </div>
@@ -1581,8 +1631,26 @@ export function EditPanel() {
                   fmt={(v) => key === "speed" ? `${v.toFixed(2)}/s` : key === "count" || key === "seed" ? `${Math.round(v)}` : `${Math.round(v * 100)}%`}
                   onChange={(v) => setRegion((region) => { region.shape[key] = v; }, false)} />
               </Row>)}
+              <Row label="Content"><Seg value={current.frame ? "frame" : "fill"} options={[["fill", "Fill"], ["frame", "Image frame"]]} onChange={(v) => setRegion((region) => {
+                region.frame = v === "frame";
+                if (!region.frame) delete region.imageId;
+              })} /></Row>
+              {current.frame && <>
+                <Row label="Picture"><div className="chips" style={{ flexWrap: "wrap" }}>
+                  {imageAssets.map((asset) => <button key={asset.id}
+                    className={"chip" + (current.imageId === asset.id ? " on" : "")} title={asset.name}
+                    onClick={() => setRegionImage(asset)}>
+                    <i style={{ display: "inline-block", width: 14, height: 14, marginRight: 5, borderRadius: 2, backgroundImage: `url("${asset.url}")`, backgroundSize: "cover", backgroundPosition: "center" }} />
+                    {asset.name.replace(/\.[^.]+$/, "").slice(0, 14)}
+                  </button>)}
+                  <button className="chip" onClick={() => { void addFrameImage(); }}><Icon name="plus" size={12} /> Import</button>
+                  {current.imageId && <button className="chip" onClick={() => setRegion((region) => { delete region.imageId; })}>Clear picture</button>}
+                </div></Row>
+                {current.imageId && <Row label="Fit"><Seg value={current.imageFit ?? "cover"} options={[["cover", "Cover"], ["contain", "Fit"]]} onChange={(v) => setRegion((region) => { region.imageFit = v as BentoRegion["imageFit"]; })} /></Row>}
+                <div className="psub">Set a keyframe, then choose another picture later to change this cell over time.</div>
+              </>}
               <Row label="Hollow"><Seg value={current.hollow ? "on" : "off"} options={[["off", "Filled"], ["on", "Hollow"]]} onChange={(v) => setRegion((region) => { region.hollow = v === "on"; })} /></Row>
-              {!current.hollow && <Row label="Fill"><Color value={current.fill} onChange={(c) => setRegion((region) => { region.fill = c ?? "#3A5BFF"; }, false)} /></Row>}
+              {!current.hollow && (!current.frame || !current.imageId) && <Row label="Fill"><Color value={current.fill} onChange={(c) => setRegion((region) => { region.fill = c ?? "#3A5BFF"; }, false)} /></Row>}
             </>}
           </>
         );
@@ -2103,7 +2171,7 @@ export function EditPanel() {
     <AnimatePresence>
       {show && (
         <motion.div
-          ref={ref} className={"pop epanel" + (sheet ? " sheet" : "")} role="dialog" aria-label={titles[panel!.section]} style={{ left: x, top: y, width: cardW, height: maxH, maxHeight: maxH, overflowY: "auto" }}
+          ref={ref} className={"pop epanel" + (sheet ? " sheet" : "")} role="dialog" aria-label={titles[panel!.section]} style={{ left: x, top: y, width: cardW, height: maxH, maxHeight: maxH, overflowY: "auto", zIndex: panel!.abovePopup ? 100 : undefined }}
           initial={{ opacity: 0, y: above ? 6 : -6, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }}
           transition={{ type: "spring", stiffness: 500, damping: 36 }}
         >

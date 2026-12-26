@@ -9,7 +9,7 @@ import { Assets } from "./Assets";
 import { syncPresets } from "./presets";
 import { syncBrand } from "./brand";
 import { loadBrandFonts } from "./fontfiles";
-import { copyKeyframe, copyStyle, nudge, pasteKeyframe, pasteStyle, copyPickedKeys, deletePickedKeys, pastePickedKeys, toggleLock, addMarker, loopIn, loopOut, groupSelection, ungroupSelection } from "./editing";
+import { copyKeyframe, copyStyle, copyPickedKeys, copySelection, deletePickedKeys, duplicateGroup, duplicateSelection, hasSelectionClipboard, nudge, pasteKeyframe, pastePickedKeys, pasteSelection, pasteStyle, toggleLock, addMarker, loopIn, loopOut, groupSelection, ungroupSelection } from "./editing";
 import { mergeItemsIntoShape } from "./bake";
 import { Home } from "./Home";
 import { TitleBar, hasTitleBar } from "./TitleBar";
@@ -26,7 +26,7 @@ import { ViewSwitcher } from "./Panels";
 import { applyUiScale, isStacked, useWindowSize } from "./layout";
 import { EditPanel, TrackBar } from "./EditPanel";
 import { Tooltips } from "./Tooltips";
-import { CanvasMenu, duplicate, layer } from "./CanvasMenu";
+import { CanvasMenu, layer } from "./CanvasMenu";
 import { openProject, saveProject, startAutosave } from "./persist";
 import "./styles.css";
 
@@ -132,8 +132,16 @@ function useShortcuts() {
       if ((e.target as HTMLElement).closest('input:not([type="range"]):not([type="checkbox"]):not([type="color"]),textarea,[contenteditable]')) return;
       const s = useStore.getState();
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.altKey && e.key.toLowerCase() === "c" && s.ui.keySel?.length) { e.preventDefault(); copyPickedKeys(); return; }
-      if (mod && !e.altKey && e.key.toLowerCase() === "v" && pastePickedKeys()) { e.preventDefault(); return; }
+      if (mod && !e.altKey && e.key.toLowerCase() === "c") {
+        if (s.ui.keySel?.length) { e.preventDefault(); copyPickedKeys(); return; }
+        const groupId = s.ui.selGroup ?? (s.ui.selTracks.length === 1 ? s.ui.selTracks[0] : null);
+        const hasSelectedGroup = groupId && s.project.tracks.some((track) => track.id === groupId && track.kind === "group");
+        if (hasSelectedGroup || s.ui.multi.length || s.selected) { e.preventDefault(); copySelection(); return; }
+      }
+      if (mod && !e.altKey && e.key.toLowerCase() === "v") {
+        if (hasSelectionClipboard()) { e.preventDefault(); pasteSelection(); return; }
+        if (pastePickedKeys()) { e.preventDefault(); return; }
+      }
       if ((e.key === "Delete" || e.key === "Backspace") && s.ui.keySel?.length) { e.preventDefault(); deletePickedKeys(); return; }
       if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? s.redo() : s.undo(); return; }
       if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); s.redo(); return; }
@@ -143,7 +151,14 @@ function useShortcuts() {
         layer(s.selected, fwd ? (e.shiftKey ? "front" : "forward") : (e.shiftKey ? "back" : "backward"));
         return;
       }
-      if (mod && e.key.toLowerCase() === "d" && s.selected) { e.preventDefault(); duplicate(s.selected); return; }
+      if (mod && e.key.toLowerCase() === "d") {
+        const groupId = s.ui.selGroup ?? (s.ui.selTracks.length === 1 ? s.ui.selTracks[0] : null);
+        if (groupId && s.project.tracks.some((track) => track.id === groupId && track.kind === "group")) {
+          e.preventDefault(); duplicateGroup(); return;
+        }
+        if (s.ui.multi.length > 1) { e.preventDefault(); duplicateSelection(s.ui.multi); return; }
+        if (s.selected) { e.preventDefault(); duplicateSelection([s.selected]); return; }
+      }
       if (mod && e.altKey && e.key.toLowerCase() === "c") { e.preventDefault(); copyStyle(); return; }
       if (mod && e.altKey && e.key.toLowerCase() === "v") { e.preventDefault(); pasteStyle(); return; }
       if (!mod && e.altKey && e.key.toLowerCase() === "c") { e.preventDefault(); copyKeyframe(); return; }

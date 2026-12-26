@@ -16,7 +16,7 @@ import type { ModelViewport } from "./model3d";
 import { itemFxFilter, itemFxOpt, itemHidden, letterBlurs, letterColors, letterFontSizes, letterFonts, letterItalics, letterLetterSpacings, letterLineHeights, letterOpacities, letterTextCases, letterUnderlines, letterWeights, letterWordSpacings, resolveFx, resolveItem, resolveItemFx, wipeArea } from "@moshion/engine";
 import { itemShapeD } from "./shapeMorph";
 import { hollowParts } from "./shapeMorph";
-import { depthStep, lookShadows, maskItems, maskOutline, pathGlyphs, pathPlace, repeatCopies, textLetters, textMaskOf, type Glyph, type ItemPlace } from "./extras";
+import { bakedMaskOf, depthStep, lookShadows, maskItems, maskOutline, pathGlyphs, pathPlace, repeatCopies, textLetters, textMaskOf, type Glyph, type ItemPlace } from "./extras";
 import { chartProgress, chartSVG, particlesAt, magicFrame, blurTrail, cameraAt, lookAt, textShown, mediaTime, volumeAt, stackAt, stackCompare, lineShape, transLayers, transitionAt, resolveScene } from "@moshion/engine";
 import { paperTextureCanvas, PAPER_WASH_OPACITY } from "./paper";
 import { applyVideoLabLooks, disposeVideoLabLooks } from "./videoEffectsLab";
@@ -187,6 +187,8 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 }
 
 export interface RenderSession {
+  /** Still images assigned to Bento frame cells, keyed by the project asset id. */
+  assetImages: Map<string, HTMLImageElement>;
   /** Videos the engine can't decode here: <video> elements, seeked for each frame. */
   videos: Map<string, HTMLVideoElement>;
   /** Videos the engine decodes (exact frames, each decoded once). */
@@ -230,6 +232,22 @@ export async function prepare(project: Project, width: number, height: number): 
   await loadBrandFonts();
   await document.fonts?.ready;
   for (const it of project.items) { const u = urlOf(it.fill); if (u) await loadImage(u); if (it.textFill?.url) await loadImage(it.textFill.url); }
+  const bentoImageIds = new Set<string>();
+  const bentoImageSources = new Map<string, string>();
+  for (const item of project.items) {
+    if (item.kind !== "bento") continue;
+    for (const image of item.bentoImages ?? []) bentoImageSources.set(image.id, image.url);
+    for (const spec of [item.bento, ...(item.bentoKeys ?? []).map((key) => key.spec)]) {
+      for (const region of spec?.regions ?? []) if (region.frame && region.imageId) bentoImageIds.add(region.imageId);
+    }
+  }
+  const assetImages = new Map<string, HTMLImageElement>();
+  for (const id of bentoImageIds) {
+    const url = bentoImageSources.get(id) ?? project.assets?.find((asset) => asset.id === id && asset.kind === "image")?.url;
+    if (!url) continue;
+    const image = await loadImage(url);
+    if (image) assetImages.set(id, image);
+  }
   const videos = new Map<string, HTMLVideoElement>();
   const engine = new Map<string, VideoSource>();
   const vsrcs = [...project.items.filter((it) => it.kind === "video").map((it) => it.src), ...project.items.map((it) => it.textFill?.kind === "video" ? it.textFill.src : undefined), ...(project.backgrounds ?? []).filter((b) => b.kind === "video").map((b) => b.src)];
@@ -257,7 +275,7 @@ export async function prepare(project: Project, width: number, height: number): 
   const grain = await new Promise<HTMLImageElement | null>((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = GRAIN; });
   const stage = document.querySelector(".stage");
   const kEditor = stage ? stage.getBoundingClientRect().width / project.width : 0.3;
-  return { videos, engine, readers: new Map(), modelViewports: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), glassMask: mk(), sans, grain, grainPatterns: new WeakMap(), grainTransforms: new Map(), screenPx: 1 / Math.max(0.05, kEditor) };
+  return { assetImages, videos, engine, readers: new Map(), modelViewports: new Map(), noise, world: mk(), scratch: mk(), flat: document.createElement("canvas"), pathText: document.createElement("canvas"), fxTmp: document.createElement("canvas"), flash: document.createElement("canvas"), glow: document.createElement("canvas"), glassMask: mk(), sans, grain, grainPatterns: new WeakMap(), grainTransforms: new Map(), screenPx: 1 / Math.max(0.05, kEditor) };
 }
 
 /**
@@ -970,7 +988,19 @@ async function paintFlat(ctx: Ctx, it: Item, s: ItemState, t: number, rs: Render
       ctx.closePath(); ctx.clip();
       ctx.translate(region.x, region.y);
       const path = new Path2D(region.d);
-      if (!region.hollow || back) { ctx.fillStyle = back ? "#fff" : region.fill; ctx.fill(path, region.evenodd ? "evenodd" : "nonzero"); }
+      const image = !back && region.frame && region.imageId ? rs.assetImages.get(region.imageId) : undefined;
+      if (image) {
+        ctx.save();
+        ctx.clip(path, region.evenodd ? "evenodd" : "nonzero");
+        const scale = region.imageFit === "contain"
+          ? Math.min(region.w / image.naturalWidth, region.h / image.naturalHeight)
+          : Math.max(region.w / image.naturalWidth, region.h / image.naturalHeight);
+        const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
+        ctx.drawImage(image, (region.w - width) / 2, (region.h - height) / 2, width, height);
+        ctx.restore();
+      } else if (!region.hollow || back) {
+        ctx.fillStyle = back ? "#fff" : region.fill; ctx.fill(path, region.evenodd ? "evenodd" : "nonzero");
+      }
       if (spec.style !== "technical" && region.hollow && !drawing) {
         ctx.save(); ctx.globalAlpha *= lineOpacity;
         ctx.strokeStyle = spec.lineColor; ctx.lineWidth = spec.lineWidth; ctx.lineJoin = "round"; ctx.lineCap = "round";
@@ -1728,7 +1758,8 @@ async function renderPlain(
     }
     // mask: clip to (or around) another item's shape, on the canvas
     const tmk = textMaskOf(project, it, t);
-    const mo = tmk ? null : maskOutline(project, it, t);
+    const bakedMask = tmk ? null : bakedMaskOf(project, it);
+    const mo = tmk || bakedMask ? null : maskOutline(project, it, t);
     w.save();
     if (mo) {
       const p = new Path2D();
@@ -1780,6 +1811,22 @@ async function renderPlain(
       if (own) B.restore();
       if (tmk.edge) B.restore();
       A.setTransform(1, 0, 0, 1, 0, 0); A.globalCompositeOperation = tmk.invert ? "destination-out" : "destination-in"; A.drawImage(ib, 0, 0); A.globalCompositeOperation = "source-over";
+      w.save(); w.setTransform(1, 0, 0, 1, 0, 0); w.drawImage(ia, 0, 0); w.restore();
+    } else if (bakedMask) {
+      const [ia, ib] = maskSheets(world.width, world.height), A = ia.getContext("2d")!, B = ib.getContext("2d")!;
+      for (const g of [A, B]) {
+        g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, world.width, world.height);
+        g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.filter = "none";
+        g.setTransform(w.getTransform());
+      }
+      await drawAll(A);
+      const source = bakedMask.by;
+      const maskState = itemState(project, source, t);
+      await drawItem(B, { ...source, blend: "normal", look: undefined, fx: undefined, stroke: undefined, mediaLooks: undefined }, { ...maskState, visible: true, opacity: 1 }, t, rs);
+      A.setTransform(1, 0, 0, 1, 0, 0);
+      A.globalCompositeOperation = bakedMask.invert ? "destination-out" : "destination-in";
+      A.drawImage(ib, 0, 0);
+      A.globalCompositeOperation = "source-over";
       w.save(); w.setTransform(1, 0, 0, 1, 0, 0); w.drawImage(ia, 0, 0); w.restore();
     } else await drawAll(w);
     w.restore();

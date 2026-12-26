@@ -68,11 +68,15 @@ export interface UIState {
   mode3d: boolean;
   /** Selected Bento region. */
   bentoRegion?: string | null;
+  /** Bento divider editing is active for this grid. */
+  bentoSlice?: string | null;
   /** The edit panel opened from a timeline clip or canvas item. */
   panel: {
     section: PanelSection; itemId: string | null; trackId?: string; bgId?: string; fxId?: string; canvas?: boolean; x: number; y: number;
     /** The item's vertical bounds; the card opens below when possible, otherwise above. */
     anchor?: { top: number; bottom: number };
+    /** Open above the popup menu that launched it while keeping that menu visible. */
+    abovePopup?: boolean;
   } | null;
   /** Loop an item's In / Out / Throughout animation on the canvas while picking it. */
   animPreview: { itemId: string; slot: "in" | "out" | "loop" | "tin" | "tout" | "tloop" } | null;
@@ -183,7 +187,7 @@ function makeStore() {
     ui: {
       view: inProjectAtLoad() ? "edit" : "home", side: "left", theme: prefersDark ? "dark" : "light",
       pps: 100, viewStart: 0, snap: true, grid: false, gridOpts: { style: "dots", size: 90, color: "blue", opacity: 0.45, snap: true, thirds: false }, tool: "select", timelineFit: "manual", timelinePreserve: false,
-      graph: true, graphProp: "pos", graphMode: "value", hdrW: 64, uiScale: 1, phoneVid: null, orbit: false, viewK: 1, trackSort: "layer", audioCollapsed: false, assets: false, selTracks: [], mode3d: false, bentoRegion: null, multi: [], selGroup: null, inGroup: null, cropping: null, panel: null, ctx: null, editingText: null, textSelection: null, wheel: null, modal: null, animPreview: null, trimPreview: null, exporting: false, onion: false, loop: null, leaveAsk: false, pathDraw: null, lineTool: null, toast: null, canvasResizeLocked: false,
+      graph: true, graphProp: "pos", graphMode: "value", hdrW: 64, uiScale: 1, phoneVid: null, orbit: false, viewK: 1, trackSort: "layer", audioCollapsed: false, assets: false, selTracks: [], mode3d: false, bentoRegion: null, bentoSlice: null, multi: [], selGroup: null, inGroup: null, cropping: null, panel: null, ctx: null, editingText: null, textSelection: null, wheel: null, modal: null, animPreview: null, trimPreview: null, exporting: false, onion: false, loop: null, leaveAsk: false, pathDraw: null, lineTool: null, toast: null, canvasResizeLocked: false,
     },
     setT: (t) => set((s) => { s.t = Math.max(0, Math.min(s.project.duration, t)); }),
     togglePlay: () => set((s) => { s.playing = !s.playing; if (s.playing && s.t >= s.project.duration - 1e-3) s.t = 0; }),

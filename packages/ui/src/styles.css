@@ -218,7 +218,7 @@ button.chip:hover { color: var(--ink); }
 .wcenter span { position: absolute; top: calc(100% + 76px); left: 50%; transform: translateX(-50%); white-space: nowrap; font: 500 10px var(--mono); color: var(--panel); background: var(--ink); padding: 3px 7px; border-radius: 3px; }
 
 /* ---------- edit modal ---------- */
-.pop { position: fixed; z-index: 70; width: 300px; max-height: min(560px, calc(100vh - 24px)); display: flex; flex-direction: column; background: var(--panel); border-radius: var(--r); box-shadow: 0 28px 70px -24px rgba(0,0,0,.5), 0 0 0 1px rgba(0,0,0,.06); }
+.pop { position: fixed; z-index: 70; width: 300px; max-height: min(520px, calc(100vh - 24px)); display: flex; flex-direction: column; background: var(--panel); border-radius: var(--r); box-shadow: 0 28px 70px -24px rgba(0,0,0,.5), 0 0 0 1px rgba(0,0,0,.06); }
 .pophead { height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--line); cursor: grab; flex: none; }
 .pophead .sw { width: 26px; height: 26px; border-radius: 3px; flex: none; }
 .pophead b { font-size: 13px; display: block; }
@@ -1299,7 +1299,7 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 .ib:disabled { opacity: .35; cursor: default; }
 
 /* right-click: mask with an item already on the canvas */
-.cmenu { max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.cmenu { max-height: min(440px, calc(100vh - 16px)); overflow-y: auto; overscroll-behavior: contain; }
 .cm-masks { margin: 0 0 2px 10px; padding-left: 4px; box-shadow: inset 1px 0 0 var(--line); max-height: 180px; overflow-y: auto; }
 .cm-masks .cm-row { height: 26px; font-size: 12px; }
 .cm-empty { display: block; padding: 6px 8px; font: 500 11px var(--sans); color: var(--ink-3); }
@@ -1310,9 +1310,9 @@ button.hrow:hover { background: var(--panel-2); color: var(--ink); }
 /* video clips: their frames along them, under the name and the sound wave */
 .clip .film { position: absolute; left: 0; top: 0; pointer-events: none; opacity: .5; }
 .clip .wave { position: absolute; inset: 2px 0; width: 100%; height: calc(100% - 4px); pointer-events: none; opacity: .55; }
-.clip .wave path { stroke: #fff; stroke-width: 1.4px; fill: none; }
+.clip .wave path { stroke: none; fill: #fff; }
 .audio-section .combined-wave { position: absolute; inset: 2px 0; width: 100%; height: calc(100% - 4px); pointer-events: none; opacity: .72; }
-.audio-section .combined-wave path { stroke: var(--ink-2); stroke-width: 1px; fill: none; }
+.audio-section .combined-wave path { stroke: none; fill: var(--ink-2); }
 .th.audio-section, .th.camera-section { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; background: var(--panel-2); color: var(--ink); font-weight: 600; }
 .th.audio-section .collapse-icon, .th.camera-section .collapse-icon { width: 16px; height: 16px; padding: 0; display: grid; place-items: center; color: var(--ink); opacity: 1; cursor: pointer; }
 .th.audio-section .collapse-icon.closed, .th.camera-section .collapse-icon.closed { color: var(--ink-3); opacity: .55; }

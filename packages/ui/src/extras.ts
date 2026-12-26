@@ -43,6 +43,13 @@ export function maskOf(project: Project, item: Item): Item["mask"] {
   if (item.mask) return item.mask;
   return groupChain(project, item).find((g) => g.mask)?.mask;
 }
+/** A baked item's transparent pixels are part of its mask, unlike an ordinary shape's bounding box. */
+export function bakedMaskOf(project: Project, item: Item): { by: Item; invert: boolean } | null {
+  const mask = maskOf(project, item);
+  if (!mask || (mask.edge && mask.edge !== "shape")) return null;
+  const by = project.items.find((candidate) => candidate.id === mask.by);
+  return by?.baked && /^url\(["']?.+["']?\)$/s.test(by.fill) ? { by, invert: !!mask.invert } : null;
+}
 function specOf(it: Item): ShapeSpec | null {
   if (it.kind === "shape" && it.shape) return it.shape;
   if (it.kind === "ellipse") return { type: "ellipse" };

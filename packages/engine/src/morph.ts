@@ -328,8 +328,13 @@ export function keyLookAndText(item: Item, local: Seconds) {
   if (item.shapeKeys?.length && !item.shapeKeys.some((q) => Math.abs(q.t - local) < EPS)) {
     item.shapeKeys.push({ t: local, spec: JSON.parse(JSON.stringify(shapeAt(item, local).spec)) }); item.shapeKeys.sort((a, b) => a.t - b.t);
   }
-  if (item.bentoKeys?.length && !item.bentoKeys.some((q) => Math.abs(q.t - local) < EPS)) {
-    item.bentoKeys.push({ t: local, spec: JSON.parse(JSON.stringify(bentoAt(item, local))) }); item.bentoKeys.sort((a, b) => a.t - b.t);
+  if (item.kind === "bento") {
+    const times = allKeyTimes(item);
+    if (!item.bentoKeys?.length) {
+      item.bentoKeys = times.map((t) => ({ t, spec: JSON.parse(JSON.stringify(bentoAt(item, t))) }));
+    } else if (!item.bentoKeys.some((q) => Math.abs(q.t - local) < EPS)) {
+      item.bentoKeys.push({ t: local, spec: JSON.parse(JSON.stringify(bentoAt(item, local))) }); item.bentoKeys.sort((a, b) => a.t - b.t);
+    }
   }
   for (const [k, ks] of Object.entries(item.numKeys ?? {}) as [NumKey, Keyframe[]][]) if (ks.length && !ks.some((q) => Math.abs(q.t - local) < EPS)) { ks.push({ t: local, v: numAt(item, k, local), ease: "ease" }); ks.sort((a, b) => a.t - b.t); }
   for (const [k, ks] of Object.entries(item.colorKeys ?? {}) as [ColorKey, { t: number; v: string }[]][]) if (ks.length && !ks.some((q) => Math.abs(q.t - local) < EPS)) { ks.push({ t: local, v: colorAt(item, k, local) }); ks.sort((a, b) => a.t - b.t); }
